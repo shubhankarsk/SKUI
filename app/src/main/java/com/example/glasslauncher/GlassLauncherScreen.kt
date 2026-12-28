@@ -5,14 +5,18 @@ import android.content.Context
 import android.content.Intent
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -40,12 +44,15 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -86,6 +93,11 @@ private data class UnlockMotionState(
     val wallpaperScale: Float,
     val contentAlpha: Float
 )
+
+private enum class LauncherRoute {
+    Home,
+    WeatherDetail
+}
 
 fun launchBixbyOrAssistant(context: Context) {
     val bixbyIntent = Intent().apply {
@@ -155,6 +167,14 @@ fun IosExactLauncherScreen(
     var epochSec by remember { mutableLongStateOf(Instant.now().epochSecond) }
     var isLocked by remember { mutableStateOf(true) }
     var unlockCycle by remember { mutableIntStateOf(0) }
+    var route by remember { mutableStateOf(LauncherRoute.Home) }
+    var showControlCenter by remember { mutableStateOf(false) }
+
+    // Video-inspired customization states
+    var darkGlassTint by remember { mutableStateOf(true) }
+    var showAppLabels by remember { mutableStateOf(true) }
+    var showBadges by remember { mutableStateOf(true) }
+    var torchBeamFocus by remember { mutableFloatStateOf(0.5f) }
 
     val wallpaperScale = remember { Animatable(1.15f) }
     val contentAlpha = remember { Animatable(0f) }
@@ -184,6 +204,8 @@ fun IosExactLauncherScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
                 isLocked = true
+                route = LauncherRoute.Home
+                showControlCenter = false
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -198,11 +220,11 @@ fun IosExactLauncherScreen(
     }
 
     val wallpaper = Brush.verticalGradient(
-        colors = listOf(
-            Color(0xFF4A433D),
-            Color(0xFF2B2623),
-            Color(0xFF141210)
-        )
+        colors = if (darkGlassTint) {
+            listOf(Color(0xFF1D2430), Color(0xFF11151D), Color(0xFF07090D))
+        } else {
+            listOf(Color(0xFF4A433D), Color(0xFF2B2623), Color(0xFF141210))
+        }
     )
 
     val motion = UnlockMotionState(
@@ -233,56 +255,133 @@ fun IosExactLauncherScreen(
                 .navigationBarsPadding()
                 .graphicsLayer { alpha = motion.contentAlpha }
         ) {
-            HorizontalPager(
-                state = pagerState,
+            AnimatedContent(
+                targetState = route,
                 modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                pageSpacing = 18.dp
-            ) { page ->
-                if (page == 0) {
-                    HomePageOne(
-                        apps = installedApps,
-                        epochSec = epochSec,
-                        motion = motion,
-                        onLaunchPackage = onLaunchPackage
-                    )
+                transitionSpec = {
+                    if (targetState == LauncherRoute.WeatherDetail) {
+                        (slideInVertically { it / 6 } + fadeIn()) togetherWith
+                            (slideOutVertically { -it / 8 } + fadeOut())
+                    } else {
+                        (slideInVertically { -it / 8 } + fadeIn()) togetherWith
+                            (slideOutVertically { it / 6 } + fadeOut())
+                    }
+                },
+                label = "hig_route"
+            ) { currentRoute ->
+                if (currentRoute == LauncherRoute.WeatherDetail) {
+                    WeatherDetailPushView(onBack = { route = LauncherRoute.Home })
                 } else {
-                    HomePageTwo(
-                        apps = installedApps,
-                        motion = motion,
-                        onLaunchPackage = onLaunchPackage,
-                        onLaunchAssistant = onLaunchAssistant
-                    )
-                }
-            }
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        HorizontalPager(
+                            state = pagerState,
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                            pageSpacing = 18.dp
+                        ) { page ->
+                            if (page == 0) {
+                                HomePageOne(
+                                    apps = installedApps,
+                                    epochSec = epochSec,
+                                    motion = motion,
+                                    darkTint = darkGlassTint,
+                                    showLabels = showAppLabels,
+                                    showBadges = showBadges,
+                                    onLaunchPackage = onLaunchPackage,
+                                    onOpenControlCenter = { showControlCenter = true }
+                                )
+                            } else {
+                                HomePageTwo(
+                                    apps = installedApps,
+                                    motion = motion,
+                                    showLabels = showAppLabels,
+                                    showBadges = showBadges,
+                                    onLaunchPackage = onLaunchPackage,
+                                    onLaunchAssistant = onLaunchAssistant,
+                                    onOpenWeatherDetail = { route = LauncherRoute.WeatherDetail }
+                                )
+                            }
+                        }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 10.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                repeat(2) { idx ->
-                    val active = pagerState.currentPage == idx
-                    Box(
-                        modifier = Modifier
-                            .padding(horizontal = 4.dp)
-                            .size(if (active) 7.dp else 6.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (active) Color.White else Color.White.copy(alpha = 0.35f)
+                        // Spotlight-style pill above page dots
+                        Surface(
+                            onClick = onLaunchAssistant,
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color.White.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .padding(bottom = 8.dp)
+                        ) {
+                            Text(
+                                text = "Search or Ask",
+                                color = Color.White.copy(alpha = 0.9f),
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                             )
-                    )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            repeat(2) { idx ->
+                                val active = pagerState.currentPage == idx
+                                Box(
+                                    modifier = Modifier
+                                        .padding(horizontal = 4.dp)
+                                        .size(if (active) 7.dp else 6.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (active) Color.White else Color.White.copy(alpha = 0.35f)
+                                        )
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
             IosDock(
                 apps = installedApps,
                 motion = motion,
+                darkTint = darkGlassTint,
                 onLaunchPackage = onLaunchPackage,
                 onLaunchAssistant = { launchBixbyOrAssistant(context) },
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showControlCenter && !isLocked,
+            enter = slideInVertically { it } + fadeIn(),
+            exit = slideOutVertically { it } + fadeOut()
+        ) {
+            ControlCenterModal(
+                darkGlassTint = darkGlassTint,
+                showAppLabels = showAppLabels,
+                showBadges = showBadges,
+                torchBeamFocus = torchBeamFocus,
+                onToggleDarkTint = { darkGlassTint = it },
+                onToggleLabels = { showAppLabels = it },
+                onToggleBadges = { showBadges = it },
+                onTorchBeamChange = { torchBeamFocus = it },
+                onCancel = { showControlCenter = false },
+                onRequestDefaultLauncher = {
+                    showControlCenter = false
+                    onRequestDefaultLauncher()
+                },
+                onReplayUnlock = {
+                    showControlCenter = false
+                    triggerOutsideInUnlock()
+                },
+                onLockNow = {
+                    showControlCenter = false
+                    isLocked = true
+                }
             )
         }
 
@@ -298,8 +397,215 @@ fun IosExactLauncherScreen(
                         triggerOutsideInUnlock()
                     }
                 },
+                onOpenControlCenter = {
+                    isLocked = false
+                    showControlCenter = true
+                },
                 onRequestDefaultLauncher = onRequestDefaultLauncher
             )
+        }
+    }
+}
+
+@Composable
+private fun ControlCenterModal(
+    darkGlassTint: Boolean,
+    showAppLabels: Boolean,
+    showBadges: Boolean,
+    torchBeamFocus: Float,
+    onToggleDarkTint: (Boolean) -> Unit,
+    onToggleLabels: (Boolean) -> Unit,
+    onToggleBadges: (Boolean) -> Unit,
+    onTorchBeamChange: (Float) -> Unit,
+    onCancel: () -> Unit,
+    onRequestDefaultLauncher: () -> Unit,
+    onReplayUnlock: () -> Unit,
+    onLockNow: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.72f))
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(top = 42.dp)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            color = Color(0xFF16181D),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Cancel",
+                        color = Color(0xFF64D2FF),
+                        fontSize = 16.sp,
+                        modifier = Modifier.clickable(onClick = onCancel)
+                    )
+                    Text(
+                        text = "Control Center",
+                        color = Color.White,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Lock",
+                        color = Color(0xFFFF453A),
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clickable(onClick = onLockNow)
+                    )
+                }
+
+                ToggleRow("Dark Glass Tint", darkGlassTint, onToggleDarkTint)
+                ToggleRow("Show App Labels", showAppLabels, onToggleLabels)
+                ToggleRow("App Library Badges", showBadges, onToggleBadges)
+
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color.White.copy(alpha = 0.08f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text(
+                            text = "Flashlight Beam Width: ${(torchBeamFocus * 100).toInt()}%",
+                            color = Color.White,
+                            fontSize = 14.sp
+                        )
+                        Slider(
+                            value = torchBeamFocus,
+                            onValueChange = onTorchBeamChange
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = onRequestDefaultLauncher,
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color.White.copy(alpha = 0.12f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Set as Default Home App",
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+
+                Surface(
+                    onClick = onReplayUnlock,
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color.White.copy(alpha = 0.12f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Replay Outside-In Unlock",
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToggleRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = Color.White.copy(alpha = 0.08f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(label, color = Color.White, fontSize = 15.sp)
+            Switch(checked = checked, onCheckedChange = onCheckedChange)
+        }
+    }
+}
+
+@Composable
+private fun WeatherDetailPushView(onBack: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "< Home",
+                color = Color(0xFF64D2FF),
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.clickable(onClick = onBack)
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = "Wakod",
+                color = Color.White,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.weight(1f))
+        }
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(28.dp),
+            color = Color(0xFF1C355E).copy(alpha = 0.92f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("23°", color = Color.White, fontSize = 48.sp, fontWeight = FontWeight.Light)
+                Text(
+                    "Higher temperature is expected tomorrow.",
+                    color = Color.White.copy(alpha = 0.9f),
+                    fontSize = 14.sp
+                )
+                listOf(
+                    "Mon" to "30° / 19°",
+                    "Tue" to "32° / 19°",
+                    "Wed" to "32° / 20°",
+                    "Thu" to "33° / 20°"
+                ).forEach { (day, temps) ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(day, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text(temps, color = Color.White.copy(alpha = 0.85f), fontSize = 14.sp)
+                    }
+                }
+            }
         }
     }
 }
@@ -308,6 +614,7 @@ fun IosExactLauncherScreen(
 private fun LockScreenOverlay(
     epochSec: Long,
     onUnlock: () -> Unit,
+    onOpenControlCenter: () -> Unit,
     onRequestDefaultLauncher: () -> Unit
 ) {
     var dragOffset by remember { mutableStateOf(0f) }
@@ -351,7 +658,7 @@ private fun LockScreenOverlay(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(dateText, color = Color.White.copy(alpha = 0.85f), fontSize = 16.sp)
-            Text(timeText, color = Color.White, fontSize = 78.sp, fontWeight = FontWeight.Thin)
+            Text(timeText, color = Color.White, fontSize = 84.sp, fontWeight = FontWeight.Thin)
         }
 
         Column(
@@ -359,30 +666,43 @@ private fun LockScreenOverlay(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Surface(
-                onClick = onUnlock,
-                shape = RoundedCornerShape(999.dp),
-                color = Color.White.copy(alpha = 0.16f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = "Fingerprint Unlock / Swipe Up",
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
-                )
-            }
-            Surface(
-                onClick = onRequestDefaultLauncher,
-                shape = RoundedCornerShape(999.dp),
-                color = Color.White.copy(alpha = 0.08f)
-            ) {
-                Text(
-                    text = "Set as Default Home App",
-                    color = Color.White.copy(alpha = 0.8f),
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
-                )
+                Surface(
+                    onClick = onOpenControlCenter,
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.16f),
+                    modifier = Modifier.size(50.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text("CC", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                Surface(
+                    onClick = onUnlock,
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color.White.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f))
+                ) {
+                    Text(
+                        text = "Fingerprint Unlock / Swipe Up",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)
+                    )
+                }
+                Surface(
+                    onClick = onRequestDefaultLauncher,
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.16f),
+                    modifier = Modifier.size(50.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text("H", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
             }
         }
     }
@@ -468,7 +788,11 @@ private fun HomePageOne(
     apps: List<InstalledApp>,
     epochSec: Long,
     motion: UnlockMotionState,
-    onLaunchPackage: (String) -> Unit
+    darkTint: Boolean,
+    showLabels: Boolean,
+    showBadges: Boolean,
+    onLaunchPackage: (String) -> Unit,
+    onOpenControlCenter: () -> Unit
 ) {
     val gridApps = apps.drop(4).take(8)
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -481,8 +805,10 @@ private fun HomePageOne(
             GlassCard(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(176.dp),
-                cornerRadius = 28.dp
+                    .height(176.dp)
+                    .clickable(onClick = onOpenControlCenter),
+                cornerRadius = 28.dp,
+                darkTint = darkTint
             ) {
                 Row(
                     modifier = Modifier
@@ -522,7 +848,8 @@ private fun HomePageOne(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(166.dp),
-                    cornerRadius = 28.dp
+                    cornerRadius = 28.dp,
+                    darkTint = darkTint
                 ) {
                     Column(
                         modifier = Modifier
@@ -558,8 +885,10 @@ private fun HomePageOne(
                 GlassCard(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(166.dp),
-                    cornerRadius = 28.dp
+                        .height(166.dp)
+                        .clickable(onClick = onOpenControlCenter),
+                    cornerRadius = 28.dp,
+                    darkTint = darkTint
                 ) {
                     Box(
                         modifier = Modifier
@@ -607,7 +936,8 @@ private fun HomePageOne(
                     ) {
                         SystemIconTile(
                             app = app,
-                            badge = if (rIdx == 0 && cIdx == 0) 2 else null,
+                            badge = if (showBadges && rIdx == 0 && cIdx == 0) 2 else null,
+                            showLabel = showLabels,
                             onClick = { onLaunchPackage(app.packageName) }
                         )
                     }
@@ -621,8 +951,11 @@ private fun HomePageOne(
 private fun HomePageTwo(
     apps: List<InstalledApp>,
     motion: UnlockMotionState,
+    showLabels: Boolean,
+    showBadges: Boolean,
     onLaunchPackage: (String) -> Unit,
-    onLaunchAssistant: () -> Unit
+    onLaunchAssistant: () -> Unit,
+    onOpenWeatherDetail: () -> Unit
 ) {
     val gridApps = apps.drop(12).take(12)
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -635,7 +968,8 @@ private fun HomePageTwo(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(190.dp),
+                    .height(190.dp)
+                    .clickable(onClick = onOpenWeatherDetail),
                 shape = RoundedCornerShape(28.dp),
                 color = Color(0xFF1C355E).copy(alpha = 0.90f),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
@@ -698,11 +1032,12 @@ private fun HomePageTwo(
                         delayMillis = 55 + (rIdx * 4 + cIdx) * 18
                     ) {
                         if (rIdx == 2 && cIdx == 2) {
-                            SiriOrbTile(onClick = onLaunchAssistant)
+                            SiriOrbTile(showLabel = showLabels, onClick = onLaunchAssistant)
                         } else {
                             SystemIconTile(
                                 app = app,
-                                badge = if (rIdx == 0 && cIdx == 0) 2 else null,
+                                badge = if (showBadges && rIdx == 0 && cIdx == 0) 2 else null,
+                                showLabel = showLabels,
                                 onClick = { onLaunchPackage(app.packageName) }
                             )
                         }
@@ -717,6 +1052,7 @@ private fun HomePageTwo(
 private fun IosDock(
     apps: List<InstalledApp>,
     motion: UnlockMotionState,
+    darkTint: Boolean,
     onLaunchPackage: (String) -> Unit,
     onLaunchAssistant: () -> Unit,
     modifier: Modifier = Modifier
@@ -731,7 +1067,8 @@ private fun IosDock(
     ) {
         GlassCard(
             modifier = Modifier.fillMaxWidth(),
-            cornerRadius = 34.dp
+            cornerRadius = 34.dp,
+            darkTint = darkTint
         ) {
             Row(
                 modifier = Modifier
@@ -785,6 +1122,7 @@ private fun IosDock(
 private fun SystemIconTile(
     app: InstalledApp,
     badge: Int?,
+    showLabel: Boolean,
     onClick: () -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -828,19 +1166,21 @@ private fun SystemIconTile(
                 }
             }
         }
-        Spacer(Modifier.height(5.dp))
-        Text(
-            text = app.label,
-            color = Color.White,
-            fontSize = 11.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        if (showLabel) {
+            Spacer(Modifier.height(5.dp))
+            Text(
+                text = app.label,
+                color = Color.White,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
 @Composable
-private fun SiriOrbTile(onClick: () -> Unit) {
+private fun SiriOrbTile(showLabel: Boolean, onClick: () -> Unit) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
@@ -865,8 +1205,10 @@ private fun SiriOrbTile(onClick: () -> Unit) {
                     .background(Color.Black.copy(alpha = 0.45f))
             )
         }
-        Spacer(Modifier.height(5.dp))
-        Text("Siri", color = Color.White, fontSize = 11.sp, maxLines = 1)
+        if (showLabel) {
+            Spacer(Modifier.height(5.dp))
+            Text("Siri", color = Color.White, fontSize = 11.sp, maxLines = 1)
+        }
     }
 }
 
@@ -943,12 +1285,18 @@ private fun MiniPod(color: Color, symbol: String) {
 private fun GlassCard(
     modifier: Modifier = Modifier,
     cornerRadius: Dp,
+    darkTint: Boolean = true,
     content: @Composable () -> Unit
 ) {
+    val cardColor = if (darkTint) {
+        Color(0xFF1E2430).copy(alpha = 0.78f)
+    } else {
+        Color(0xFF3E352F).copy(alpha = 0.74f)
+    }
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(cornerRadius),
-        color = Color(0xFF3E352F).copy(alpha = 0.74f),
+        color = cardColor,
         border = BorderStroke(
             width = 1.dp,
             brush = Brush.verticalGradient(
