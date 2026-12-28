@@ -36,4 +36,6 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.animation:animation")
+    implementation("androidx.biometric:biometric:1.2.0-alpha05")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
 }
