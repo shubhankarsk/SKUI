@@ -68,6 +68,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -230,6 +231,10 @@ fun IosExactLauncherScreen(
     activity: FragmentActivity,
     installedApps: List<InstalledApp>,
     initialPrefs: LauncherPreferencesState = LauncherPreferencesState(),
+    initialWallpaper: ImageBitmap? = null,
+    onBindWallpaperCallback: (((ImageBitmap?, String?) -> Unit) -> Unit)? = null,
+    onPickWallpaper: () -> Unit = {},
+    onResetWallpaper: () -> Unit = {},
     onSavePrefs: (LauncherPreferencesState) -> Unit = {},
     onLaunchPackage: (String) -> Unit,
     onLaunchAssistant: () -> Unit,
@@ -249,10 +254,19 @@ fun IosExactLauncherScreen(
     var islandExpanded by remember { mutableStateOf(false) }
 
     var prefsState by remember { mutableStateOf(initialPrefs) }
+    var wallpaperBitmap by remember { mutableStateOf(initialWallpaper) }
     var darkGlassTint by remember { mutableStateOf(initialPrefs.darkGlassTint) }
     var showAppLabels by remember { mutableStateOf(initialPrefs.showAppLabels) }
     var showBadges by remember { mutableStateOf(initialPrefs.showBadges) }
     var torchBeamFocus by remember { mutableFloatStateOf(initialPrefs.torchBeamFocus) }
+
+    DisposableEffect(onBindWallpaperCallback) {
+        onBindWallpaperCallback?.invoke { bitmap, path ->
+            wallpaperBitmap = bitmap
+            prefsState = prefsState.copy(wallpaperPath = path)
+        }
+        onDispose { onBindWallpaperCallback?.invoke { _, _ -> } }
+    }
 
     val (dockApps, gridApps) = remember(installedApps, prefsState.pinnedDockPackages, prefsState.pinnedGridPackages) {
         resolveOrderedApps(installedApps, prefsState.pinnedDockPackages, prefsState.pinnedGridPackages)
@@ -329,8 +343,7 @@ fun IosExactLauncherScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Only tick clock while locked or on Page 1 (which hosts the analog clocks)
-    val shouldTickClock = !isLocked && route == LauncherRoute.Home && pagerState.currentPage == 0 || isLocked
+    val shouldTickClock = (!isLocked && route == LauncherRoute.Home && pagerState.currentPage == 0) || isLocked
     LaunchedEffect(shouldTickClock) {
         while (shouldTickClock) {
             epochSec = Instant.now().epochSecond
@@ -338,7 +351,7 @@ fun IosExactLauncherScreen(
         }
     }
 
-    val wallpaper = Brush.verticalGradient(
+    val fallbackWallpaper = Brush.verticalGradient(
         colors = if (darkGlassTint) {
             listOf(Color(0xFF141A26), Color(0xFF0C1018), Color(0xFF05070B))
         } else {
@@ -364,8 +377,30 @@ fun IosExactLauncherScreen(
                     scaleX = motion.wallpaperScale
                     scaleY = motion.wallpaperScale
                 }
-                .background(wallpaper)
-        )
+        ) {
+            val activeBitmap = wallpaperBitmap
+            if (activeBitmap != null) {
+                Image(
+                    bitmap = activeBitmap,
+                    contentDescription = "Custom wallpaper",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Color.Black.copy(alpha = if (darkGlassTint) 0.34f else 0.16f)
+                        )
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(fallbackWallpaper)
+                )
+            }
+        }
 
         Column(
             modifier = Modifier
@@ -526,6 +561,7 @@ fun IosExactLauncherScreen(
                 darkGlassTint = darkGlassTint,
                 showAppLabels = showAppLabels,
                 showBadges = showBadges,
+                hasCustomWallpaper = wallpaperBitmap != null,
                 torchBeamFocus = torchBeamFocus,
                 onToggleDarkTint = {
                     darkGlassTint = it
@@ -538,6 +574,13 @@ fun IosExactLauncherScreen(
                 onToggleBadges = {
                     showBadges = it
                     persistPrefs(nextBadges = it)
+                },
+                onPickWallpaper = {
+                    showControlCenter = false
+                    onPickWallpaper()
+                },
+                onResetWallpaper = {
+                    onResetWallpaper()
                 },
                 onTorchBeamChange = {
                     torchBeamFocus = it
@@ -770,10 +813,13 @@ private fun ControlCenterModal(
     darkGlassTint: Boolean,
     showAppLabels: Boolean,
     showBadges: Boolean,
+    hasCustomWallpaper: Boolean,
     torchBeamFocus: Float,
     onToggleDarkTint: (Boolean) -> Unit,
     onToggleLabels: (Boolean) -> Unit,
     onToggleBadges: (Boolean) -> Unit,
+    onPickWallpaper: () -> Unit,
+    onResetWallpaper: () -> Unit,
     onTorchBeamChange: (Float) -> Unit,
     onCancel: () -> Unit,
     onRequestDefaultLauncher: () -> Unit,
@@ -835,6 +881,39 @@ private fun ControlCenterModal(
                 ToggleRow("Dark Glass Tint", darkGlassTint, onToggleDarkTint)
                 ToggleRow("Show App Labels", showAppLabels, onToggleLabels)
                 ToggleRow("Notification Badges", showBadges, onToggleBadges)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        onClick = onPickWallpaper,
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color.White.copy(alpha = 0.12f),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = "Choose Wallpaper",
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    }
+                    if (hasCustomWallpaper) {
+                        Surface(
+                            onClick = onResetWallpaper,
+                            shape = RoundedCornerShape(18.dp),
+                            color = Color(0xFFFF453A).copy(alpha = 0.2f)
+                        ) {
+                            Text(
+                                text = "Reset",
+                                color = Color(0xFFFF6961),
+                                fontSize = 14.sp,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        }
+                    }
+                }
 
                 Surface(
                     shape = RoundedCornerShape(18.dp),
