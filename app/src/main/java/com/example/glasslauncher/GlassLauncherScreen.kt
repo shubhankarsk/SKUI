@@ -72,7 +72,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -125,24 +129,55 @@ fun launchBixbyOrAssistant(context: Context) {
 
 private fun triggerFingerprintUnlock(
     activity: FragmentActivity,
+    isAuthenticating: Boolean,
+    onAuthenticatingChange: (Boolean) -> Unit,
+    onAuthFailure: (String) -> Unit,
     onSuccess: () -> Unit
 ) {
+    if (isAuthenticating) return
+
     val manager = BiometricManager.from(activity)
     val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
         BiometricManager.Authenticators.DEVICE_CREDENTIAL
 
-    if (manager.canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
-        onSuccess()
-        return
+    when (manager.canAuthenticate(authenticators)) {
+        BiometricManager.BIOMETRIC_SUCCESS -> Unit
+        BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE -> {
+            onAuthFailure("Biometric hardware unavailable on this device.")
+            return
+        }
+        BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE -> {
+            onAuthFailure("Biometric sensor temporarily unavailable.")
+            return
+        }
+        BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> {
+            onAuthFailure("No fingerprint or device credential enrolled.")
+            return
+        }
+        else -> {
+            onAuthFailure("Authentication unavailable; try again.")
+            return
+        }
     }
 
+    onAuthenticatingChange(true)
     val executor = ContextCompat.getMainExecutor(activity)
     val prompt = BiometricPrompt(
         activity,
         executor,
         object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                onAuthenticatingChange(false)
                 onSuccess()
+            }
+
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                onAuthenticatingChange(false)
+                onAuthFailure(errString.toString().ifBlank { "Authentication cancelled." })
+            }
+
+            override fun onAuthenticationFailed() {
+                onAuthFailure("Fingerprint not recognized. Try again.")
             }
         }
     )
@@ -153,34 +188,93 @@ private fun triggerFingerprintUnlock(
         .setAllowedAuthenticators(authenticators)
         .build()
 
-    prompt.authenticate(info)
+    runCatching {
+        prompt.authenticate(info)
+    }.onFailure {
+        onAuthenticatingChange(false)
+        onAuthFailure("Unable to open biometric prompt.")
+    }
+}
+
+private fun resolveOrderedApps(
+    installedApps: List<InstalledApp>,
+    pinnedDock: List<String>,
+    pinnedGrid: List<String>
+): Pair<List<InstalledApp>, List<InstalledApp>> {
+    val byPkg = installedApps.associateBy { it.packageName }
+    val dock = mutableListOf<InstalledApp>()
+    pinnedDock.mapNotNull { byPkg[it] }.forEach { app ->
+        if (dock.size < 4 && dock.none { it.packageName == app.packageName }) dock.add(app)
+    }
+    installedApps.forEach { app ->
+        if (dock.size < 4 && dock.none { it.packageName == app.packageName }) dock.add(app)
+    }
+
+    val usedInDock = dock.map { it.packageName }.toSet()
+    val grid = mutableListOf<InstalledApp>()
+    pinnedGrid.mapNotNull { byPkg[it] }.forEach { app ->
+        if (app.packageName !in usedInDock && grid.none { it.packageName == app.packageName }) {
+            grid.add(app)
+        }
+    }
+    installedApps.forEach { app ->
+        if (app.packageName !in usedInDock && grid.none { it.packageName == app.packageName }) {
+            grid.add(app)
+        }
+    }
+    return dock to grid
 }
 
 @Composable
 fun IosExactLauncherScreen(
     activity: FragmentActivity,
     installedApps: List<InstalledApp>,
+    initialPrefs: LauncherPreferencesState = LauncherPreferencesState(),
+    onSavePrefs: (LauncherPreferencesState) -> Unit = {},
     onLaunchPackage: (String) -> Unit,
     onLaunchAssistant: () -> Unit,
     onRequestDefaultLauncher: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val pagerState = rememberPagerState(pageCount = { 2 })
 
     var epochSec by remember { mutableLongStateOf(Instant.now().epochSecond) }
     var isLocked by remember { mutableStateOf(true) }
+    var isAuthenticating by remember { mutableStateOf(false) }
+    var authStatusMessage by remember { mutableStateOf<String?>(null) }
     var unlockCycle by remember { mutableIntStateOf(0) }
     var route by remember { mutableStateOf(LauncherRoute.Home) }
     var showControlCenter by remember { mutableStateOf(false) }
     var islandExpanded by remember { mutableStateOf(false) }
 
-    // Design System states inspired by WWDC25 Liquid Glass & WWDC26 Principles
-    var darkGlassTint by remember { mutableStateOf(true) }
-    var showAppLabels by remember { mutableStateOf(true) }
-    var showBadges by remember { mutableStateOf(true) }
-    var torchBeamFocus by remember { mutableFloatStateOf(0.55f) }
+    var prefsState by remember { mutableStateOf(initialPrefs) }
+    var darkGlassTint by remember { mutableStateOf(initialPrefs.darkGlassTint) }
+    var showAppLabels by remember { mutableStateOf(initialPrefs.showAppLabels) }
+    var showBadges by remember { mutableStateOf(initialPrefs.showBadges) }
+    var torchBeamFocus by remember { mutableFloatStateOf(initialPrefs.torchBeamFocus) }
+
+    val (dockApps, gridApps) = remember(installedApps, prefsState.pinnedDockPackages, prefsState.pinnedGridPackages) {
+        resolveOrderedApps(installedApps, prefsState.pinnedDockPackages, prefsState.pinnedGridPackages)
+    }
+
+    fun persistPrefs(
+        nextDarkTint: Boolean = darkGlassTint,
+        nextLabels: Boolean = showAppLabels,
+        nextBadges: Boolean = showBadges,
+        nextTorch: Float = torchBeamFocus
+    ) {
+        val updated = prefsState.copy(
+            darkGlassTint = nextDarkTint,
+            showAppLabels = nextLabels,
+            showBadges = nextBadges,
+            torchBeamFocus = nextTorch,
+            pinnedDockPackages = dockApps.map { it.packageName },
+            pinnedGridPackages = gridApps.take(20).map { it.packageName }
+        )
+        prefsState = updated
+        onSavePrefs(updated)
+    }
 
     val wallpaperScale = remember { Animatable(1.15f) }
     val contentAlpha = remember { Animatable(0f) }
@@ -189,7 +283,22 @@ fun IosExactLauncherScreen(
         unlockCycle += 1
     }
 
+    fun requestUnlock() {
+        triggerFingerprintUnlock(
+            activity = activity,
+            isAuthenticating = isAuthenticating,
+            onAuthenticatingChange = { isAuthenticating = it },
+            onAuthFailure = { msg -> authStatusMessage = msg },
+            onSuccess = {
+                authStatusMessage = null
+                isLocked = false
+                triggerOutsideInUnlock()
+            }
+        )
+    }
+
     LaunchedEffect(unlockCycle) {
+        if (unlockCycle == 0) return@LaunchedEffect
         wallpaperScale.snapTo(1.15f)
         contentAlpha.snapTo(0f)
         launch {
@@ -210,6 +319,7 @@ fun IosExactLauncherScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
                 isLocked = true
+                isAuthenticating = false
                 route = LauncherRoute.Home
                 showControlCenter = false
                 islandExpanded = false
@@ -219,10 +329,12 @@ fun IosExactLauncherScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(1000L)
+    // Only tick clock while locked or on Page 1 (which hosts the analog clocks)
+    val shouldTickClock = !isLocked && route == LauncherRoute.Home && pagerState.currentPage == 0 || isLocked
+    LaunchedEffect(shouldTickClock) {
+        while (shouldTickClock) {
             epochSec = Instant.now().epochSecond
+            delay(1000L)
         }
     }
 
@@ -236,8 +348,8 @@ fun IosExactLauncherScreen(
 
     val motion = UnlockMotionState(
         unlockCycle = unlockCycle,
-        wallpaperScale = wallpaperScale.value,
-        contentAlpha = contentAlpha.value
+        wallpaperScale = if (unlockCycle == 0) 1.0f else wallpaperScale.value,
+        contentAlpha = if (unlockCycle == 0) 1.0f else contentAlpha.value
     )
 
     Box(
@@ -245,7 +357,6 @@ fun IosExactLauncherScreen(
             .fillMaxSize()
             .background(Color.Black)
     ) {
-        // Wallpaper Layer (settles inward from 1.15 -> 1.0 on unlock)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -302,9 +413,10 @@ fun IosExactLauncherScreen(
                             ) { page ->
                                 if (page == 0) {
                                     HomePageOne(
-                                        apps = installedApps,
+                                        gridApps = gridApps.take(8),
                                         epochSec = epochSec,
                                         motion = motion,
+                                        isCurrentPage = pagerState.currentPage == 0,
                                         darkTint = darkGlassTint,
                                         showLabels = showAppLabels,
                                         showBadges = showBadges,
@@ -313,8 +425,9 @@ fun IosExactLauncherScreen(
                                     )
                                 } else {
                                     HomePageTwo(
-                                        apps = installedApps,
+                                        gridApps = gridApps.drop(8).take(12),
                                         motion = motion,
+                                        isCurrentPage = pagerState.currentPage == 1,
                                         showLabels = showAppLabels,
                                         showBadges = showBadges,
                                         onLaunchPackage = onLaunchPackage,
@@ -324,7 +437,6 @@ fun IosExactLauncherScreen(
                                 }
                             }
 
-                            // Floating Liquid Glass Search / App Library Capsule
                             Surface(
                                 onClick = { route = LauncherRoute.AppLibrary },
                                 shape = RoundedCornerShape(999.dp),
@@ -338,13 +450,17 @@ fun IosExactLauncherScreen(
                                 modifier = Modifier
                                     .align(Alignment.CenterHorizontally)
                                     .padding(bottom = 8.dp)
+                                    .semantics {
+                                        contentDescription = "Open App Library"
+                                        role = Role.Button
+                                    }
                             ) {
                                 Text(
                                     text = "Search • Library",
                                     color = Color.White.copy(alpha = 0.92f),
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                                 )
                             }
 
@@ -373,25 +489,23 @@ fun IosExactLauncherScreen(
                 }
             }
 
-            // Persistent Floating Liquid Glass Dock
             IosDock(
-                apps = installedApps,
+                dockApps = dockApps,
                 motion = motion,
                 darkTint = darkGlassTint,
                 onLaunchPackage = onLaunchPackage,
-                onLaunchAssistant = { launchBixbyOrAssistant(context) },
+                onLaunchAssistant = onLaunchAssistant,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
             )
         }
 
-        // Permanent Dynamic Island (Concentric Capsule around punch-hole)
         DynamicIslandPill(
             expanded = islandExpanded,
             isLocked = isLocked,
             onToggle = { islandExpanded = !islandExpanded },
             onBixbyClick = {
                 islandExpanded = false
-                launchBixbyOrAssistant(context)
+                onLaunchAssistant()
             },
             onControlCenterClick = {
                 islandExpanded = false
@@ -413,10 +527,22 @@ fun IosExactLauncherScreen(
                 showAppLabels = showAppLabels,
                 showBadges = showBadges,
                 torchBeamFocus = torchBeamFocus,
-                onToggleDarkTint = { darkGlassTint = it },
-                onToggleLabels = { showAppLabels = it },
-                onToggleBadges = { showBadges = it },
-                onTorchBeamChange = { torchBeamFocus = it },
+                onToggleDarkTint = {
+                    darkGlassTint = it
+                    persistPrefs(nextDarkTint = it)
+                },
+                onToggleLabels = {
+                    showAppLabels = it
+                    persistPrefs(nextLabels = it)
+                },
+                onToggleBadges = {
+                    showBadges = it
+                    persistPrefs(nextBadges = it)
+                },
+                onTorchBeamChange = {
+                    torchBeamFocus = it
+                    persistPrefs(nextTorch = it)
+                },
                 onCancel = { showControlCenter = false },
                 onRequestDefaultLauncher = {
                     showControlCenter = false
@@ -439,16 +565,9 @@ fun IosExactLauncherScreen(
         ) {
             LockScreenOverlay(
                 epochSec = epochSec,
-                onUnlock = {
-                    triggerFingerprintUnlock(activity) {
-                        isLocked = false
-                        triggerOutsideInUnlock()
-                    }
-                },
-                onOpenControlCenter = {
-                    isLocked = false
-                    showControlCenter = true
-                },
+                isAuthenticating = isAuthenticating,
+                statusMessage = authStatusMessage,
+                onUnlock = ::requestUnlock,
                 onRequestDefaultLauncher = onRequestDefaultLauncher
             )
         }
@@ -482,7 +601,8 @@ private fun DynamicIslandPill(
             .width(width)
             .height(height)
             .clip(RoundedCornerShape(999.dp))
-            .clickable(onClick = onToggle),
+            .clickable(onClick = onToggle)
+            .semantics { contentDescription = "Dynamic Island" },
         shape = RoundedCornerShape(999.dp),
         color = Color.Black,
         border = BorderStroke(
@@ -597,7 +717,10 @@ private fun AppLibrarySheetView(
                 color = Color(0xFF64D2FF),
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Medium,
-                modifier = Modifier.clickable(onClick = onBack)
+                modifier = Modifier
+                    .clickable(onClick = onBack)
+                    .padding(vertical = 8.dp)
+                    .semantics { role = Role.Button }
             )
             Text(
                 text = "App Library",
@@ -617,19 +740,25 @@ private fun AppLibrarySheetView(
             cornerRadius = 28.dp,
             darkTint = darkTint
         ) {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(4),
-                contentPadding = PaddingValues(14.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                items(apps, key = { it.packageName }) { app ->
-                    SystemIconTile(
-                        app = app,
-                        badge = null,
-                        showLabel = showLabels,
-                        onClick = { onLaunchPackage(app.packageName) }
-                    )
+            if (apps.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("No launchable apps found", color = Color.White.copy(alpha = 0.7f), fontSize = 14.sp)
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(4),
+                    contentPadding = PaddingValues(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(apps, key = { it.packageName }) { app ->
+                        SystemIconTile(
+                            app = app,
+                            badge = null,
+                            showLabel = showLabels,
+                            onClick = { onLaunchPackage(app.packageName) }
+                        )
+                    }
                 }
             }
         }
@@ -680,7 +809,10 @@ private fun ControlCenterModal(
                         text = "Cancel",
                         color = Color(0xFF64D2FF),
                         fontSize = 16.sp,
-                        modifier = Modifier.clickable(onClick = onCancel)
+                        modifier = Modifier
+                            .clickable(onClick = onCancel)
+                            .padding(vertical = 8.dp)
+                            .semantics { role = Role.Button }
                     )
                     Text(
                         text = "Control Center",
@@ -693,7 +825,10 @@ private fun ControlCenterModal(
                         color = Color(0xFFFF453A),
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.clickable(onClick = onLockNow)
+                        modifier = Modifier
+                            .clickable(onClick = onLockNow)
+                            .padding(vertical = 8.dp)
+                            .semantics { role = Role.Button }
                     )
                 }
 
@@ -714,7 +849,8 @@ private fun ControlCenterModal(
                         )
                         Slider(
                             value = torchBeamFocus,
-                            onValueChange = onTorchBeamChange
+                            onValueChange = onTorchBeamChange,
+                            modifier = Modifier.semantics { contentDescription = "Flashlight Beam Width" }
                         )
                     }
                 }
@@ -770,7 +906,11 @@ private fun ToggleRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(label, color = Color.White, fontSize = 15.sp)
-            Switch(checked = checked, onCheckedChange = onCheckedChange)
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                modifier = Modifier.semantics { contentDescription = label }
+            )
         }
     }
 }
@@ -795,7 +935,10 @@ private fun WeatherDetailPushView(
                 color = Color(0xFF64D2FF),
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Medium,
-                modifier = Modifier.clickable(onClick = onBack)
+                modifier = Modifier
+                    .clickable(onClick = onBack)
+                    .padding(vertical = 8.dp)
+                    .semantics { role = Role.Button }
             )
             Spacer(Modifier.weight(1f))
             Text(
@@ -844,11 +987,15 @@ private fun WeatherDetailPushView(
 @Composable
 private fun LockScreenOverlay(
     epochSec: Long,
+    isAuthenticating: Boolean,
+    statusMessage: String?,
     onUnlock: () -> Unit,
-    onOpenControlCenter: () -> Unit,
     onRequestDefaultLauncher: () -> Unit
 ) {
-    var dragOffset by remember { mutableStateOf(0f) }
+    val density = LocalDensity.current
+    val unlockThresholdPx = with(density) { 96.dp.toPx() }
+    var dragOffset by remember { mutableFloatStateOf(0f) }
+
     val zdt = remember(epochSec) {
         Instant.ofEpochSecond(epochSec).atZone(ZoneId.systemDefault())
     }
@@ -867,20 +1014,26 @@ private fun LockScreenOverlay(
                     listOf(Color(0xCC0D1017), Color(0xE807090E), Color(0xF5040507))
                 )
             )
-            .pointerInput(Unit) {
+            .pointerInput(isAuthenticating) {
                 detectVerticalDragGestures(
                     onVerticalDrag = { _, dragAmount ->
-                        if (dragAmount < 0) dragOffset += dragAmount
+                        if (!isAuthenticating && dragAmount < 0) {
+                            dragOffset = (dragOffset + dragAmount).coerceAtLeast(-unlockThresholdPx * 2f)
+                        }
                     },
                     onDragEnd = {
-                        if (dragOffset < -140f) onUnlock()
+                        if (!isAuthenticating && dragOffset <= -unlockThresholdPx) {
+                            onUnlock()
+                        }
                         dragOffset = 0f
-                    }
+                    },
+                    onDragCancel = { dragOffset = 0f }
                 )
             }
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(horizontal = 24.dp, vertical = 28.dp)
+            .semantics { contentDescription = "Lock Screen" }
     ) {
         Column(
             modifier = Modifier
@@ -890,6 +1043,16 @@ private fun LockScreenOverlay(
         ) {
             Text(dateText, color = Color.White.copy(alpha = 0.82f), fontSize = 16.sp)
             Text(timeText, color = Color.White, fontSize = 86.sp, fontWeight = FontWeight.Thin)
+            if (statusMessage != null) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = statusMessage,
+                    color = Color(0xFFFF9F0A),
+                    fontSize = 13.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
 
         Column(
@@ -903,38 +1066,32 @@ private fun LockScreenOverlay(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
-                    onClick = onOpenControlCenter,
-                    shape = CircleShape,
-                    color = Color.White.copy(alpha = 0.14f),
-                    modifier = Modifier.size(50.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text("CC", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-                Surface(
-                    onClick = onUnlock,
-                    shape = RoundedCornerShape(999.dp),
-                    color = Color.White.copy(alpha = 0.16f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f))
-                ) {
-                    Text(
-                        text = "Fingerprint / Swipe Up",
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 14.dp)
-                    )
-                }
-                Surface(
                     onClick = onRequestDefaultLauncher,
                     shape = CircleShape,
                     color = Color.White.copy(alpha = 0.14f),
-                    modifier = Modifier.size(50.dp)
+                    modifier = Modifier
+                        .size(50.dp)
+                        .semantics { contentDescription = "Set as Default Home App" }
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text("H", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
+                Surface(
+                    onClick = onUnlock,
+                    enabled = !isAuthenticating,
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color.White.copy(alpha = if (isAuthenticating) 0.08f else 0.16f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f))
+                ) {
+                    Text(
+                        text = if (isAuthenticating) "Authenticating..." else "Fingerprint / Swipe Up",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 14.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.size(50.dp))
             }
         }
     }
@@ -943,48 +1100,36 @@ private fun LockScreenOverlay(
 @Composable
 private fun OutsideInFlyWrapper(
     cycle: Int,
+    active: Boolean,
     startOffsetX: Float,
     startOffsetY: Float,
     delayMillis: Int,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    val tx = remember { Animatable(startOffsetX) }
-    val ty = remember { Animatable(startOffsetY) }
-    val scale = remember { Animatable(1.18f) }
-    val alpha = remember { Animatable(0f) }
+    val tx = remember { Animatable(0f) }
+    val ty = remember { Animatable(0f) }
+    val scale = remember { Animatable(1f) }
+    val alpha = remember { Animatable(1f) }
 
-    LaunchedEffect(cycle) {
+    LaunchedEffect(cycle, active) {
+        if (cycle == 0 || !active) {
+            tx.snapTo(0f)
+            ty.snapTo(0f)
+            scale.snapTo(1f)
+            alpha.snapTo(1f)
+            return@LaunchedEffect
+        }
         tx.snapTo(startOffsetX)
         ty.snapTo(startOffsetY)
         scale.snapTo(1.18f)
         alpha.snapTo(0f)
 
         delay(delayMillis.toLong())
-        launch {
-            tx.animateTo(
-                0f,
-                animationSpec = spring(dampingRatio = 1.0f, stiffness = 402f)
-            )
-        }
-        launch {
-            ty.animateTo(
-                0f,
-                animationSpec = spring(dampingRatio = 0.9f, stiffness = 175f)
-            )
-        }
-        launch {
-            scale.animateTo(
-                1f,
-                animationSpec = spring(dampingRatio = 1.0f, stiffness = 274f)
-            )
-        }
-        launch {
-            alpha.animateTo(
-                1f,
-                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
-            )
-        }
+        launch { tx.animateTo(0f, animationSpec = spring(dampingRatio = 1.0f, stiffness = 402f)) }
+        launch { ty.animateTo(0f, animationSpec = spring(dampingRatio = 0.9f, stiffness = 175f)) }
+        launch { scale.animateTo(1f, animationSpec = spring(dampingRatio = 1.0f, stiffness = 274f)) }
+        launch { alpha.animateTo(1f, animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)) }
     }
 
     Box(
@@ -1017,19 +1162,20 @@ private fun edgeVectorForSlot(col: Int, row: Int, totalCols: Int = 4): Pair<Floa
 
 @Composable
 private fun HomePageOne(
-    apps: List<InstalledApp>,
+    gridApps: List<InstalledApp>,
     epochSec: Long,
     motion: UnlockMotionState,
+    isCurrentPage: Boolean,
     darkTint: Boolean,
     showLabels: Boolean,
     showBadges: Boolean,
     onLaunchPackage: (String) -> Unit,
     onOpenControlCenter: () -> Unit
 ) {
-    val gridApps = apps.drop(4).take(8)
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         OutsideInFlyWrapper(
             cycle = motion.unlockCycle,
+            active = isCurrentPage,
             startOffsetX = 0f,
             startOffsetY = -170f,
             delayMillis = 0
@@ -1038,7 +1184,8 @@ private fun HomePageOne(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(176.dp)
-                    .clickable(onClick = onOpenControlCenter),
+                    .clickable(onClick = onOpenControlCenter)
+                    .semantics { contentDescription = "World Clocks and Control Center" },
                 cornerRadius = 28.dp,
                 darkTint = darkTint
             ) {
@@ -1071,6 +1218,7 @@ private fun HomePageOne(
         ) {
             OutsideInFlyWrapper(
                 cycle = motion.unlockCycle,
+                active = isCurrentPage,
                 startOffsetX = -190f,
                 startOffsetY = -60f,
                 delayMillis = 35,
@@ -1109,6 +1257,7 @@ private fun HomePageOne(
 
             OutsideInFlyWrapper(
                 cycle = motion.unlockCycle,
+                active = isCurrentPage,
                 startOffsetX = 190f,
                 startOffsetY = -60f,
                 delayMillis = 45,
@@ -1118,7 +1267,8 @@ private fun HomePageOne(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(166.dp)
-                        .clickable(onClick = onOpenControlCenter),
+                        .clickable(onClick = onOpenControlCenter)
+                        .semantics { contentDescription = "Lock Screen Preview and Control Center" },
                     cornerRadius = 28.dp,
                     darkTint = darkTint
                 ) {
@@ -1162,6 +1312,7 @@ private fun HomePageOne(
                     val (dx, dy) = edgeVectorForSlot(cIdx, rIdx + 1)
                     OutsideInFlyWrapper(
                         cycle = motion.unlockCycle,
+                        active = isCurrentPage,
                         startOffsetX = dx,
                         startOffsetY = dy,
                         delayMillis = 55 + (rIdx * 4 + cIdx) * 18
@@ -1181,18 +1332,19 @@ private fun HomePageOne(
 
 @Composable
 private fun HomePageTwo(
-    apps: List<InstalledApp>,
+    gridApps: List<InstalledApp>,
     motion: UnlockMotionState,
+    isCurrentPage: Boolean,
     showLabels: Boolean,
     showBadges: Boolean,
     onLaunchPackage: (String) -> Unit,
     onLaunchAssistant: () -> Unit,
     onOpenWeatherDetail: () -> Unit
 ) {
-    val gridApps = apps.drop(12).take(12)
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         OutsideInFlyWrapper(
             cycle = motion.unlockCycle,
+            active = isCurrentPage,
             startOffsetX = 0f,
             startOffsetY = -170f,
             delayMillis = 0
@@ -1201,7 +1353,8 @@ private fun HomePageTwo(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(190.dp)
-                    .clickable(onClick = onOpenWeatherDetail),
+                    .clickable(onClick = onOpenWeatherDetail)
+                    .semantics { contentDescription = "Weather forecast detail" },
                 shape = RoundedCornerShape(28.dp),
                 color = Color(0xFF1C355E).copy(alpha = 0.90f),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
@@ -1219,7 +1372,7 @@ private fun HomePageTwo(
                     ) {
                         Text("23°", color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.Light)
                         Text(
-                            "Higher temperature is expected tomorr...",
+                            "Higher temperature is expected tomorrow.",
                             color = Color.White.copy(alpha = 0.9f),
                             fontSize = 12.sp,
                             maxLines = 2
@@ -1259,6 +1412,7 @@ private fun HomePageTwo(
                     val (dx, dy) = edgeVectorForSlot(cIdx, rIdx + 1)
                     OutsideInFlyWrapper(
                         cycle = motion.unlockCycle,
+                        active = isCurrentPage,
                         startOffsetX = dx,
                         startOffsetY = dy,
                         delayMillis = 55 + (rIdx * 4 + cIdx) * 18
@@ -1282,16 +1436,16 @@ private fun HomePageTwo(
 
 @Composable
 private fun IosDock(
-    apps: List<InstalledApp>,
+    dockApps: List<InstalledApp>,
     motion: UnlockMotionState,
     darkTint: Boolean,
     onLaunchPackage: (String) -> Unit,
     onLaunchAssistant: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val dockApps = apps.take(4)
     OutsideInFlyWrapper(
         cycle = motion.unlockCycle,
+        active = true,
         startOffsetX = 0f,
         startOffsetY = 180f,
         delayMillis = 70,
@@ -1318,6 +1472,7 @@ private fun IosDock(
                     }
                     OutsideInFlyWrapper(
                         cycle = motion.unlockCycle,
+                        active = true,
                         startOffsetX = dockDx,
                         startOffsetY = 120f,
                         delayMillis = 85 + index * 20
@@ -1327,22 +1482,25 @@ private fun IosDock(
                                 .size(62.dp)
                                 .clip(RoundedCornerShape(16.dp))
                                 .clickable { onLaunchPackage(app.packageName) }
+                                .semantics { contentDescription = app.label }
                         ) {
                             Image(
                                 bitmap = app.icon,
-                                contentDescription = app.label,
+                                contentDescription = null,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
                     }
                 }
-                if (dockApps.size < 4) {
+                repeat((4 - dockApps.size).coerceAtLeast(0)) {
                     Surface(
                         onClick = onLaunchAssistant,
                         shape = RoundedCornerShape(16.dp),
                         color = Color.White.copy(alpha = 0.16f),
-                        modifier = Modifier.size(62.dp)
+                        modifier = Modifier
+                            .size(62.dp)
+                            .semantics { contentDescription = "Voice Assistant" }
                     ) {}
                 }
             }
@@ -1374,11 +1532,12 @@ private fun SystemIconTile(
                 scaleY = scale
             }
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .semantics { contentDescription = app.label }
     ) {
         Box {
             Image(
                 bitmap = app.icon,
-                contentDescription = app.label,
+                contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .size(62.dp)
@@ -1418,6 +1577,7 @@ private fun SiriOrbTile(showLabel: Boolean, onClick: () -> Unit) {
         modifier = Modifier
             .width(74.dp)
             .clickable(onClick = onClick)
+            .semantics { contentDescription = "Assistant" }
     ) {
         Box(
             modifier = Modifier
@@ -1458,7 +1618,10 @@ private fun AnalogClockTile(
     val minAngle = (zdt.minute * 6f + zdt.second * 0.1f) - 90f
     val hrAngle = ((zdt.hour % 12) * 30f + zdt.minute * 0.5f) - 90f
 
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.semantics { contentDescription = "$city clock, $offsetLabel" }
+    ) {
         Canvas(modifier = Modifier.size(88.dp)) {
             drawCircle(color = Color.Black, radius = size.minDimension / 2f)
             val r = size.minDimension / 2f - 8f
@@ -1506,7 +1669,8 @@ private fun MiniPod(color: Color, symbol: String) {
         modifier = Modifier
             .size(48.dp)
             .clip(CircleShape)
-            .background(color),
+            .background(color)
+            .semantics { contentDescription = "Utility shortcut $symbol" },
         contentAlignment = Alignment.Center
     ) {
         Text(symbol, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
