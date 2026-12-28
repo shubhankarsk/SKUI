@@ -51,6 +51,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,8 +60,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
@@ -77,6 +80,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private const val COLUMNS = 4
 private const val ROWS = 6
@@ -138,6 +142,7 @@ fun IosExactLauncherScreen(
     val libraryPage = 1 + morePages.size
     val pagerState = rememberPagerState(pageCount = { libraryPage + 1 })
     val motion = UnlockMotion(unlockCycle, screenWasOff)
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(homeSignal) {
         if (homeSignal > 0) {
@@ -173,7 +178,7 @@ fun IosExactLauncherScreen(
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = if (prefs.darkGlassTint) 0.22f else 0.05f))
+                .background(Color.Black.copy(alpha = if (prefs.darkGlassTint) 0.12f else 0f))
         )
 
         Column(
@@ -206,14 +211,19 @@ fun IosExactLauncherScreen(
                 }
             }
 
-            PageDots(count = libraryPage + 1, current = pagerState.currentPage)
+            PageIndicator(
+                count = libraryPage + 1,
+                current = pagerState.currentPage,
+                swiping = pagerState.isScrollInProgress,
+                onSearch = { scope.launch { pagerState.animateScrollToPage(libraryPage) } }
+            )
 
             GlassCard(
                 darkTint = prefs.darkGlassTint,
-                radius = 36,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
+                radius = 38,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)
             ) {
-                Row(Modifier.fillMaxWidth().padding(vertical = 14.dp)) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
                     dockApps.forEachIndexed { index, app ->
                         FlyIn(motion, index.toFloat(), 6f, Modifier.weight(1f)) {
                             AppIcon(app, showLabel = false) { onLaunchApp(app) }
@@ -360,6 +370,8 @@ private fun AppIcon(app: InstalledApp, showLabel: Boolean, onClick: () -> Unit) 
                 text = app.label,
                 color = Color.White,
                 fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.55f), Offset(0f, 1f), 6f)),
                 maxLines = 1,
                 textAlign = TextAlign.Center,
                 overflow = TextOverflow.Ellipsis
@@ -368,21 +380,65 @@ private fun AppIcon(app: InstalledApp, showLabel: Boolean, onClick: () -> Unit) 
     }
 }
 
+/** iOS shows a Search pill at rest and page dots while the pages are moving. */
 @Composable
-private fun PageDots(count: Int, current: Int) {
-    Row(
-        modifier = Modifier.fillMaxWidth().height(20.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
+private fun PageIndicator(count: Int, current: Int, swiping: Boolean, onSearch: () -> Unit) {
+    var showDots by remember { mutableStateOf(false) }
+    LaunchedEffect(swiping) {
+        if (swiping) {
+            showDots = true
+        } else {
+            delay(700L)
+            showDots = false
+        }
+    }
+    Box(
+        modifier = Modifier.fillMaxWidth().height(40.dp),
+        contentAlignment = Alignment.Center
     ) {
-        repeat(count) { index ->
-            Box(
-                Modifier
-                    .padding(horizontal = 4.dp)
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = if (index == current) 1f else 0.4f))
-            )
+        Surface(
+            onClick = onSearch,
+            shape = RoundedCornerShape(999.dp),
+            color = Color.White.copy(alpha = 0.22f),
+            modifier = Modifier
+                .animateContentSize()
+                .semantics { contentDescription = "Search apps" }
+        ) {
+            Row(
+                modifier = Modifier.height(28.dp).padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (showDots) {
+                    repeat(count) { index ->
+                        Box(
+                            Modifier
+                                .padding(horizontal = 4.dp)
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = if (index == current) 1f else 0.4f))
+                        )
+                    }
+                } else {
+                    Canvas(Modifier.size(11.dp)) {
+                        val stroke = 1.5.dp.toPx()
+                        drawCircle(
+                            Color.White,
+                            radius = size.width * 0.32f,
+                            center = Offset(size.width * 0.4f, size.height * 0.4f),
+                            style = Stroke(stroke)
+                        )
+                        drawLine(
+                            Color.White,
+                            Offset(size.width * 0.64f, size.height * 0.64f),
+                            Offset(size.width * 0.95f, size.height * 0.95f),
+                            stroke,
+                            StrokeCap.Round
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    Text("Search", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                }
+            }
         }
     }
 }
