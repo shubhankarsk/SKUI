@@ -24,6 +24,43 @@ data class InstalledApp(
     val icon: ImageBitmap
 )
 
+data class LauncherPreferencesState(
+    val darkGlassTint: Boolean = true,
+    val showAppLabels: Boolean = true,
+    val showBadges: Boolean = true,
+    val torchBeamFocus: Float = 0.55f,
+    val pinnedDockPackages: List<String> = emptyList(),
+    val pinnedGridPackages: List<String> = emptyList()
+)
+
+class LauncherPrefsStore(context: Context) {
+    private val prefs = context.getSharedPreferences("skui_launcher_prefs", Context.MODE_PRIVATE)
+
+    fun load(): LauncherPreferencesState {
+        val dockCsv = prefs.getString("pinned_dock", "").orEmpty()
+        val gridCsv = prefs.getString("pinned_grid", "").orEmpty()
+        return LauncherPreferencesState(
+            darkGlassTint = prefs.getBoolean("dark_glass_tint", true),
+            showAppLabels = prefs.getBoolean("show_app_labels", true),
+            showBadges = prefs.getBoolean("show_badges", true),
+            torchBeamFocus = prefs.getFloat("torch_beam_focus", 0.55f).coerceIn(0f, 1f),
+            pinnedDockPackages = dockCsv.split(',').map { it.trim() }.filter { it.isNotEmpty() },
+            pinnedGridPackages = gridCsv.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        )
+    }
+
+    fun save(state: LauncherPreferencesState) {
+        prefs.edit()
+            .putBoolean("dark_glass_tint", state.darkGlassTint)
+            .putBoolean("show_app_labels", state.showAppLabels)
+            .putBoolean("show_badges", state.showBadges)
+            .putFloat("torch_beam_focus", state.torchBeamFocus.coerceIn(0f, 1f))
+            .putString("pinned_dock", state.pinnedDockPackages.joinToString(","))
+            .putString("pinned_grid", state.pinnedGridPackages.joinToString(","))
+            .apply()
+    }
+}
+
 class MainActivity : FragmentActivity() {
 
     private val roleLauncher = registerForActivityResult(
@@ -34,12 +71,16 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
+        val prefsStore = LauncherPrefsStore(this)
+        val initialPrefs = prefsStore.load()
         val installedApps = loadInstalledApps()
 
         setContent {
             IosExactLauncherScreen(
                 activity = this,
                 installedApps = installedApps,
+                initialPrefs = initialPrefs,
+                onSavePrefs = { updated -> prefsStore.save(updated) },
                 onLaunchPackage = { pkg -> launchPackage(pkg) },
                 onLaunchAssistant = { launchBixbyOrAssistant(this) },
                 onRequestDefaultLauncher = { promptSetDefaultLauncher(this) }
@@ -94,8 +135,8 @@ class MainActivity : FragmentActivity() {
     }
 }
 
-private fun Drawable.toComposeBitmap(sizePx: Int = 192): ImageBitmap {
-    if (this is BitmapDrawable && bitmap != null) {
+private fun Drawable.toComposeBitmap(sizePx: Int = 128): ImageBitmap {
+    if (this is BitmapDrawable) {
         return Bitmap.createScaledBitmap(bitmap, sizePx, sizePx, true).asImageBitmap()
     }
     val bmp = createBitmap(sizePx, sizePx)
