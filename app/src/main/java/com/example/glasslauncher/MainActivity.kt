@@ -1,94 +1,103 @@
 package com.example.glasslauncher
 
+import android.app.KeyguardManager
 import android.app.role.RoleManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
-import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.core.graphics.createBitmap
-import androidx.fragment.app.FragmentActivity
 import java.io.File
 import java.io.FileOutputStream
+import kotlin.concurrent.thread
 
 data class InstalledApp(
     val packageName: String,
+    val activityName: String,
     val label: String,
     val icon: ImageBitmap
-)
+) {
+    val key: String get() = "$packageName/$activityName"
+}
 
 data class LauncherPreferencesState(
     val darkGlassTint: Boolean = true,
     val showAppLabels: Boolean = true,
-    val showBadges: Boolean = true,
-    val torchBeamFocus: Float = 0.55f,
-    val wallpaperPath: String? = null,
-    val pinnedDockPackages: List<String> = emptyList(),
-    val pinnedGridPackages: List<String> = emptyList()
+    val pinnedDockPackages: List<String> = emptyList()
 )
 
 class LauncherPrefsStore(context: Context) {
     private val prefs = context.getSharedPreferences("skui_launcher_prefs", Context.MODE_PRIVATE)
 
-    fun load(): LauncherPreferencesState {
-        val dockCsv = prefs.getString("pinned_dock", "").orEmpty()
-        val gridCsv = prefs.getString("pinned_grid", "").orEmpty()
-        val rawWallpaper = prefs.getString("wallpaper_path", null)
-        val validWallpaper = rawWallpaper?.takeIf { File(it).exists() }
-        return LauncherPreferencesState(
-            darkGlassTint = prefs.getBoolean("dark_glass_tint", true),
-            showAppLabels = prefs.getBoolean("show_app_labels", true),
-            showBadges = prefs.getBoolean("show_badges", true),
-            torchBeamFocus = prefs.getFloat("torch_beam_focus", 0.55f).coerceIn(0f, 1f),
-            wallpaperPath = validWallpaper,
-            pinnedDockPackages = dockCsv.split(',').map { it.trim() }.filter { it.isNotEmpty() },
-            pinnedGridPackages = gridCsv.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-        )
-    }
+    fun load() = LauncherPreferencesState(
+        darkGlassTint = prefs.getBoolean("dark_glass_tint", true),
+        showAppLabels = prefs.getBoolean("show_app_labels", true),
+        pinnedDockPackages = prefs.getString("pinned_dock", "").orEmpty()
+            .split(',').map { it.trim() }.filter { it.isNotEmpty() }
+    )
 
     fun save(state: LauncherPreferencesState) {
         prefs.edit()
             .putBoolean("dark_glass_tint", state.darkGlassTint)
             .putBoolean("show_app_labels", state.showAppLabels)
-            .putBoolean("show_badges", state.showBadges)
-            .putFloat("torch_beam_focus", state.torchBeamFocus.coerceIn(0f, 1f))
-            .putString("wallpaper_path", state.wallpaperPath)
-            .putString("pinned_dock", state.pinnedDockPackages.joinToString(","))
-            .putString("pinned_grid", state.pinnedGridPackages.joinToString(","))
             .apply()
     }
+
+    var wallpaperPath: String?
+        get() = prefs.getString("wallpaper_path", null)?.takeIf { File(it).exists() }
+        set(value) = prefs.edit().putString("wallpaper_path", value).apply()
 }
 
-class MainActivity : FragmentActivity() {
+class MainActivity : ComponentActivity() {
 
     private lateinit var prefsStore: LauncherPrefsStore
-    private var currentPrefs = LauncherPreferencesState()
-    private var onWallpaperUpdated: ((ImageBitmap?, String?) -> Unit)? = null
+
+    private var apps by mutableStateOf<List<InstalledApp>>(emptyList())
+    private var defaultDock by mutableStateOf<List<String>>(emptyList())
+    private var wallpaper by mutableStateOf<ImageBitmap?>(null)
+    private var screenWasOff by mutableStateOf(false)
+    private var unlockCycle by mutableIntStateOf(0)
+    private var homeSignal by mutableIntStateOf(0)
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            screenWasOff = true
+        }
+    }
+
+    private val packageReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = reloadApps()
+    }
 
     private val roleLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
-    ) { /* User picked or dismissed default Home app */ }
+    ) { }
 
     private val wallpaperPicker = registerForActivityResult(
         ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
-        val savedPath = importWallpaper(uri)
-        val bitmap = savedPath?.let { loadWallpaperBitmap(it) }
-        currentPrefs = currentPrefs.copy(wallpaperPath = savedPath)
-        prefsStore.save(currentPrefs)
-        onWallpaperUpdated?.invoke(bitmap, savedPath)
+        val path = importWallpaper(uri) ?: return@registerForActivityResult
+        prefsStore.wallpaperPath = path
+        wallpaper = loadWallpaperBitmap(path)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -96,33 +105,104 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
 
         prefsStore = LauncherPrefsStore(this)
-        currentPrefs = prefsStore.load()
-        val installedApps = loadInstalledApps()
-        val initialWallpaper = currentPrefs.wallpaperPath?.let { loadWallpaperBitmap(it) }
+        wallpaper = prefsStore.wallpaperPath?.let { loadWallpaperBitmap(it) }
+        reloadApps()
+
+        registerReceiver(screenReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
+        registerReceiver(packageReceiver, IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addAction(Intent.ACTION_PACKAGE_CHANGED)
+            addDataScheme("package")
+        })
 
         setContent {
             IosExactLauncherScreen(
-                activity = this,
-                installedApps = installedApps,
-                initialPrefs = currentPrefs,
-                initialWallpaper = initialWallpaper,
-                onBindWallpaperCallback = { cb -> onWallpaperUpdated = cb },
+                installedApps = apps,
+                defaultDockPackages = defaultDock,
+                initialPrefs = prefsStore.load(),
+                wallpaper = wallpaper,
+                unlockCycle = unlockCycle,
+                screenWasOff = screenWasOff,
+                homeSignal = homeSignal,
                 onPickWallpaper = { wallpaperPicker.launch("image/*") },
                 onResetWallpaper = {
-                    currentPrefs.wallpaperPath?.let { runCatching { File(it).delete() } }
-                    currentPrefs = currentPrefs.copy(wallpaperPath = null)
-                    prefsStore.save(currentPrefs)
-                    onWallpaperUpdated?.invoke(null, null)
+                    prefsStore.wallpaperPath?.let { File(it).delete() }
+                    prefsStore.wallpaperPath = null
+                    wallpaper = null
                 },
-                onSavePrefs = { updated ->
-                    currentPrefs = updated.copy(wallpaperPath = currentPrefs.wallpaperPath)
-                    prefsStore.save(currentPrefs)
-                },
-                onLaunchPackage = { pkg -> launchPackage(pkg) },
+                onSavePrefs = { prefsStore.save(it) },
+                onLaunchApp = { launchApp(it) },
                 onLaunchAssistant = { launchBixbyOrAssistant(this) },
-                onRequestDefaultLauncher = { promptSetDefaultLauncher(this) }
+                onRequestDefaultLauncher = { promptSetDefaultLauncher() },
+                onReplayUnlock = { unlockCycle++ }
             )
         }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        val keyguard = getSystemService(KeyguardManager::class.java)
+        if (hasFocus && screenWasOff && !keyguard.isKeyguardLocked) {
+            screenWasOff = false
+            unlockCycle++
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.hasCategory(Intent.CATEGORY_HOME)) homeSignal++
+    }
+
+    override fun onDestroy() {
+        unregisterReceiver(screenReceiver)
+        unregisterReceiver(packageReceiver)
+        super.onDestroy()
+    }
+
+    private fun reloadApps() {
+        thread {
+            val loaded = loadInstalledApps()
+            val dock = findDefaultDockPackages()
+            runOnUiThread {
+                defaultDock = dock
+                apps = loaded
+            }
+        }
+    }
+
+    private fun findDefaultDockPackages(): List<String> = listOf(
+        Intent(Intent.ACTION_DIAL),
+        Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MESSAGING),
+        Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER),
+        Intent("android.media.action.STILL_IMAGE_CAMERA")
+    ).mapNotNull {
+        packageManager.resolveActivity(it, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+    }
+
+    private fun loadInstalledApps(): List<InstalledApp> {
+        val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return packageManager.queryIntentActivities(query, 0)
+            .filter { it.activityInfo.packageName != packageName }
+            .mapNotNull { info ->
+                val icon = runCatching { info.loadIcon(packageManager) }.getOrNull()
+                    ?: return@mapNotNull null
+                InstalledApp(
+                    packageName = info.activityInfo.packageName,
+                    activityName = info.activityInfo.name,
+                    label = info.loadLabel(packageManager).toString(),
+                    icon = icon.toComposeBitmap()
+                )
+            }
+            .sortedBy { it.label.lowercase() }
+    }
+
+    private fun launchApp(app: InstalledApp) {
+        val intent = Intent(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_LAUNCHER)
+            .setClassName(app.packageName, app.activityName)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        runCatching { startActivity(intent) }
     }
 
     private fun importWallpaper(uri: Uri): String? {
@@ -135,71 +215,29 @@ class MainActivity : FragmentActivity() {
         }.getOrNull()
     }
 
-    private fun loadWallpaperBitmap(path: String): ImageBitmap? {
-        return runCatching {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(path, bounds)
-            val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
-            val sample = if (maxDim > 1440) maxDim / 1440 else 1
-            val opts = BitmapFactory.Options().apply { inSampleSize = sample.coerceAtLeast(1) }
-            BitmapFactory.decodeFile(path, opts)?.asImageBitmap()
-        }.getOrNull()
-    }
+    private fun loadWallpaperBitmap(path: String): ImageBitmap? = runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+        val options = BitmapFactory.Options().apply { inSampleSize = (maxDim / 1440).coerceAtLeast(1) }
+        BitmapFactory.decodeFile(path, options)?.asImageBitmap()
+    }.getOrNull()
 
-    private fun promptSetDefaultLauncher(context: Context) {
+    private fun promptSetDefaultLauncher() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val roleManager = context.getSystemService(RoleManager::class.java)
-            if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_HOME)) {
-                if (!roleManager.isRoleHeld(RoleManager.ROLE_HOME)) {
-                    runCatching {
-                        roleLauncher.launch(roleManager.createRequestRoleIntent(RoleManager.ROLE_HOME))
-                        return
-                    }
-                }
+            val roles = getSystemService(RoleManager::class.java)
+            if (roles.isRoleAvailable(RoleManager.ROLE_HOME) && !roles.isRoleHeld(RoleManager.ROLE_HOME)) {
+                roleLauncher.launch(roles.createRequestRoleIntent(RoleManager.ROLE_HOME))
+                return
             }
         }
-        runCatching {
-            context.startActivity(
-                Intent(Settings.ACTION_HOME_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-        }
-    }
-
-    private fun loadInstalledApps(): List<InstalledApp> {
-        val queryIntent = Intent(Intent.ACTION_MAIN, null).apply {
-            addCategory(Intent.CATEGORY_LAUNCHER)
-        }
-        val resolveInfos = packageManager.queryIntentActivities(queryIntent, 0)
-        return resolveInfos
-            .mapNotNull { info ->
-                val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
-                val label = info.loadLabel(packageManager)?.toString().orEmpty()
-                val drawable = runCatching { info.loadIcon(packageManager) }.getOrNull()
-                    ?: return@mapNotNull null
-                InstalledApp(
-                    packageName = pkg,
-                    label = label,
-                    icon = drawable.toComposeBitmap()
-                )
-            }
-            .distinctBy { it.packageName }
-            .sortedBy { it.label.lowercase() }
-    }
-
-    private fun launchPackage(packageName: String) {
-        val launchIntent = packageManager.getLaunchIntentForPackage(packageName) ?: return
-        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { startActivity(launchIntent) }
+        runCatching { startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
     }
 }
 
-private fun Drawable.toComposeBitmap(sizePx: Int = 128): ImageBitmap {
-    if (this is BitmapDrawable) {
-        return Bitmap.createScaledBitmap(bitmap, sizePx, sizePx, true).asImageBitmap()
-    }
-    val bmp = createBitmap(sizePx, sizePx)
-    val canvas = Canvas(bmp)
-    setBounds(0, 0, canvas.width, canvas.height)
-    draw(canvas)
-    return bmp.asImageBitmap()
+private fun Drawable.toComposeBitmap(sizePx: Int = 192): ImageBitmap {
+    val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    setBounds(0, 0, sizePx, sizePx)
+    draw(Canvas(bitmap))
+    return bitmap.asImageBitmap()
 }
