@@ -1,17 +1,22 @@
 package com.example.glasslauncher
 
+import android.app.role.RoleManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import android.provider.Settings
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.createBitmap
+import androidx.fragment.app.FragmentActivity
 
 data class InstalledApp(
     val packageName: String,
@@ -19,7 +24,12 @@ data class InstalledApp(
     val icon: ImageBitmap
 )
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
+
+    private val roleLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { /* User picked or dismissed default Home app */ }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -28,9 +38,30 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             IosExactLauncherScreen(
+                activity = this,
                 installedApps = installedApps,
                 onLaunchPackage = { pkg -> launchPackage(pkg) },
-                onLaunchAssistant = { launchBixbyOrAssistant(this) }
+                onLaunchAssistant = { launchBixbyOrAssistant(this) },
+                onRequestDefaultLauncher = { promptSetDefaultLauncher(this) }
+            )
+        }
+    }
+
+    private fun promptSetDefaultLauncher(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val roleManager = context.getSystemService(RoleManager::class.java)
+            if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_HOME)) {
+                if (!roleManager.isRoleHeld(RoleManager.ROLE_HOME)) {
+                    runCatching {
+                        roleLauncher.launch(roleManager.createRequestRoleIntent(RoleManager.ROLE_HOME))
+                        return
+                    }
+                }
+            }
+        }
+        runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_HOME_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
         }
     }
