@@ -7,6 +7,7 @@ import android.content.pm.LauncherApps
 import android.content.pm.ShortcutInfo
 import android.net.Uri
 import android.os.Process
+import android.os.SystemClock
 import android.provider.AlarmClock
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
@@ -17,6 +18,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -27,7 +29,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -35,7 +36,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -65,8 +66,10 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -75,8 +78,10 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -90,6 +95,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -106,10 +112,14 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
@@ -117,7 +127,9 @@ import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
@@ -136,8 +148,11 @@ import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -156,6 +171,61 @@ private data class UnlockMotion(val cycle: Int, val hidden: Boolean)
 /** The app whose icon grows into, and settles back out of, its window. */
 private class LaunchMotion(val key: String?, val amount: () -> Float)
 
+/** A panel over the Home Screen. A finger can drive [progress] directly, and springs finish the move. */
+private class Panel {
+    val progress = Animatable(0f)
+    var open by mutableStateOf(false)
+    val showing by derivedStateOf { open || progress.value > 0.002f }
+}
+
+private enum class Pull { Controls, Notifications, Search }
+
+/** Slides icons from their old place to their new one after the layout changes under them. */
+private class Reflow(private val scope: CoroutineScope) {
+    class Slide {
+        var place: Offset? = null
+        var round = 0
+        var shift by mutableStateOf(Offset.Zero)
+        var job: Job? = null
+    }
+
+    private val slides = HashMap<String, Slide>()
+    private var round = 0
+    private var startedAt = 0L
+
+    fun slide(id: String) = slides.getOrPut(id) { Slide() }
+
+    /** Call just before changing the layout. */
+    fun begin() {
+        round++
+        startedAt = SystemClock.uptimeMillis()
+    }
+
+    fun onPlaced(slide: Slide, place: Offset) {
+        val before = slide.place
+        slide.place = place
+        if (slide.round == round) return
+        slide.round = round
+        // Later movement comes from page swipes, not from this change.
+        if (before == null || SystemClock.uptimeMillis() - startedAt > 120L) return
+        val from = before - place + slide.shift
+        if (from.getDistance() < 2f) return
+        slide.shift = from
+        slide.job?.cancel()
+        slide.job = scope.launch {
+            animate(1f, 0f, animationSpec = spring(dampingRatio = 0.78f, stiffness = 340f)) { left, _ ->
+                slide.shift = from * left
+            }
+        }
+    }
+}
+
+/** Keeps content composed and measured, ready to appear without a hitch, but only shows it on demand. */
+private fun Modifier.placedWhen(shown: () -> Boolean): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    layout(placeable.width, placeable.height) { if (shown()) placeable.place(0, 0) }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun IosExactLauncherScreen(
@@ -165,21 +235,23 @@ fun IosExactLauncherScreen(
     screenWasOff: Boolean,
     homeSignal: Int,
     returnSignal: Int,
-    onLaunchApp: (InstalledApp, android.graphics.Rect?) -> Unit
+    onLaunchApp: (InstalledApp, android.graphics.Rect?) -> Unit,
+    onPickWallpaper: () -> Unit
 ) {
     val context = LocalContext.current
     val prefs = LauncherState.prefs
     val wallpaper = LauncherState.wallpaper
-    val backdrop = LauncherState.backdrop
+    val frosted = LauncherState.frosted
 
-    var showSearch by remember { mutableStateOf(false) }
-    var showControls by remember { mutableStateOf(false) }
+    val search = remember { Panel() }
+    val controls = remember { Panel() }
     var editing by remember { mutableStateOf(false) }
     var openFolderId by remember { mutableStateOf<String?>(null) }
     var menuId by remember { mutableStateOf<String?>(null) }
     var layout by remember { mutableStateOf(LauncherState.store.layoutJson?.let { HomeLayout.fromJson(it) }) }
 
     var dragId by remember { mutableStateOf<String?>(null) }
+    var mergeId by remember { mutableStateOf<String?>(null) }
     var dragPosition by remember { mutableStateOf(Offset.Zero) }
     var edgeDirection by remember { mutableIntStateOf(0) }
     val places = remember { HashMap<String, LayoutCoordinates>() }
@@ -217,6 +289,21 @@ fun IosExactLauncherScreen(
     val motion = if (prefs.unlockAnimation) UnlockMotion(unlockCycle, screenWasOff) else UnlockMotion(0, false)
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
+    val reflow = remember { Reflow(scope) }
+    val pullTravel = with(LocalDensity.current) { 300.dp.toPx() }
+
+    /** [velocity] is in panel lengths per second, so a flick carries straight into the spring. */
+    fun show(panel: Panel, open: Boolean, velocity: Float = 0f) {
+        if (panel.open != open) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        panel.open = open
+        val speed = LauncherState.prefs.animationSpeed
+        val motion = if (open) {
+            spring<Float>(dampingRatio = 0.78f, stiffness = 260f * speed * speed)
+        } else {
+            spring<Float>(dampingRatio = 1f, stiffness = 380f * speed * speed)
+        }
+        scope.launch { panel.progress.animateTo(if (open) 1f else 0f, motion, velocity) }
+    }
 
     // 0 on the icon pages, 1 on the App Library.
     val library = {
@@ -226,7 +313,7 @@ fun IosExactLauncherScreen(
     // 1 while an app is opening over the Home Screen, springing back to 0 on return.
     val recede = remember { Animatable(0f) }
     var launchedKey by remember { mutableStateOf<String?>(null) }
-    val launchMotion = LaunchMotion(launchedKey) { recede.value }
+    val launchMotion = remember(launchedKey) { LaunchMotion(launchedKey) { recede.value } }
     val settle = spring<Float>(dampingRatio = 0.8f, stiffness = 240f * prefs.animationSpeed * prefs.animationSpeed)
     LaunchedEffect(returnSignal) {
         if (returnSignal > 0) {
@@ -243,11 +330,16 @@ fun IosExactLauncherScreen(
         }
     }
 
-    val covered by animateFloatAsState(
-        targetValue = if (showSearch || showControls || openFolderId != null || menuId != null) 1f else 0f,
+    val popup = animateFloatAsState(
+        targetValue = if (openFolderId != null || menuId != null) 1f else 0f,
         animationSpec = spring(dampingRatio = 1f, stiffness = 380f),
-        label = "covered"
+        label = "popup"
     )
+    // Read only while drawing, so moving a panel never rebuilds the screen.
+    val covered = { maxOf(popup.value, controls.progress.value, search.progress.value).coerceIn(0f, 1f) }
+    val tipFits by remember {
+        derivedStateOf { covered() < 0.01f && pagerState.currentPage < latestLibraryPage && !editing }
+    }
 
     fun boundsOf(id: String): Rect? = places[id]?.takeIf { it.isAttached }?.boundsInRoot()
 
@@ -255,7 +347,7 @@ fun IosExactLauncherScreen(
         val from = boundsOf(app.key)?.takeIf { it.width > 0f }?.let {
             android.graphics.Rect(it.left.toInt(), it.top.toInt(), it.right.toInt(), it.bottom.toInt())
         }
-        showSearch = false
+        if (search.open) show(search, false)
         openFolderId = null
         menuId = null
         launchedKey = app.key
@@ -295,20 +387,18 @@ fun IosExactLauncherScreen(
         dragId = null
         edgeDirection = 0
         val current = layout ?: return
+        val merging = mergeId
+        mergeId = null
         val targetId = entryAt(position, except = id)
-        val target = targetId?.let { boundsOf(it) }
-        val onCentre = target != null &&
-            (position - target.center).getDistance() < target.width * 0.3f
         val overDock = dockPlace?.takeIf { it.isAttached }?.boundsInRoot()?.contains(position) == true
         val next = when {
-            targetId != null && onCentre && current.merge(id, targetId) != current ->
-                current.merge(id, targetId)
-            overDock -> {
-                val index = current.dock.count {
-                    it.id != id && (boundsOf(it.id)?.center?.x ?: Float.MAX_VALUE) < position.x
-                }
+            merging != null -> current.merge(id, merging)
+            overDock && current.dock.none { it.id == id } -> {
+                val index = current.dock.count { (boundsOf(it.id)?.center?.x ?: Float.MAX_VALUE) < position.x }
                 current.move(id, true, index)
             }
+            // The icons have usually parted already, and the gap under the finger is this icon's own.
+            overDock || boundsOf(id)?.contains(position) == true -> current
             targetId != null -> {
                 val index = current.home.indexOfFirst { it.id == targetId }
                 if (index < 0) current else current.move(id, false, index)
@@ -319,14 +409,63 @@ fun IosExactLauncherScreen(
             }
             else -> current
         }
+        reflow.begin()
         commit(next)
+    }
+
+    // While an icon is carried, the others part to make room, or a folder starts to form under it.
+    LaunchedEffect(dragId) {
+        val id = dragId ?: return@LaunchedEffect
+        var hovering: String? = null
+        var since = 0L
+        while (true) {
+            delay(40L)
+            val current = layout ?: continue
+            val targetId = if (edgeDirection != 0 || pagerState.isScrollInProgress) null else entryAt(dragPosition, id)
+            val bounds = targetId?.let { boundsOf(it) }
+            if (targetId == null || bounds == null) {
+                hovering = null
+                mergeId = null
+                continue
+            }
+            val onCentre = (dragPosition - bounds.center).getDistance() < bounds.width * 0.24f
+            val now = SystemClock.uptimeMillis()
+            val spot = "$targetId $onCentre"
+            if (spot != hovering) {
+                hovering = spot
+                since = now
+                mergeId = null
+                continue
+            }
+            if (now - since < (if (onCentre) 320L else 150L)) continue
+            if (onCentre) {
+                if (mergeId == null && current.merge(id, targetId) != current) {
+                    mergeId = targetId
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                }
+                continue
+            }
+            val dockIndex = current.dock.indexOfFirst { it.id == targetId }
+            val homeIndex = current.home.indexOfFirst { it.id == targetId }
+            val next = when {
+                homeIndex >= 0 -> current.move(id, false, homeIndex)
+                current.dock.any { it.id == id } -> current.move(id, true, dockIndex)
+                else -> current
+            }
+            if (next != current) {
+                reflow.begin()
+                layout = next
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+            hovering = null
+        }
     }
 
     LaunchedEffect(homeSignal) {
         if (homeSignal > 0) {
-            val somethingOpen = showSearch || showControls || openFolderId != null || menuId != null || editing
-            showSearch = false
-            showControls = false
+            val somethingOpen = search.open || controls.open || openFolderId != null || menuId != null || editing
+            if (search.open) show(search, false)
+            if (controls.open) show(controls, false)
             openFolderId = null
             menuId = null
             editing = false
@@ -348,8 +487,8 @@ fun IosExactLauncherScreen(
         when {
             menuId != null -> menuId = null
             openFolderId != null -> openFolderId = null
-            showSearch -> showSearch = false
-            showControls -> showControls = false
+            search.open -> show(search, false)
+            controls.open -> show(controls, false)
             editing -> editing = false
             pagerState.currentPage != 0 -> scope.launch { pagerState.animateScrollToPage(0) }
         }
@@ -365,10 +504,68 @@ fun IosExactLauncherScreen(
             .fillMaxSize()
             .onSizeChanged { rootSize = it }
             .pointerInput(Unit) {
+                // One place decides every downward pull, and sees the touch before the island or the
+                // icons do. It commits early, ahead of the point where Android shows its own bar.
+                val topStrip = 60.dp.toPx()
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val top = down.position.y < topStrip
+                    if (editing || controls.open || search.open || openFolderId != null || menuId != null ||
+                        (pagerState.currentPage == latestLibraryPage && !top)
+                    ) return@awaitEachGesture
+
+                    val right = down.position.x > size.width / 2
+                    val pull = when {
+                        right && (top || down.position.y < size.height * 0.3f) -> Pull.Controls
+                        top -> Pull.Notifications
+                        else -> Pull.Search
+                    }
+                    val panel = if (pull == Pull.Search) search else controls
+                    val tracker = VelocityTracker()
+                    var claimed = false
+                    var from = 0f
+                    var base = 0f
+                    while (true) {
+                        val change = awaitPointerEvent(PointerEventPass.Initial)
+                            .changes.firstOrNull { it.id == down.id } ?: break
+                        val moved = change.position - down.position
+                        if (!claimed) {
+                            // A long press or a sideways swipe owns this touch instead.
+                            if (!change.pressed || editing || menuId != null ||
+                                moved.y < -viewConfiguration.touchSlop ||
+                                (abs(moved.x) > viewConfiguration.touchSlop && abs(moved.x) > moved.y)
+                            ) return@awaitEachGesture
+                            if (moved.y <= viewConfiguration.touchSlop) continue
+                            claimed = true
+                            from = change.position.y
+                            // Catches a panel that is still closing, instead of jumping back to the start.
+                            base = panel.progress.value
+                            if (pull == Pull.Notifications) context.openNotifications()
+                        }
+                        val cancelled = !change.pressed && change.isConsumed
+                        tracker.addPosition(change.uptimeMillis, change.position)
+                        change.consume()
+                        if (pull != Pull.Notifications) {
+                            val reached = (base + (change.position.y - from) / pullTravel).coerceAtLeast(0f)
+                            // Past the end the panel still gives a little, like stretched rubber.
+                            val shown = if (reached <= 1f) reached else 1f + 0.12f * (1f - exp(1f - reached))
+                            if (change.pressed) {
+                                scope.launch { panel.progress.snapTo(shown) }
+                            } else {
+                                val speed = if (cancelled) 0f else tracker.calculateVelocity().y / pullTravel
+                                // If Android takes the touch away mid-pull, the pull still counts.
+                                show(panel, cancelled || reached + speed * 0.2f > 0.3f, speed)
+                            }
+                        }
+                        if (!change.pressed) break
+                    }
+                }
+            }
+            .pointerInput(Unit) {
                 val edge = 28.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    if (showSearch || showControls || openFolderId != null || menuId != null ||
+                    if (search.open || controls.open || openFolderId != null || menuId != null ||
                         pagerState.currentPage == latestLibraryPage
                     ) return@awaitEachGesture
 
@@ -422,12 +619,20 @@ fun IosExactLauncherScreen(
                 }
             }
     ) {
-        // Everything in this box blurs together behind folders, menus, Search and Control Center.
+        // The Home Screen is recorded as it draws. Panels blur that recording and bend it in their glass.
+        val homeLayer = rememberGraphicsLayer()
+        val blurLayer = rememberGraphicsLayer()
         Box(
-            Modifier.fillMaxSize().graphicsLayer {
-                val radius = 26.dp.toPx() * covered
-                renderEffect = if (radius > 0.5f) BlurEffect(radius, radius, TileMode.Clamp) else null
-            }
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    // Over the phone's own wallpaper the sharp icons must fade out from under the blur.
+                    alpha = if (LauncherState.wallpaper == null) 1f - covered() else 1f
+                }
+                .drawWithContent {
+                    homeLayer.record { this@drawWithContent.drawContent() }
+                    drawLayer(homeLayer)
+                }
         ) {
             // With no photo chosen in SKUI Settings, the window shows the phone's own wallpaper.
             if (wallpaper != null) {
@@ -442,10 +647,10 @@ fun IosExactLauncherScreen(
                     }
                 )
             }
-            if (backdrop != null) {
-                val frosted = remember(backdrop) { backdrop.asImageBitmap() }
+            if (frosted != null) {
+                val frost = remember(frosted) { frosted.asImageBitmap() }
                 Image(
-                    bitmap = frosted,
+                    bitmap = frost,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize().graphicsLayer { alpha = library() }
@@ -455,14 +660,14 @@ fun IosExactLauncherScreen(
                 Modifier
                     .fillMaxSize()
                     .drawBehind {
-                        val libraryDim = (if (backdrop == null) 0.45f else 0.2f) * library()
+                        val libraryDim = (if (frosted == null) 0.45f else 0.2f) * library()
                         drawRect(Color.Black.copy(alpha = (LauncherState.prefs.wallpaperDim + libraryDim).coerceAtMost(0.9f)))
                     }
             )
 
             Box(
                 Modifier.fillMaxSize().graphicsLayer {
-                    val scale = 1f - 0.12f * recede.value - 0.05f * covered
+                    val scale = 1f - 0.12f * recede.value - 0.05f * covered()
                     scaleX = scale
                     scaleY = scale
                 }
@@ -472,25 +677,6 @@ fun IosExactLauncherScreen(
                     beyondViewportPageCount = 1,
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(Unit) {
-                            var pulled = 0f
-                            var start = Offset.Zero
-                            detectVerticalDragGestures(
-                                onDragStart = {
-                                    pulled = 0f
-                                    start = it
-                                },
-                                onDragEnd = {
-                                    if (pulled > 60.dp.toPx() && !editing && pagerState.currentPage != latestLibraryPage) {
-                                        when {
-                                            start.y > size.height * 0.22f -> showSearch = true
-                                            start.x > size.width / 2 -> showControls = true
-                                            else -> context.openNotifications()
-                                        }
-                                    }
-                                }
-                            ) { _, amount -> pulled += amount }
-                        }
                 ) { page ->
                     val cell: @Composable (Entry) -> Unit = { entry ->
                         EntryIcon(
@@ -499,6 +685,8 @@ fun IosExactLauncherScreen(
                             showLabel = prefs.showAppLabels,
                             editing = editing,
                             hidden = dragId == entry.id,
+                            merging = mergeId == entry.id,
+                            reflow = reflow,
                             places = places,
                             launchMotion = launchMotion,
                             onClick = { open(entry) }
@@ -552,10 +740,10 @@ fun IosExactLauncherScreen(
                         .navigationBarsPadding()
                 ) {
                     PageIndicator(
+                        pager = pagerState,
                         count = libraryPage + 1,
-                        current = pagerState.currentPage,
-                        swiping = pagerState.isScrollInProgress || editing,
-                        onSearch = { if (!editing) showSearch = true }
+                        editing = editing,
+                        onSearch = { if (!editing) show(search, true) }
                     )
                     val dockModifier = Modifier
                         .fillMaxWidth()
@@ -572,6 +760,8 @@ fun IosExactLauncherScreen(
                                             showLabel = false,
                                             editing = editing,
                                             hidden = dragId == entry.id,
+                                            merging = mergeId == entry.id,
+                                            reflow = reflow,
                                             places = places,
                                             launchMotion = launchMotion,
                                             onClick = { open(entry) }
@@ -588,6 +778,35 @@ fun IosExactLauncherScreen(
                     }
                 }
             }
+        }
+
+        // The blur is drawn once at quarter size and faded in, which costs far less than animating a
+        // full-size blur on every frame.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = covered() }
+                .drawBehind {
+                    val small = IntSize((size.width / 4f).roundToInt(), (size.height / 4f).roundToInt())
+                    if (small.width == 0 || small.height == 0) return@drawBehind
+                    blurLayer.record(small) {
+                        scale(0.25f, 0.25f, Offset.Zero) { drawLayer(homeLayer) }
+                    }
+                    val radius = 6.dp.toPx()
+                    blurLayer.renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
+                    scale(4f, 4f, Offset.Zero) { drawLayer(blurLayer) }
+                }
+        )
+
+        if (wallpaper == null && !prefs.glassTipDismissed && tipFits && layout != null) {
+            GlassTip(
+                onChoose = onPickWallpaper,
+                onDismiss = { LauncherState.update(prefs.copy(glassTipDismissed = true)) },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(start = 18.dp, end = 18.dp, bottom = BOTTOM_AREA.dp)
+            )
         }
 
         val dragged = (home + dock).firstOrNull { it.id == dragId }
@@ -624,6 +843,7 @@ fun IosExactLauncherScreen(
             }
         }
 
+        CompositionLocalProvider(LocalGlassSource provides homeLayer) {
         // Keeps drawing the folder while its closing animation runs.
         val folder = (home + dock).filterIsInstance<Entry.Folder>().firstOrNull { it.id == openFolderId }
         var lastFolder by remember { mutableStateOf<Entry.Folder?>(null) }
@@ -668,30 +888,101 @@ fun IosExactLauncherScreen(
             )
         }
 
-        AnimatedVisibility(
-            visible = showSearch,
-            enter = fadeIn(tween(200)) + slideInVertically(spring(dampingRatio = 0.9f, stiffness = 300f)) { -it / 12 },
-            exit = fadeOut(tween(160))
-        ) {
-            SearchOverlay(installedApps, topInset, onLaunch = { launch(it) }, onClose = { showSearch = false })
+        if (search.showing) {
+            Box(
+                Modifier.fillMaxSize().graphicsLayer {
+                    val p = search.progress.value
+                    alpha = (p * 1.4f).coerceIn(0f, 1f)
+                    translationY = (p - 1f) * 48.dp.toPx()
+                }
+            ) {
+                SearchOverlay(
+                    installedApps, topInset, active = search.open,
+                    onLaunch = { launch(it) }, onClose = { show(search, false) }
+                )
+            }
         }
 
-        AnimatedVisibility(
-            visible = showControls,
-            enter = fadeIn(tween(180)) + scaleIn(
-                spring(dampingRatio = 0.78f, stiffness = 300f), initialScale = 0.7f, transformOrigin = TransformOrigin(1f, 0f)
-            ),
-            exit = fadeOut(tween(160)) + scaleOut(
-                tween(200), targetScale = 0.8f, transformOrigin = TransformOrigin(1f, 0f)
+        // Built shortly after start and then kept ready, so the first pull does not stutter.
+        var controlsReady by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            delay(1500L)
+            controlsReady = true
+        }
+        if (controlsReady || controls.showing) {
+            CompositionLocalProvider(LocalGlassPresence provides { controls.progress.value }) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .placedWhen { controls.showing }
+                        .graphicsLayer {
+                            val p = controls.progress.value
+                            alpha = (p * 1.6f).coerceIn(0f, 1f)
+                            scaleX = 0.82f + 0.18f * p
+                            scaleY = 0.72f + 0.28f * p
+                            transformOrigin = TransformOrigin(0.85f, 0f)
+                        }
+                ) {
+                    ControlCenter(
+                        topInset = topInset,
+                        visible = controls.showing,
+                        onClose = { show(controls, false) },
+                        onDrag = { amount ->
+                            scope.launch {
+                                controls.progress.snapTo((controls.progress.value + amount / pullTravel).coerceIn(0f, 1.05f))
+                            }
+                        },
+                        onRelease = { speed ->
+                            val flick = speed / pullTravel
+                            show(controls, controls.progress.value + flick * 0.2f > 0.72f, flick)
+                        }
+                    )
+                }
+            }
+        }
+        }
+
+        if (prefs.iosStatusBar) {
+            IosStatusBar(
+                height = topInset,
+                onNotifications = { context.openNotifications() },
+                onControls = { show(controls, !controls.open) },
+                modifier = Modifier.align(Alignment.TopCenter)
             )
-        ) {
-            ControlCenter(topInset, onClose = { showControls = false })
         }
-
-        if (prefs.iosStatusBar) IosStatusBar(topInset, Modifier.align(Alignment.TopCenter))
         if (prefs.showIsland) {
             DynamicIsland(
                 Modifier.align(Alignment.TopCenter).padding(top = ((topInset - 34.dp) / 2).coerceAtLeast(2.dp))
+            )
+        }
+    }
+}
+
+/** Shown until a photo is chosen, because without one the glass has nothing to bend. */
+@Composable
+private fun GlassTip(onChoose: () -> Unit, onDismiss: () -> Unit, modifier: Modifier) {
+    Column(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(28.dp))
+            .background(Color(0xF21C1C1E))
+            .padding(18.dp)
+    ) {
+        Text("Turn on Liquid Glass", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "Android won't let SKUI see your phone's wallpaper. Choose the same photo here and the glass can bend it.",
+            color = Color.White.copy(alpha = 0.7f),
+            fontSize = 14.sp
+        )
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(
+                "Not Now", color = Color.White.copy(alpha = 0.7f), fontSize = 16.sp,
+                modifier = Modifier.clickable(onClick = onDismiss).padding(vertical = 8.dp)
+            )
+            Text(
+                "Choose Photo", color = Color(0xFF0A84FF), fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clickable(onClick = onChoose).padding(vertical = 8.dp)
             )
         }
     }
@@ -710,11 +1001,29 @@ private fun EditPill(label: String, onClick: () -> Unit) {
     }
 }
 
-/** App icon with the Default, Dark or Tinted style from Settings. */
+/** App icon with the Default, Dark, Clear or Tinted style from Settings. */
 @Composable
 private fun AppArt(app: InstalledApp, size: Dp, modifier: Modifier = Modifier) {
     val style = LauncherState.prefs.iconStyle
     val tint = LauncherState.prefs.iconTint
+    val glyph = app.glyph
+    if (style == ICON_STYLE_CLEAR && glyph != null) {
+        // Tiny icons inside folders sit on glass already, so they only need a faint tile.
+        val tile = if (size < 32.dp) {
+            modifier.size(size).clip(RoundedCornerShape(size * 0.26f)).background(Color.White.copy(alpha = 0.16f))
+        } else {
+            modifier.size(size).glass(size * 0.26f)
+        }
+        Box(tile) {
+            Image(
+                bitmap = glyph,
+                contentDescription = null,
+                filterQuality = FilterQuality.Medium,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        return
+    }
     val filter = remember(style, tint) { iconFilter(style, tint) }
     Image(
         bitmap = app.icon,
@@ -764,6 +1073,8 @@ private fun EntryIcon(
     showLabel: Boolean,
     editing: Boolean,
     hidden: Boolean,
+    merging: Boolean,
+    reflow: Reflow,
     places: HashMap<String, LayoutCoordinates>,
     launchMotion: LaunchMotion,
     onClick: () -> Unit
@@ -774,7 +1085,7 @@ private fun EntryIcon(
     }
     val wiggle = if (editing) {
         val transition = rememberInfiniteTransition(label = "jiggle")
-        val angle by transition.animateFloat(
+        transition.animateFloat(
             initialValue = -1.8f,
             targetValue = 1.8f,
             animationSpec = infiniteRepeatable(
@@ -783,20 +1094,29 @@ private fun EntryIcon(
             ),
             label = "jiggle_angle"
         )
-        angle
     } else {
-        0f
+        null
     }
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val isLaunching = launchMotion.key == entry.id
+    val slide = remember(entry.id) { reflow.slide(entry.id) }
+    // Presses sink at once and spring back; an app hovering above makes its target swell into a folder.
+    val pop = animateFloatAsState(
+        targetValue = if (merging) 1.18f else if (pressed && !editing) 0.9f else 1f,
+        animationSpec = spring(dampingRatio = 0.5f, stiffness = 520f),
+        label = "icon_pop"
+    )
 
     DisposableEffect(entry.id) {
         onDispose { places.remove(entry.id) }
     }
 
     Box(
-        modifier = Modifier.onGloballyPositioned { places[entry.id] = it },
+        modifier = Modifier.onGloballyPositioned {
+            places[entry.id] = it
+            reflow.onPlaced(slide, it.positionInRoot())
+        },
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -804,11 +1124,13 @@ private fun EntryIcon(
             modifier = Modifier
                 .width(82.dp)
                 .graphicsLayer {
-                    rotationZ = wiggle
-                    val grow = if (isLaunching) 1f + 0.7f * launchMotion.amount() else 1f
+                    rotationZ = wiggle?.value ?: 0f
+                    translationX = slide.shift.x
+                    translationY = slide.shift.y
+                    val grow = pop.value * if (isLaunching) 1f + 0.7f * launchMotion.amount() else 1f
                     scaleX = grow
                     scaleY = grow
-                    alpha = if (hidden) 0f else if (pressed) 0.6f else 1f
+                    alpha = if (hidden) 0f else if (pressed) 0.75f else 1f
                 }
                 .clickable(interactionSource = interaction, indication = null, onClick = onClick)
                 .semantics { contentDescription = label }
@@ -1025,6 +1347,7 @@ private fun FolderOverlay(
 private fun SearchOverlay(
     apps: List<InstalledApp>,
     topInset: Dp,
+    active: Boolean,
     onLaunch: (InstalledApp) -> Unit,
     onClose: () -> Unit
 ) {
@@ -1040,12 +1363,13 @@ private fun SearchOverlay(
         onClose()
         context.open(Intent(Intent.ACTION_WEB_SEARCH).putExtra(SearchManager.QUERY, query.trim()))
     }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    val focusManager = LocalFocusManager.current
+    LaunchedEffect(active) { if (active) focus.requestFocus() else focusManager.clearFocus() }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = if (LauncherState.backdrop == null) 0.6f else 0.3f))
+            .background(Color.Black.copy(alpha = if (LauncherState.backdrop == null) 0.5f else 0.22f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -1210,9 +1534,15 @@ private fun AppIcon(app: InstalledApp, showLabel: Boolean, onClick: () -> Unit) 
     }
 }
 
-/** iOS shows a Search pill at rest and page dots while the pages are moving. */
+/** iOS shows a Search pill at rest and page dots while the pages move. Sliding along it flicks through pages. */
 @Composable
-private fun PageIndicator(count: Int, current: Int, swiping: Boolean, onSearch: () -> Unit) {
+private fun PageIndicator(pager: PagerState, count: Int, editing: Boolean, onSearch: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    val latestCount by rememberUpdatedState(count)
+    var scrubbing by remember { mutableStateOf(false) }
+    val current = pager.currentPage
+    val swiping = pager.isScrollInProgress || editing || scrubbing
     var showDots by remember { mutableStateOf(false) }
     LaunchedEffect(swiping) {
         if (swiping) {
@@ -1229,6 +1559,28 @@ private fun PageIndicator(count: Int, current: Int, swiping: Boolean, onSearch: 
         GlassCard(15, Modifier) {
             Row(
                 modifier = Modifier
+                    .pointerInput(Unit) {
+                        val step = 22.dp.toPx()
+                        var travelled = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                travelled = 0f
+                                scrubbing = true
+                            },
+                            onDragEnd = { scrubbing = false },
+                            onDragCancel = { scrubbing = false }
+                        ) { change, amount ->
+                            change.consume()
+                            travelled += amount
+                            val pages = (travelled / step).toInt()
+                            if (pages != 0) {
+                                travelled -= pages * step
+                                val target = (pager.currentPage + pages).coerceIn(0, latestCount - 1)
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                scope.launch { pager.scrollToPage(target) }
+                            }
+                        }
+                    }
                     .clickable(onClick = onSearch)
                     .semantics { contentDescription = "Search apps" }
                     .animateContentSize()

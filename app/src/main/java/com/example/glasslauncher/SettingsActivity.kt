@@ -63,6 +63,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -219,6 +220,8 @@ private fun SettingsScreen(onPickWallpaper: () -> Unit, onSetDefault: () -> Unit
 
                 SettingsPage.Wallpaper -> {
                     val wallpaper = LauncherState.wallpaper
+                    val context = LocalContext.current
+                    var applied by remember { mutableStateOf("Also Set as Phone Wallpaper") }
                     if (wallpaper != null) {
                         Image(
                             bitmap = wallpaper,
@@ -236,13 +239,20 @@ private fun SettingsScreen(onPickWallpaper: () -> Unit, onSetDefault: () -> Unit
                         ActionRow("Choose Photo", colors.link, onPickWallpaper)
                         if (wallpaper != null) {
                             Line(colors)
+                            ActionRow(applied, colors.link) {
+                                LauncherState.applyToPhone(context) { worked ->
+                                    applied = if (worked) "Phone Wallpaper Changed" else "Couldn't Change Phone Wallpaper"
+                                }
+                            }
+                            Line(colors)
                             ActionRow("Use Phone Wallpaper", colors.danger) { LauncherState.resetWallpaper() }
                         }
                     }
                     Footer(
                         colors,
-                        "Choose a photo here to get true frosted glass. Android does not let apps read the " +
-                            "phone's own wallpaper, so glass over it can only be translucent."
+                        "Choose a photo here to get full Liquid Glass. Android does not let apps read the phone's own " +
+                            "wallpaper, so glass over it can only catch the light. Setting the phone's wallpaper to match " +
+                            "makes opening and closing apps look seamless."
                     )
                     Group(colors) {
                         SliderRow(colors, "Dim", "${(prefs.wallpaperDim * 100).roundToInt()}%", prefs.wallpaperDim / 0.6f) {
@@ -281,7 +291,17 @@ private fun SettingsScreen(onPickWallpaper: () -> Unit, onSetDefault: () -> Unit
                             LauncherState.update(prefs.copy(refraction = it))
                         }
                     }
-                    Footer(colors, "Frost and Refraction need a photo chosen in Wallpaper.")
+                    Group(colors) {
+                        SwitchRow(colors, "Highlights Follow Tilt", prefs.motionLight) {
+                            LauncherState.update(prefs.copy(motionLight = it))
+                        }
+                    }
+                    Footer(
+                        colors,
+                        "Liquid Glass needs a photo chosen in Wallpaper. Drag the preview to feel it. Turning tilt off " +
+                            "saves a little battery while the Home Screen is showing."
+                    )
+                    Footer(colors, lensProblem?.let { "Lens: off ($it)" } ?: "Lens: working on this phone")
                 }
 
                 SettingsPage.Icons -> {
@@ -292,6 +312,10 @@ private fun SettingsScreen(onPickWallpaper: () -> Unit, onSetDefault: () -> Unit
                         Line(colors)
                         ChoiceRow(colors, "Dark", prefs.iconStyle == ICON_STYLE_DARK) {
                             LauncherState.update(prefs.copy(iconStyle = ICON_STYLE_DARK))
+                        }
+                        Line(colors)
+                        ChoiceRow(colors, "Clear", prefs.iconStyle == ICON_STYLE_CLEAR) {
+                            LauncherState.update(prefs.copy(iconStyle = ICON_STYLE_CLEAR))
                         }
                         Line(colors)
                         ChoiceRow(colors, "Tinted", prefs.iconStyle == ICON_STYLE_TINTED) {

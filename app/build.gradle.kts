@@ -12,8 +12,22 @@ android {
         applicationId = "com.example.glasslauncher"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 5
+        versionName = "0.5.0"
+    }
+
+    buildTypes {
+        // Built like a release, because Compose runs far slower in a debuggable app. Keeping the debug
+        // type keeps the same APK path and signing key, so updates still install over the old app.
+        debug {
+            isDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+        }
+    }
+    lint {
+        checkReleaseBuilds = false
     }
 
     buildFeatures {
@@ -37,5 +51,6 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.compose.animation:animation")
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
 }

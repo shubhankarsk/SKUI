@@ -2,11 +2,17 @@ package com.example.glasslauncher
 
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
+import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
 import androidx.annotation.RequiresApi
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -14,16 +20,28 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -31,11 +49,20 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.tanh
+import kotlinx.coroutines.launch
 
 /**
- * A rounded-rectangle lens: near the rim the backdrop is sampled from further inside, which bends
- * it the way thick glass does. A soft light from the top left picks out the edge.
+ * A rounded-rectangle lens. The middle is flat, so what is behind shows through unchanged; toward the
+ * rim the surface curves away like a droplet and samples from further and further inside. The corners
+ * split colour slightly, a hairline of light runs along the two sides facing the light, and glass
+ * swells under a fingertip. Works on premultiplied colour, so it can also sit over transparency.
+ * The rim curve and the corner-weighted colour split follow Kyant's AndroidLiquidGlass (Apache 2.0).
  */
 private const val LENS_SOURCE = """
 uniform shader backdrop;
@@ -46,11 +73,19 @@ uniform float imageScale;
 uniform float radius;
 uniform float rim;
 uniform float bend;
+uniform float pixel;
 uniform float4 tint;
+uniform float2 light;
+uniform float2 touch;
+uniform float glow;
 
 float edgeDistance(float2 p) {
     float2 q = abs(p) - size * 0.5 + float2(radius);
     return min(max(q.x, q.y), 0.0) + length(max(q, float2(0.0))) - radius;
+}
+
+float4 look(float2 at) {
+    return float4(backdrop.eval((at - imageOffset) / imageScale));
 }
 
 half4 main(float2 position) {
@@ -61,116 +96,264 @@ half4 main(float2 position) {
         edgeDistance(p + float2(0.0, 1.0)) - edgeDistance(p - float2(0.0, 1.0)));
     float2 normal = slope / max(length(slope), 0.0001);
     float edge = clamp(1.0 + d / rim, 0.0, 1.0);
-    float2 screen = position + origin - normal * bend * edge * edge;
-    float3 color = float3(backdrop.eval((screen - imageOffset) / imageScale).rgb);
-    color = mix(color, tint.rgb, tint.a);
-    float facing = dot(normal, float2(-0.5, -0.866));
-    float light = max(facing, 0.0) + 0.45 * max(-facing, 0.0);
-    color += float3(light * edge * edge * edge * 0.22);
-    color = clamp(color, float3(0.0), float3(1.0));
-    return half4(half3(color), half(1.0));
+    float curve = 1.0 - sqrt(max(1.0 - edge * edge, 0.0));
+
+    float2 inward = normal + 0.3 * p / max(length(p), 0.0001);
+    float2 shift = inward / max(length(inward), 0.0001) * bend * curve;
+
+    float reach = min(max(size.x, size.y) * 0.5, 90.0 * pixel) + rim;
+    float spot = 1.0 - clamp(distance(position, touch) / reach, 0.0, 1.0);
+    spot = spot * spot * (3.0 - 2.0 * spot);
+    float2 at = position + origin + (touch - position) * glow * spot * 0.22;
+
+    float4 color = look(at - shift);
+    if (curve > 0.02) {
+        float fringe = 0.015 + 0.09 * abs(p.x * p.y) / (size.x * size.y * 0.25);
+        color.r = look(at - shift * (1.0 - fringe)).r;
+        color.b = look(at - shift * (1.0 + fringe)).b;
+    }
+    color = color * (1.0 - tint.a) + float4(tint.rgb * tint.a, tint.a);
+
+    float facing = dot(normal, light);
+    color.rgb *= 1.0 - curve * 0.22 * max(-facing, 0.0);
+    float hairline = smoothstep(-1.5 * pixel, -0.4 * pixel, d);
+    float sides = pow(abs(facing), 1.6) * (facing > 0.0 ? 1.0 : 0.7);
+    float shine = hairline * (0.16 + 0.74 * sides)
+        + curve * max(facing, 0.0) * 0.12
+        + glow * (0.04 + 0.22 * spot);
+    color.a = color.a + shine * (1.0 - color.a);
+    color.rgb = min(color.rgb + float3(shine), float3(color.a));
+    return half4(color);
 }
 """
+
+/** Where light falls on every piece of glass: from the top left at rest, moving as the phone tilts. */
+object GlassLight {
+    private val rest = Offset(-0.5f, -0.866f)
+    var direction by mutableStateOf(rest)
+        private set
+    private var angle = REST_ANGLE
+
+    /** [x] and [y] are gravity along the screen, from -1 to 1. */
+    fun tilt(x: Float, y: Float) {
+        // Upright gives the resting angle; leaning left or right swings the light around the rim.
+        val target = REST_ANGLE - x.coerceIn(-1f, 1f) * 2.2f + (y.coerceIn(-1f, 1f) - 0.7f) * 0.9f
+        val next = angle + (target - angle) * 0.2f
+        // Ignoring tiny changes lets the screen rest when the phone is still.
+        if (abs(next - angle) < 0.012f) return
+        angle = next
+        direction = Offset(cos(next), sin(next))
+    }
+
+    fun reset() {
+        angle = REST_ANGLE
+        direction = rest
+    }
+}
+
+private const val REST_ANGLE = -2.0944f
+
+/**
+ * The live Home Screen, recorded so that glass in panels above it can bend the icons too. Null for
+ * glass on the Home Screen itself, which bends the wallpaper photo instead.
+ */
+val LocalGlassSource = staticCompositionLocalOf<GraphicsLayer?> { null }
+
+/** How far a panel has arrived, from 0 to 1. Glass appears by starting to bend light, not by fading. */
+val LocalGlassPresence = staticCompositionLocalOf<() -> Float> { { 1f } }
+
+private class LensShape(
+    val width: Float, val height: Float, val radius: Float, val rim: Float, val bend: Float,
+    val pixel: Float, val tint: Color, val light: Offset, val touch: Offset, val glow: Float
+)
+
+private val nothing: Bitmap by lazy { Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888) }
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 private class Lens {
     private val shader = RuntimeShader(LENS_SOURCE)
     private var source: Bitmap? = null
 
-    fun brush(
-        bitmap: Bitmap, width: Float, height: Float, origin: Offset,
-        imageOffset: Offset, imageScale: Float, radius: Float, rim: Float, bend: Float, tint: Color
-    ): Brush {
-        if (source !== bitmap) {
-            source = bitmap
-            val input = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-            input.filterMode = BitmapShader.FILTER_MODE_LINEAR
-            shader.setInputShader("backdrop", input)
-        }
-        shader.setFloatUniform("size", width, height)
+    private fun set(shape: LensShape, origin: Offset, imageOffset: Offset, imageScale: Float) {
+        shader.setFloatUniform("size", shape.width, shape.height)
         shader.setFloatUniform("origin", origin.x, origin.y)
         shader.setFloatUniform("imageOffset", imageOffset.x, imageOffset.y)
         shader.setFloatUniform("imageScale", imageScale)
-        shader.setFloatUniform("radius", radius)
-        shader.setFloatUniform("rim", rim)
-        shader.setFloatUniform("bend", bend)
-        shader.setFloatUniform("tint", tint.red, tint.green, tint.blue, tint.alpha)
+        shader.setFloatUniform("radius", shape.radius)
+        shader.setFloatUniform("rim", shape.rim)
+        shader.setFloatUniform("bend", shape.bend)
+        shader.setFloatUniform("pixel", shape.pixel)
+        shader.setFloatUniform("tint", shape.tint.red, shape.tint.green, shape.tint.blue, shape.tint.alpha)
+        shader.setFloatUniform("light", shape.light.x, shape.light.y)
+        shader.setFloatUniform("touch", shape.touch.x, shape.touch.y)
+        shader.setFloatUniform("glow", shape.glow)
+    }
+
+    /** Bends a photo that covers the screen. With no photo only the light on the glass is drawn. */
+    fun brush(bitmap: Bitmap?, shape: LensShape, origin: Offset, imageOffset: Offset, imageScale: Float): Brush {
+        val wanted = bitmap ?: nothing
+        if (source !== wanted) {
+            source = wanted
+            val input = BitmapShader(wanted, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+            input.filterMode = BitmapShader.FILTER_MODE_LINEAR
+            shader.setInputShader("backdrop", input)
+        }
+        set(shape, origin, imageOffset, imageScale)
         return ShaderBrush(shader)
+    }
+
+    /** Softens and then bends whatever a layer has drawn. */
+    fun effect(shape: LensShape, blur: Float): RenderEffect {
+        set(shape, Offset.Zero, Offset.Zero, 1f)
+        return AndroidRenderEffect.createChainEffect(
+            AndroidRenderEffect.createRuntimeShaderEffect(shader, "backdrop"),
+            AndroidRenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP)
+        ).asComposeRenderEffect()
     }
 }
 
-/** Liquid Glass: blurred, refracted wallpaper when SKUI has one, a translucent sheen otherwise. */
+/** Null when this phone runs the lens, otherwise why it cannot. Shown in SKUI Settings. */
+val lensProblem: String? by lazy {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+        "needs Android 13 or later"
+    } else {
+        runCatching { Lens() }.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }
+    }
+}
+
+/**
+ * Liquid Glass. On the Home Screen it bends the SKUI wallpaper photo; in panels it bends the Home
+ * Screen itself. Touching it lights it from the fingertip and makes it swell and stretch like gel.
+ */
 @Composable
 fun Modifier.glass(radius: Dp): Modifier {
     val prefs = LauncherState.prefs
     val backdrop = LauncherState.backdrop
+    val live = LocalGlassSource.current
+    val presence = LocalGlassPresence.current
     val shape = RoundedCornerShape(radius)
     var origin by remember { mutableStateOf(Offset.Zero) }
     var root by remember { mutableStateOf(IntSize.Zero) }
-    // Falls back to plain blur if the phone is too old for shaders or rejects this one.
+    // Falls back to plain glass if the phone is too old for shaders or rejects this one.
     val lens = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) runCatching { Lens() }.getOrNull() else null
     }
+    val behind = if (live != null && lens != null) rememberGraphicsLayer() else null
     val base = if (prefs.darkGlassTint) Color(0xFF0B0E14) else Color.White
-    val tint = base.copy(alpha = prefs.glassTint)
+    // With no photo there is nothing opaque to look through, so the glass gets a little body of its own.
+    // Over live icons it is a little denser, so that labels on it stay readable.
+    val tint = when {
+        live != null -> base.copy(alpha = (prefs.glassTint + 0.2f).coerceAtMost(0.8f))
+        backdrop == null -> Color.White.copy(alpha = 0.15f)
+        else -> base.copy(alpha = prefs.glassTint)
+    }
+
+    val scope = rememberCoroutineScope()
+    val press = remember { Animatable(0f) }
+    val stretch = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
+    var touch by remember { mutableStateOf(Offset.Zero) }
 
     return this
         .onGloballyPositioned {
             origin = it.positionInRoot()
             root = it.findRootCoordinates().size
         }
-        .clip(shape)
-        .drawBehind {
-            if (backdrop == null || root.width == 0) {
-                drawRect(
-                    Brush.verticalGradient(
-                        listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.12f))
-                    )
-                )
-                drawRect(tint)
-                return@drawBehind
-            }
-            // Same mapping as ContentScale.Crop, so the glass lines up with the wallpaper behind it.
-            val scale = maxOf(root.width / backdrop.width.toFloat(), root.height / backdrop.height.toFloat())
-            val imageOffset = Offset(
-                (root.width - backdrop.width * scale) / 2f,
-                (root.height - backdrop.height * scale) / 2f
-            )
-            if (lens != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                drawRect(
-                    lens.brush(
-                        bitmap = backdrop, width = size.width, height = size.height, origin = origin,
-                        imageOffset = imageOffset, imageScale = scale,
-                        radius = minOf(radius.toPx(), size.minDimension / 2f),
-                        rim = minOf(22.dp.toPx(), size.minDimension / 2f),
-                        bend = 60.dp.toPx() * prefs.refraction, tint = tint
-                    )
-                )
-            } else {
-                drawImage(
-                    image = backdrop.asImageBitmap(),
-                    dstOffset = IntOffset(
-                        (imageOffset.x - origin.x).roundToInt(), (imageOffset.y - origin.y).roundToInt()
-                    ),
-                    dstSize = IntSize(
-                        (backdrop.width * scale).roundToInt(), (backdrop.height * scale).roundToInt()
-                    )
-                )
-                drawRect(tint)
+        .pointerInput(Unit) {
+            // Only watches: nothing is consumed, so buttons and gestures underneath work as usual.
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                touch = down.position
+                scope.launch { press.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 520f)) }
+                while (true) {
+                    val change = awaitPointerEvent(PointerEventPass.Initial)
+                        .changes.firstOrNull { it.id == down.id } ?: break
+                    touch = change.position
+                    val pull = change.position - down.position
+                    scope.launch { stretch.snapTo(pull) }
+                    if (!change.pressed) break
+                }
+                scope.launch { press.animateTo(0f, spring(dampingRatio = 0.45f, stiffness = 260f)) }
+                scope.launch { stretch.animateTo(Offset.Zero, spring(dampingRatio = 0.4f, stiffness = 240f)) }
             }
         }
-        .border(
-            width = 0.8.dp,
-            brush = Brush.linearGradient(
-                listOf(
-                    Color.White.copy(alpha = 0.55f),
-                    Color.White.copy(alpha = 0.08f),
-                    Color.White.copy(alpha = 0.28f)
+        .graphicsLayer {
+            // Small pieces swell more than large ones, by about the same distance on screen. Pulling
+            // meets rising resistance and stretches the glass along the pull while thinning it across.
+            val longest = maxOf(size.width, size.height, 1f)
+            val swell = press.value * 6.dp.toPx() / longest
+            val limit = 70.dp.toPx()
+            val leanX = tanh(stretch.value.x / limit)
+            val leanY = tanh(stretch.value.y / limit)
+            val gel = minOf(9.dp.toPx() / longest, 0.12f)
+            scaleX = 1f + swell + (abs(leanX) - 0.6f * abs(leanY)) * gel
+            scaleY = 1f + swell + (abs(leanY) - 0.6f * abs(leanX)) * gel
+            translationX = leanX * 7.dp.toPx()
+            translationY = leanY * 7.dp.toPx()
+        }
+        .then(if (backdrop != null) Modifier.shadow(10.dp, shape, clip = false) else Modifier)
+        .clip(shape)
+        .drawBehind {
+            if (lens == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || root.width == 0) {
+                if (backdrop != null && root.width > 0) {
+                    val scale = coverScale(root, backdrop)
+                    val at = coverOffset(root, backdrop, scale) - origin
+                    drawImage(
+                        image = backdrop.asImageBitmap(),
+                        dstOffset = IntOffset(at.x.roundToInt(), at.y.roundToInt()),
+                        dstSize = IntSize((backdrop.width * scale).roundToInt(), (backdrop.height * scale).roundToInt())
+                    )
+                }
+                drawRect(tint)
+                drawRect(Color.White.copy(alpha = 0.12f * press.value.coerceIn(0f, 1f)))
+                return@drawBehind
+            }
+            // Larger glass is thicker: a wider curved rim that bends more.
+            val rim = (size.minDimension * 0.34f).coerceIn(5.dp.toPx(), 26.dp.toPx())
+            val arrived = presence().coerceIn(0f, 1f)
+            val form = LensShape(
+                width = size.width, height = size.height,
+                radius = minOf(radius.toPx(), size.minDimension / 2f), rim = rim,
+                bend = rim * 3.4f * prefs.refraction * arrived, pixel = 1.dp.toPx(), tint = tint,
+                light = GlassLight.direction, touch = touch, glow = press.value.coerceIn(0f, 1f)
+            )
+            if (live != null && behind != null) {
+                behind.record(IntSize(ceil(size.width).toInt(), ceil(size.height).toInt())) {
+                    translate(-origin.x, -origin.y) { drawLayer(live) }
+                }
+                behind.renderEffect = lens.effect(form, 8.dp.toPx())
+                drawLayer(behind)
+            } else {
+                // Same mapping as ContentScale.Crop, so the glass lines up with the wallpaper behind it.
+                val scale = if (backdrop == null) 1f else coverScale(root, backdrop)
+                val offset = if (backdrop == null) Offset.Zero else coverOffset(root, backdrop, scale)
+                drawRect(lens.brush(backdrop, form, origin, offset, scale))
+            }
+        }
+        .then(
+            // The lens draws its own lit rim; plain glass needs an outline.
+            if (lens != null) {
+                Modifier
+            } else {
+                Modifier.border(
+                    0.8.dp,
+                    Brush.linearGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.55f),
+                            Color.White.copy(alpha = 0.08f),
+                            Color.White.copy(alpha = 0.28f)
+                        )
+                    ),
+                    shape
                 )
-            ),
-            shape = shape
+            }
         )
 }
+
+private fun coverScale(root: IntSize, image: Bitmap) =
+    maxOf(root.width / image.width.toFloat(), root.height / image.height.toFloat())
+
+private fun coverOffset(root: IntSize, image: Bitmap, scale: Float) =
+    Offset((root.width - image.width * scale) / 2f, (root.height - image.height * scale) / 2f)
 
 @Composable
 fun GlassCard(

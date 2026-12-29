@@ -1,5 +1,6 @@
 package com.example.glasslauncher
 
+import android.app.WallpaperManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -19,13 +20,19 @@ import kotlin.concurrent.thread
 const val ICON_STYLE_DEFAULT = 0
 const val ICON_STYLE_DARK = 1
 const val ICON_STYLE_TINTED = 2
+const val ICON_STYLE_CLEAR = 3
+
+/** Raised when the glass is redesigned, so old saved slider values do not carry over to it. */
+private const val GLASS_VERSION = 3
 
 data class LauncherPreferencesState(
     val darkGlassTint: Boolean = true,
     val showAppLabels: Boolean = true,
-    val glassTint: Float = 0.25f,
-    val glassBlur: Int = 3,
-    val refraction: Float = 0.6f,
+    val glassTint: Float = 0.06f,
+    val glassBlur: Int = 2,
+    val refraction: Float = 0.75f,
+    val motionLight: Boolean = true,
+    val glassTipDismissed: Boolean = false,
     val wallpaperDim: Float = 0.08f,
     val iconSize: Int = 60,
     val uniformIcons: Boolean = true,
@@ -46,12 +53,15 @@ class LauncherPrefsStore(context: Context) {
 
     fun load(): LauncherPreferencesState {
         val d = LauncherPreferencesState()
+        val glassSaved = prefs.getInt("glass_version", 1) == GLASS_VERSION
         return LauncherPreferencesState(
             darkGlassTint = prefs.getBoolean("dark_glass_tint", d.darkGlassTint),
             showAppLabels = prefs.getBoolean("show_app_labels", d.showAppLabels),
-            glassTint = prefs.getFloat("glass_tint", d.glassTint),
-            glassBlur = prefs.getInt("glass_blur", d.glassBlur),
-            refraction = prefs.getFloat("refraction", d.refraction),
+            glassTint = if (glassSaved) prefs.getFloat("glass_tint", d.glassTint) else d.glassTint,
+            glassBlur = if (glassSaved) prefs.getInt("glass_blur", d.glassBlur) else d.glassBlur,
+            refraction = if (glassSaved) prefs.getFloat("refraction", d.refraction) else d.refraction,
+            motionLight = prefs.getBoolean("motion_light", d.motionLight),
+            glassTipDismissed = prefs.getBoolean("glass_tip_dismissed", d.glassTipDismissed),
             wallpaperDim = prefs.getFloat("wallpaper_dim", d.wallpaperDim),
             iconSize = prefs.getInt("icon_size", d.iconSize),
             uniformIcons = prefs.getBoolean("uniform_icons", d.uniformIcons),
@@ -75,6 +85,9 @@ class LauncherPrefsStore(context: Context) {
             .putFloat("glass_tint", state.glassTint)
             .putInt("glass_blur", state.glassBlur)
             .putFloat("refraction", state.refraction)
+            .putInt("glass_version", GLASS_VERSION)
+            .putBoolean("motion_light", state.motionLight)
+            .putBoolean("glass_tip_dismissed", state.glassTipDismissed)
             .putFloat("wallpaper_dim", state.wallpaperDim)
             .putInt("icon_size", state.iconSize)
             .putBoolean("uniform_icons", state.uniformIcons)
@@ -107,8 +120,12 @@ object LauncherState {
     var wallpaper by mutableStateOf<ImageBitmap?>(null)
         private set
 
-    /** Small blurred copy of the wallpaper that every glass surface samples. */
+    /** Lightly softened copy of the wallpaper that every glass surface bends. */
     var backdrop by mutableStateOf<Bitmap?>(null)
+        private set
+
+    /** Heavily blurred copy that fills the screen behind the App Library. */
+    var frosted by mutableStateOf<Bitmap?>(null)
         private set
     var layoutResets by mutableIntStateOf(0)
         private set
@@ -118,7 +135,8 @@ object LauncherState {
 
     lateinit var store: LauncherPrefsStore
         private set
-    private var smallWallpaper: Bitmap? = null
+    private var clearWallpaper: Bitmap? = null
+    private var blurRequest = 0
     private val main = Handler(Looper.getMainLooper())
 
     fun init(context: Context) {
@@ -132,7 +150,16 @@ object LauncherState {
         val blurChanged = next.glassBlur != prefs.glassBlur
         prefs = next
         store.save(next)
-        if (blurChanged) backdrop = smallWallpaper?.let { blurred(it, next.glassBlur) }
+        if (blurChanged) reblur(next.glassBlur)
+    }
+
+    private fun reblur(radius: Int) {
+        val source = clearWallpaper ?: return
+        val request = ++blurRequest
+        thread {
+            val glass = blurred(source, radius)
+            main.post { if (request == blurRequest) backdrop = glass }
+        }
     }
 
     fun resetLayout() {
@@ -155,22 +182,41 @@ object LauncherState {
         }
     }
 
+    /** Also puts the SKUI photo on the phone, so app and lock transitions match the Home Screen. */
+    fun applyToPhone(context: Context, onDone: (Boolean) -> Unit) {
+        val app = context.applicationContext
+        val path = store.wallpaperPath ?: return onDone(false)
+        thread {
+            val worked = runCatching {
+                File(path).inputStream().use { WallpaperManager.getInstance(app).setStream(it) }
+            }.isSuccess
+            main.post { onDone(worked) }
+        }
+    }
+
     fun resetWallpaper() {
         store.wallpaperPath?.let { File(it).delete() }
         store.wallpaperPath = null
-        smallWallpaper = null
+        blurRequest++
+        clearWallpaper = null
         wallpaper = null
         backdrop = null
+        frosted = null
     }
 
     private fun showWallpaper(path: String) {
         val full = decode(path) ?: return
-        val small = Bitmap.createScaledBitmap(full, 160, (160 * full.height / full.width).coerceAtLeast(1), true)
-        val glass = blurred(small, prefs.glassBlur)
+        fun scaled(width: Int) =
+            Bitmap.createScaledBitmap(full, width, (width * full.height / full.width).coerceAtLeast(1), true)
+        val clear = scaled(540)
+        val glass = blurred(clear, prefs.glassBlur)
+        val frost = blurred(scaled(120), 5)
         main.post {
-            smallWallpaper = small
+            blurRequest++
+            clearWallpaper = clear
             wallpaper = full.asImageBitmap()
             backdrop = glass
+            frosted = frost
         }
     }
 

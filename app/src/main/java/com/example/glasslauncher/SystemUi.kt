@@ -27,6 +27,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -84,6 +85,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -93,7 +95,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 private val Green = Color(0xFF30D158)
 private val Blue = Color(0xFF0A84FF)
@@ -189,29 +193,35 @@ private fun readConnectivity(context: Context): Connectivity {
 }
 
 @Composable
-private fun rememberConnectivity(everyMillis: Long): Connectivity {
+private fun rememberConnectivity(everyMillis: Long, active: Boolean = true): Connectivity {
     val context = LocalContext.current
-    var state by remember { mutableStateOf(readConnectivity(context)) }
-    LaunchedEffect(everyMillis) {
-        while (true) {
-            state = readConnectivity(context)
+    var state by remember { mutableStateOf(Connectivity()) }
+    LaunchedEffect(everyMillis, active) {
+        while (active) {
+            state = withContext(Dispatchers.IO) { readConnectivity(context) }
             delay(everyMillis)
         }
     }
     return state
 }
 
-/** Clock on the left; signal, Wi-Fi and battery on the right, all from live system values. */
+/**
+ * Clock on the left; signal, Wi-Fi and battery on the right, all from live system values. Tapping the
+ * left side opens notifications and the right side opens Control Center.
+ */
 @Composable
-fun IosStatusBar(height: Dp, modifier: Modifier = Modifier) {
+fun IosStatusBar(height: Dp, onNotifications: () -> Unit, onControls: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val battery = rememberBattery()
     val connection = rememberConnectivity(4000L)
+    val latestNotifications by rememberUpdatedState(onNotifications)
+    val latestControls by rememberUpdatedState(onControls)
     var minute by remember { mutableLongStateOf(System.currentTimeMillis() / 60000L) }
     LaunchedEffect(Unit) {
         while (true) {
-            minute = System.currentTimeMillis() / 60000L
-            delay(1000L)
+            val now = System.currentTimeMillis()
+            minute = now / 60000L
+            delay(60000L - now % 60000L + 20L)
         }
     }
     val time = remember(minute) {
@@ -219,7 +229,13 @@ fun IosStatusBar(height: Dp, modifier: Modifier = Modifier) {
     }
 
     Row(
-        modifier = modifier.fillMaxWidth().height(height).padding(horizontal = 26.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .pointerInput(Unit) {
+                detectTapGestures { if (it.x < size.width / 2) latestNotifications() else latestControls() }
+            }
+            .padding(horizontal = 26.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(time, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
@@ -390,47 +406,59 @@ private fun MediaButton(icon: ImageVector, label: String, iconSize: Dp, onClick:
  * real state and open the matching system panel.
  */
 @Composable
-fun ControlCenter(topInset: Dp, onClose: () -> Unit) {
+fun ControlCenter(
+    topInset: Dp,
+    visible: Boolean,
+    onClose: () -> Unit,
+    onDrag: (Float) -> Unit,
+    onRelease: (Float) -> Unit
+) {
     val context = LocalContext.current
     val audio = remember { context.getSystemService(AudioManager::class.java) }
     val cameras = remember { context.getSystemService(CameraManager::class.java) }
-    val connection = rememberConnectivity(1000L)
-    val torchCamera = remember {
-        runCatching {
-            cameras.cameraIdList.firstOrNull {
-                val info = cameras.getCameraCharacteristics(it)
-                info.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
-                    info.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
-            }
-        }.getOrNull()
-    }
+    val connection = rememberConnectivity(1000L, visible)
+    var torchCamera by remember { mutableStateOf<String?>(null) }
     var torchOn by remember { mutableStateOf(false) }
-    var playing by remember { mutableStateOf(audio.isMusicActive) }
+    var playing by remember { mutableStateOf(false) }
     val maxVolume = remember { audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
-    var volume by remember {
-        mutableFloatStateOf(audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVolume)
-    }
-    var brightness by remember {
-        mutableFloatStateOf(
-            Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128) / 255f
-        )
-    }
+    var volume by remember { mutableFloatStateOf(0.5f) }
+    var brightness by remember { mutableFloatStateOf(0.5f) }
 
+    // Asking the camera service is slow, so it happens in the background before the panel is needed.
     LaunchedEffect(Unit) {
-        while (true) {
+        torchCamera = withContext(Dispatchers.IO) {
+            runCatching {
+                cameras.cameraIdList.firstOrNull {
+                    val info = cameras.getCameraCharacteristics(it)
+                    info.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
+                        info.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+                }
+            }.getOrNull()
+        }
+    }
+    LaunchedEffect(visible) {
+        if (visible) {
+            volume = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVolume
+            brightness =
+                Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128) / 255f
+        }
+        while (visible) {
             playing = audio.isMusicActive
             delay(500L)
         }
     }
-    DisposableEffect(Unit) {
+    DisposableEffect(torchCamera) {
+        val camera = torchCamera
         val callback = object : CameraManager.TorchCallback() {
             override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
-                if (cameraId == torchCamera) torchOn = enabled
+                if (cameraId == camera) torchOn = enabled
             }
         }
-        cameras.registerTorchCallback(callback, null)
-        onDispose { cameras.unregisterTorchCallback(callback) }
+        if (camera != null) cameras.registerTorchCallback(callback, null)
+        onDispose { if (camera != null) cameras.unregisterTorchCallback(callback) }
     }
+    val latestDrag by rememberUpdatedState(onDrag)
+    val latestRelease by rememberUpdatedState(onRelease)
 
     fun openInternet() {
         val action = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -444,18 +472,23 @@ fun ControlCenter(topInset: Dp, onClose: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = if (LauncherState.backdrop == null) 0.62f else 0.28f))
+            .background(Color.Black.copy(alpha = if (LauncherState.backdrop == null) 0.5f else 0.18f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onClose
             )
             .pointerInput(Unit) {
-                var pushed = 0f
+                // The panel follows the finger back up and keeps its speed when let go.
+                val tracker = VelocityTracker()
                 detectVerticalDragGestures(
-                    onDragStart = { pushed = 0f },
-                    onDragEnd = { if (pushed < -60.dp.toPx()) onClose() }
-                ) { _, amount -> pushed += amount }
+                    onDragStart = { tracker.resetTracking() },
+                    onDragEnd = { latestRelease(tracker.calculateVelocity().y) },
+                    onDragCancel = { latestRelease(0f) }
+                ) { change, amount ->
+                    tracker.addPosition(change.uptimeMillis, change.position)
+                    latestDrag(amount)
+                }
             }
             .padding(start = 28.dp, end = 28.dp, top = topInset + 28.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -527,7 +560,7 @@ fun ControlCenter(topInset: Dp, onClose: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     RoundButton(Icons.Rounded.FlashlightOn, "Flashlight", torchOn) {
-                        torchCamera?.let { runCatching { cameras.setTorchMode(it, !torchOn) } }
+                        torchCamera?.let { camera -> runCatching { cameras.setTorchMode(camera, !torchOn) } }
                     }
                     RoundButton(Icons.Rounded.Timer, "Timer") { context.open(Intent(AlarmClock.ACTION_SHOW_TIMERS)) }
                 }

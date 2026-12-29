@@ -16,11 +16,16 @@ import android.graphics.Rect
 import android.graphics.Shader
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.Drawable
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -45,7 +50,9 @@ data class InstalledApp(
     val label: String,
     val icon: ImageBitmap,
     val category: Int = -1,
-    val installedAt: Long = 0L
+    val installedAt: Long = 0L,
+    /** White symbol on transparency, made only for the Clear icon style. */
+    val glyph: ImageBitmap? = null
 ) {
     val key: String get() = "$packageName/$activityName"
 }
@@ -70,10 +77,25 @@ class MainActivity : ComponentActivity() {
         override fun onReceive(context: Context, intent: Intent) = reloadApps()
     }
 
+    private val wallpaperPicker = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? -> if (uri != null) LauncherState.importWallpaper(this, uri) }
+
+    /** Turns gravity into the direction light falls on the glass. Runs only while Home is showing. */
+    private val tiltListener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent) {
+            GlassLight.tilt(event.values[0] / 9.81f, event.values[1] / 9.81f)
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         LauncherState.init(this)
+        // Asks for the smoothest rate; the phone still decides, and lowers it to save power.
+        window.attributes = window.attributes.apply { preferredRefreshRate = 120f }
 
         registerReceiver(screenReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
         registerReceiver(packageReceiver, IntentFilter().apply {
@@ -84,8 +106,10 @@ class MainActivity : ComponentActivity() {
         })
 
         setContent {
-            // Loads the apps at start, and again whenever the icon shape setting changes.
-            LaunchedEffect(LauncherState.prefs.uniformIcons) { reloadApps() }
+            // Loads the apps at start, and again whenever a setting needs new icon art.
+            LaunchedEffect(LauncherState.prefs.uniformIcons, LauncherState.prefs.iconStyle == ICON_STYLE_CLEAR) {
+                reloadApps()
+            }
             IosExactLauncherScreen(
                 installedApps = apps,
                 defaultDockPackages = defaultDock,
@@ -93,9 +117,15 @@ class MainActivity : ComponentActivity() {
                 screenWasOff = screenWasOff,
                 homeSignal = homeSignal,
                 returnSignal = returnSignal,
-                onLaunchApp = { app, from -> launchApp(app, from) }
+                onLaunchApp = { app, from -> launchApp(app, from) },
+                onPickWallpaper = { wallpaperPicker.launch("image/*") }
             )
         }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        getSystemService(SensorManager::class.java).unregisterListener(tiltListener)
     }
 
     override fun onStop() {
@@ -106,6 +136,14 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         applyStatusBar()
+        if (LauncherState.prefs.motionLight) {
+            val sensors = getSystemService(SensorManager::class.java)
+            sensors.getDefaultSensor(Sensor.TYPE_GRAVITY)?.let {
+                sensors.registerListener(tiltListener, it, SensorManager.SENSOR_DELAY_UI)
+            }
+        } else {
+            GlassLight.reset()
+        }
         if (LauncherState.replayPending) {
             LauncherState.replayPending = false
             unlockCycle++
@@ -151,8 +189,9 @@ class MainActivity : ComponentActivity() {
 
     private fun reloadApps() {
         val uniform = LauncherState.prefs.uniformIcons
+        val clear = LauncherState.prefs.iconStyle == ICON_STYLE_CLEAR
         thread {
-            val loaded = loadInstalledApps(uniform)
+            val loaded = loadInstalledApps(uniform, clear)
             val dock = findDefaultDockPackages()
             runOnUiThread {
                 defaultDock = dock
@@ -170,7 +209,7 @@ class MainActivity : ComponentActivity() {
         packageManager.resolveActivity(it, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
     }
 
-    private fun loadInstalledApps(uniform: Boolean): List<InstalledApp> {
+    private fun loadInstalledApps(uniform: Boolean, clear: Boolean): List<InstalledApp> {
         val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         return packageManager.queryIntentActivities(query, 0)
             .filter { it.activityInfo.name != MainActivity::class.java.name }
@@ -181,7 +220,8 @@ class MainActivity : ComponentActivity() {
                     packageName = info.activityInfo.packageName,
                     activityName = info.activityInfo.name,
                     label = info.loadLabel(packageManager).toString(),
-                    icon = icon,
+                    icon = icon.asImageBitmap(),
+                    glyph = if (clear) clearGlyph(icon).asImageBitmap() else null,
                     category = info.activityInfo.applicationInfo.category,
                     installedAt = runCatching {
                         packageManager.getPackageInfo(info.activityInfo.packageName, 0).firstInstallTime
@@ -220,13 +260,44 @@ private val squircle: Path by lazy {
     }
 }
 
-private fun Drawable.toIcon(uniform: Boolean): ImageBitmap {
+private fun clearGlyph(icon: Bitmap): Bitmap {
+    val pixels = IntArray(ICON_PX * ICON_PX)
+    icon.getPixels(pixels, 0, ICON_PX, 0, 0, ICON_PX, ICON_PX)
+    return Bitmap.createBitmap(glyphPixels(pixels, ICON_PX), ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888)
+}
+
+/**
+ * Finds the symbol on an icon: the colour near the rim is the background, and the further a pixel is
+ * from it, the more solid white it becomes.
+ */
+fun glyphPixels(pixels: IntArray, size: Int): IntArray {
+    // Median of a ring just inside the edge, so a symbol that touches the rim cannot skew it.
+    val ring = (0 until 72).map { step ->
+        val angle = step * 2 * PI / 72
+        val reach = size * 0.43
+        val x = (size / 2.0 + reach * cos(angle)).toInt().coerceIn(0, size - 1)
+        val y = (size / 2.0 + reach * sin(angle)).toInt().coerceIn(0, size - 1)
+        pixels[y * size + x]
+    }.filter { it ushr 24 > 200 }
+    fun middle(shift: Int) = ring.map { it shr shift and 0xFF }.sorted().let { if (it.isEmpty()) 0 else it[it.size / 2] }
+    val r = middle(16)
+    val g = middle(8)
+    val b = middle(0)
+    fun distance(c: Int) = maxOf(abs((c shr 16 and 0xFF) - r), abs((c shr 8 and 0xFF) - g), abs((c and 0xFF) - b))
+    return IntArray(pixels.size) { i ->
+        val c = pixels[i]
+        val solid = ((distance(c) - 36) / 90f).coerceIn(0f, 1f)
+        ((c ushr 24) * solid).toInt() shl 24 or 0xFFFFFF
+    }
+}
+
+private fun Drawable.toIcon(uniform: Boolean): Bitmap {
     val art = Bitmap.createBitmap(ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(art)
     if (!uniform || this !is AdaptiveIconDrawable) {
         setBounds(0, 0, ICON_PX, ICON_PX)
         draw(canvas)
-        if (!uniform) return art.asImageBitmap()
+        if (!uniform) return art
     } else {
         // Adaptive layers are 108 units wide with the middle 72 visible.
         val bleed = ICON_PX / 4
@@ -239,5 +310,5 @@ private fun Drawable.toIcon(uniform: Boolean): ImageBitmap {
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     paint.shader = BitmapShader(art, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
     Canvas(masked).drawPath(squircle, paint)
-    return masked.asImageBitmap()
+    return masked
 }
