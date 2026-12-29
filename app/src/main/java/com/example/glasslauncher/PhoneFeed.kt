@@ -1,0 +1,389 @@
+package com.example.glasslauncher
+
+import android.app.ActivityOptions
+import android.app.Notification
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.drawable.Drawable
+import android.media.AudioManager
+import android.media.MediaMetadata
+import android.media.session.MediaController
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+import android.view.KeyEvent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import java.util.concurrent.Executors
+
+/** One notification, ready to draw. */
+class Notice(
+    val key: String,
+    val packageName: String,
+    val appName: String,
+    val icon: ImageBitmap?,
+    val title: String,
+    val text: String,
+    val time: Long,
+    val picture: ImageBitmap?,
+    val open: PendingIntent?,
+    val actions: List<Pair<String, PendingIntent>>,
+    val clearable: Boolean,
+    val closesOnOpen: Boolean,
+    /** The app asked for this never to appear on a lock screen. */
+    val secret: Boolean
+)
+
+/** What the phone is playing. [position] was true at [measuredAt], on the time-since-boot clock. */
+data class Media(
+    val packageName: String,
+    val appName: String,
+    val title: String,
+    val artist: String,
+    val art: ImageBitmap?,
+    /** The cover blurred to a wash of colour, drawn behind the controls. */
+    val haze: ImageBitmap?,
+    val length: Long,
+    val position: Long,
+    val measuredAt: Long,
+    val speed: Float,
+    val playing: Boolean,
+    val canSeek: Boolean
+) {
+    fun positionAt(now: Long): Long {
+        val moved = if (playing) ((now - measuredAt) * speed).toLong() else 0L
+        return if (length > 0L) (position + moved).coerceIn(0L, length) else (position + moved).coerceAtLeast(0L)
+    }
+}
+
+/** Notifications grouped by app, newest group first and newest notice first within it. */
+fun groupNotices(notices: List<Notice>): List<List<Notice>> =
+    notices.sortedByDescending { it.time }.groupBy { it.packageName }.values.toList()
+
+/** "now", "5m ago", "3h ago", "2d ago", as iOS writes it. */
+fun ago(now: Long, then: Long): String {
+    val minutes = (now - then) / 60000L
+    return when {
+        minutes < 1L -> "now"
+        minutes < 60L -> "${minutes}m ago"
+        minutes < 1440L -> "${minutes / 60L}h ago"
+        else -> "${minutes / 1440L}d ago"
+    }
+}
+
+/**
+ * Live notifications and music, filled in by [SkuiNotificationService] while it has the user's
+ * permission. Nothing here is written to storage or leaves the phone.
+ */
+object PhoneFeed {
+    var connected by mutableStateOf(false)
+        internal set
+    var notices by mutableStateOf<List<Notice>>(emptyList())
+        internal set
+    var media by mutableStateOf<Media?>(null)
+        internal set
+
+    /** How many notifications each app has, for the red badges. */
+    var counts by mutableStateOf<Map<String, Int>>(emptyMap())
+        internal set
+
+    internal var service: SkuiNotificationService? = null
+    internal var controller: MediaController? = null
+
+    fun clear(notice: Notice) {
+        notices = notices.filter { it.key != notice.key }
+        runCatching { service?.cancelNotification(notice.key) }
+    }
+
+    fun clear(group: List<Notice>) = group.filter { it.clearable }.forEach { clear(it) }
+
+    fun open(context: Context, notice: Notice) {
+        notice.open?.let { send(context, it) }
+        if (notice.closesOnOpen && notice.clearable) clear(notice)
+    }
+
+    fun send(context: Context, intent: PendingIntent) {
+        // From Android 14 the app that fires a PendingIntent must say it may open a screen.
+        val options = ActivityOptions.makeBasic()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            options.setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+        }
+        runCatching { intent.send(context, 0, null, null, null, null, options.toBundle()) }
+    }
+
+    fun playPause(audio: AudioManager) {
+        val now = controller
+        val current = media
+        if (now == null || current == null) return key(audio, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+        if (current.playing) now.transportControls.pause() else now.transportControls.play()
+    }
+
+    fun next(audio: AudioManager) =
+        controller?.transportControls?.skipToNext() ?: key(audio, KeyEvent.KEYCODE_MEDIA_NEXT)
+
+    fun previous(audio: AudioManager) =
+        controller?.transportControls?.skipToPrevious() ?: key(audio, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+
+    fun seek(to: Long) {
+        controller?.transportControls?.seekTo(to)
+        // Shown at once; the player confirms it a moment later.
+        media = media?.copy(position = to, measuredAt = SystemClock.elapsedRealtime())
+    }
+
+    private fun key(audio: AudioManager, code: Int) {
+        audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+        audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+    }
+}
+
+/** Kinds of permanent notification worth showing, much as iOS shows Live Activities. */
+private val liveKinds = setOf(
+    Notification.CATEGORY_CALL, Notification.CATEGORY_ALARM, Notification.CATEGORY_NAVIGATION,
+    Notification.CATEGORY_PROGRESS, Notification.CATEGORY_REMINDER
+)
+
+/** Android binds this while "Notification access" is on for SKUI, and that also keeps SKUI running. */
+class SkuiNotificationService : NotificationListenerService() {
+
+    private val work = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+    private val icons = HashMap<String, Pair<String, ImageBitmap?>>()
+    private val built = HashMap<String, Pair<Long, Notice>>()
+    private var refreshQueued = false
+    private var sessions: MediaSessionManager? = null
+    private var watched = emptyList<MediaController>()
+    private var artKey = ""
+    private var art: ImageBitmap? = null
+    private var haze: ImageBitmap? = null
+
+    private val screenOff = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = LockScreen.show(context)
+    }
+
+    private val sessionsChanged = MediaSessionManager.OnActiveSessionsChangedListener { watch(it.orEmpty()) }
+
+    private val mediaChanged = object : MediaController.Callback() {
+        override fun onPlaybackStateChanged(state: PlaybackState?) = readMedia()
+        override fun onMetadataChanged(metadata: MediaMetadata?) = readMedia()
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        LauncherState.init(this)
+        registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
+    }
+
+    override fun onDestroy() {
+        unregisterReceiver(screenOff)
+        stopFeed()
+        work.shutdown()
+        super.onDestroy()
+    }
+
+    override fun onListenerConnected() {
+        PhoneFeed.service = this
+        PhoneFeed.connected = true
+        refresh()
+        val manager = getSystemService(MediaSessionManager::class.java)
+        val self = ComponentName(this, SkuiNotificationService::class.java)
+        runCatching {
+            manager.addOnActiveSessionsChangedListener(sessionsChanged, self)
+            sessions = manager
+            watch(manager.getActiveSessions(self))
+        }
+    }
+
+    override fun onListenerDisconnected() = stopFeed()
+
+    override fun onNotificationPosted(sbn: StatusBarNotification?) = refresh()
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) = refresh()
+
+    private fun stopFeed() {
+        runCatching { sessions?.removeOnActiveSessionsChangedListener(sessionsChanged) }
+        sessions = null
+        watch(emptyList())
+        PhoneFeed.service = null
+        PhoneFeed.connected = false
+        PhoneFeed.notices = emptyList()
+        PhoneFeed.counts = emptyMap()
+    }
+
+    /** Bursts, such as a download ticking up, are folded into one update. */
+    private fun refresh() {
+        if (refreshQueued) return
+        refreshQueued = true
+        main.postDelayed({
+            refreshQueued = false
+            runCatching { work.execute { load() } }
+        }, 120L)
+    }
+
+    private fun load() {
+        val active = runCatching { activeNotifications.orEmpty().toList() }.getOrDefault(emptyList())
+        val order = runCatching { currentRanking }.getOrNull()
+        val children = active.filter { it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0 }
+            .map { it.groupKey }.toSet()
+        val shown = active.mapNotNull { sbn ->
+            val note = sbn.notification
+            val summary = note.flags and Notification.FLAG_GROUP_SUMMARY != 0
+            val music = note.extras.containsKey(Notification.EXTRA_MEDIA_SESSION)
+            val permanent = sbn.isOngoing && note.category !in liveKinds
+            val rank = Ranking()
+            val ranked = order?.getRanking(sbn.key, rank) == true
+            if ((summary && sbn.groupKey in children) || music || permanent || (ranked && rank.isAmbient)) return@mapNotNull null
+            val secret = ranked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                rank.lockscreenVisibilityOverride == Notification.VISIBILITY_SECRET
+            val before = built[sbn.key]
+            if (before != null && before.first == sbn.postTime) return@mapNotNull before.second
+            runCatching { build(sbn, secret) }
+                .getOrNull()?.also { built[sbn.key] = sbn.postTime to it }
+        }.filter { it.title.isNotBlank() || it.text.isNotBlank() }
+        built.keys.retainAll(active.map { it.key }.toSet())
+        main.post {
+            if (PhoneFeed.connected) {
+                PhoneFeed.notices = shown.sortedByDescending { it.time }
+                PhoneFeed.counts = shown.filter { it.clearable }.groupingBy { it.packageName }.eachCount()
+            }
+        }
+    }
+
+    private fun build(sbn: StatusBarNotification, hidden: Boolean): Notice {
+        val note = sbn.notification
+        val extras = note.extras
+        val (name, icon) = appArt(sbn.packageName)
+        val body = extras.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: extras.getCharSequence(Notification.EXTRA_TEXT)
+        return Notice(
+            key = sbn.key,
+            packageName = sbn.packageName,
+            appName = name,
+            icon = icon ?: draw(note.smallIcon?.loadDrawable(this)),
+            title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty(),
+            text = body?.toString().orEmpty(),
+            time = if (note.`when` > 0L) note.`when` else sbn.postTime,
+            picture = draw(note.getLargeIcon()?.loadDrawable(this)),
+            open = note.contentIntent,
+            // Buttons that want typed text open the app instead.
+            actions = note.actions.orEmpty().filter { it.remoteInputs.isNullOrEmpty() && it.actionIntent != null }
+                .take(3).map { it.title.toString() to it.actionIntent },
+            clearable = sbn.isClearable,
+            closesOnOpen = note.flags and Notification.FLAG_AUTO_CANCEL != 0,
+            secret = hidden || note.visibility == Notification.VISIBILITY_SECRET
+        )
+    }
+
+    private fun appArt(name: String): Pair<String, ImageBitmap?> = synchronized(icons) {
+        icons.getOrPut(name) {
+            runCatching {
+                val info = packageManager.getApplicationInfo(name, 0)
+                packageManager.getApplicationLabel(info).toString() to
+                    packageManager.getApplicationIcon(info).toIcon(LauncherState.prefs.uniformIcons).asImageBitmap()
+            }.getOrElse { if (it is PackageManager.NameNotFoundException) name.substringAfterLast('.') to null else name to null }
+        }
+    }
+
+    private fun draw(drawable: Drawable?): ImageBitmap? =
+        runCatching { drawable?.toIcon(false)?.asImageBitmap() }.getOrNull()
+
+    /** Follows every open player, because which one is playing can change without the list changing. */
+    private fun watch(next: List<MediaController>) {
+        watched.forEach { it.unregisterCallback(mediaChanged) }
+        watched = next
+        watched.forEach { it.registerCallback(mediaChanged, main) }
+        readMedia()
+    }
+
+    private fun readMedia() {
+        val current = watched.firstOrNull { it.playbackState.isRunning() }
+            ?: watched.firstOrNull { it.packageName == PhoneFeed.media?.packageName && it.metadata != null }
+            ?: watched.firstOrNull { it.metadata != null }
+        PhoneFeed.controller = current
+        val data = current?.metadata
+        val title = data?.getString(MediaMetadata.METADATA_KEY_TITLE)
+            ?: data?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+        if (current == null || data == null || title.isNullOrBlank()) {
+            PhoneFeed.media = null
+            return
+        }
+        val state = current.playbackState
+        val artist = data.getString(MediaMetadata.METADATA_KEY_ARTIST)
+            ?: data.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE).orEmpty()
+        val cover = data.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: data.getBitmap(MediaMetadata.METADATA_KEY_ART)
+            ?: data.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+        val wanted = "${current.packageName}|$title|$artist|${cover != null}"
+        val sameSong = wanted == artKey
+        val name = current.packageName
+        PhoneFeed.media = Media(
+            packageName = name,
+            appName = PhoneFeed.media?.takeIf { it.packageName == name }?.appName.orEmpty(),
+            title = title,
+            artist = artist,
+            art = if (sameSong) art else null,
+            haze = if (sameSong) haze else null,
+            length = data.getLong(MediaMetadata.METADATA_KEY_DURATION).coerceAtLeast(0L),
+            position = state?.position?.coerceAtLeast(0L) ?: 0L,
+            measuredAt = state?.lastPositionUpdateTime?.takeIf { it > 0L } ?: SystemClock.elapsedRealtime(),
+            speed = state?.playbackSpeed?.takeIf { it > 0f } ?: 1f,
+            playing = state.isRunning(),
+            canSeek = (state?.actions ?: 0L) and PlaybackState.ACTION_SEEK_TO != 0L
+        )
+        if (sameSong) return
+        artKey = wanted
+        art = null
+        haze = null
+        val link = data.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI) ?: data.getString(MediaMetadata.METADATA_KEY_ART_URI)
+        runCatching {
+            work.execute {
+                val label = appArt(name).first
+                val picture = runCatching { cover?.fitted() ?: linked(link) ?: fromNotification(name) }.getOrNull()
+                val wash = runCatching {
+                    picture?.let { blurred(Bitmap.createScaledBitmap(it, 48, 48, true), 4) }
+                }.getOrNull()
+                main.post {
+                    if (artKey == wanted) {
+                        art = picture?.asImageBitmap()
+                        haze = wash?.asImageBitmap()
+                        PhoneFeed.media = PhoneFeed.media?.copy(appName = label, art = art, haze = haze)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun PlaybackState?.isRunning() =
+        this?.state == PlaybackState.STATE_PLAYING || this?.state == PlaybackState.STATE_BUFFERING
+
+    /** A readable copy at most 640 pixels across; covers are often stored where code cannot read them. */
+    private fun Bitmap.fitted(): Bitmap {
+        val plain = copy(Bitmap.Config.ARGB_8888, false)
+        val longest = maxOf(plain.width, plain.height)
+        if (longest <= 640) return plain
+        return Bitmap.createScaledBitmap(plain, plain.width * 640 / longest, plain.height * 640 / longest, true)
+    }
+
+    /** Only covers already on the phone; SKUI has no internet permission. */
+    private fun linked(link: String?): Bitmap? {
+        if (link == null || !link.startsWith("content:")) return null
+        return contentResolver.openInputStream(Uri.parse(link))?.use { BitmapFactory.decodeStream(it) }?.fitted()
+    }
+
+    private fun fromNotification(name: String): Bitmap? = activeNotifications.orEmpty()
+        .firstOrNull { it.packageName == name && it.notification.extras.containsKey(Notification.EXTRA_MEDIA_SESSION) }
+        ?.notification?.getLargeIcon()?.loadDrawable(this)?.toIcon(false)
+}

@@ -1,5 +1,11 @@
 package com.example.glasslauncher
 
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CameraCharacteristics
 import android.annotation.SuppressLint
 import android.app.NotificationManager
 import android.content.BroadcastReceiver
@@ -14,7 +20,6 @@ import android.os.Build
 import android.provider.Settings
 import android.telephony.TelephonyManager
 import android.text.format.DateFormat
-import android.view.KeyEvent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -37,7 +42,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AirplanemodeActive
 import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
@@ -78,19 +82,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 private val Green = Color(0xFF30D158)
-private val Blue = Color(0xFF0A84FF)
 private val Orange = Color(0xFFFF9F0A)
-
-private fun sendMediaKey(audio: AudioManager, code: Int) {
-    audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
-    audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
-}
 
 fun Context.open(intent: Intent) {
     runCatching { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 }
 
-fun Context.openSkuiSettings() = open(Intent(this, SettingsActivity::class.java))
+internal fun Context.openSkuiSettings(page: SettingsPage = SettingsPage.Root) {
+    SettingsActivity.wanted = page
+    open(Intent(this, SettingsActivity::class.java))
+}
 
 /** Android has no public call for this, so it may do nothing on some versions. */
 @SuppressLint("WrongConstant", "PrivateApi")
@@ -98,18 +99,6 @@ fun Context.openNotifications() {
     runCatching {
         val service = getSystemService("statusbar")
         Class.forName("android.app.StatusBarManager").getMethod("expandNotificationsPanel").invoke(service)
-    }
-}
-
-fun launchBixbyOrAssistant(context: Context) {
-    val bixby = Intent()
-        .setClassName(
-            "com.samsung.android.bixby.agent",
-            "com.samsung.android.bixby.assistanthome.AssistantHomeLauncherActivity"
-        )
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    if (runCatching { context.startActivity(bixby) }.isFailure) {
-        context.open(Intent(Intent.ACTION_VOICE_COMMAND))
     }
 }
 
@@ -188,20 +177,15 @@ internal fun rememberConnectivity(everyMillis: Long, active: Boolean = true): Co
  * left side opens notifications and the right side opens Control Center.
  */
 @Composable
-fun IosStatusBar(height: Dp, onNotifications: () -> Unit, onControls: () -> Unit, modifier: Modifier = Modifier) {
+fun IosStatusBar(
+    height: Dp, onNotifications: () -> Unit, onControls: () -> Unit, modifier: Modifier = Modifier, showTime: Boolean = true
+) {
     val context = LocalContext.current
     val battery = rememberBattery()
     val connection = rememberConnectivity(4000L)
     val latestNotifications by rememberUpdatedState(onNotifications)
     val latestControls by rememberUpdatedState(onControls)
-    var minute by remember { mutableLongStateOf(System.currentTimeMillis() / 60000L) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            val now = System.currentTimeMillis()
-            minute = now / 60000L
-            delay(60000L - now % 60000L + 20L)
-        }
-    }
+    val minute = rememberMinute()
     val time = remember(minute) {
         LocalTime.now().format(DateTimeFormatter.ofPattern(if (DateFormat.is24HourFormat(context)) "H:mm" else "h:mm"))
     }
@@ -216,7 +200,8 @@ fun IosStatusBar(height: Dp, onNotifications: () -> Unit, onControls: () -> Unit
             .padding(horizontal = 26.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(time, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        // The lock screen already shows the time in large type.
+        if (showTime) Text(time, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.weight(1f))
         if (connection.airplane) {
             Icon(Icons.Rounded.AirplanemodeActive, "Airplane mode", Modifier.size(17.dp), Color.White)
@@ -279,11 +264,13 @@ fun DynamicIsland(modifier: Modifier = Modifier) {
     val audio = remember { context.getSystemService(AudioManager::class.java) }
     val battery = rememberBattery()
     var expanded by remember { mutableStateOf(false) }
-    var playing by remember { mutableStateOf(false) }
+    val media = PhoneFeed.media
+    var sounding by remember { mutableStateOf(false) }
+    val playing = media?.playing ?: sounding
 
     LaunchedEffect(Unit) {
         while (true) {
-            playing = audio.isMusicActive
+            sounding = audio.isMusicActive
             delay(1000L)
         }
     }
@@ -307,47 +294,111 @@ fun DynamicIsland(modifier: Modifier = Modifier) {
     ) {
         if (expanded) {
             Column(
-                modifier = Modifier.width(340.dp).padding(start = 22.dp, end = 22.dp, top = 40.dp, bottom = 18.dp),
+                modifier = Modifier.width(340.dp).padding(start = 20.dp, end = 20.dp, top = 38.dp, bottom = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(
-                        if (playing) "Now Playing" else "Not Playing",
-                        color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        "${battery.level}%",
-                        color = if (battery.charging) Green else Color.White.copy(alpha = 0.7f),
-                        fontSize = 15.sp
-                    )
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    if (playing || media != null) {
+                        Cover(media, 13.dp, Modifier.size(56.dp))
+                        Spacer(Modifier.width(12.dp))
+                    }
+                    SongName(media, playing, 16, Modifier.weight(1f))
+                    Spacer(Modifier.width(10.dp))
+                    if (playing) {
+                        SoundBars(true, Orange, Modifier.width(24.dp).height(20.dp))
+                    } else {
+                        Text(
+                            "${battery.level}%",
+                            color = if (battery.charging) Green else Color.White.copy(alpha = 0.7f),
+                            fontSize = 15.sp
+                        )
+                    }
                 }
+                if (media != null) Scrubber(media)
                 MediaControls(audio, playing, 36.dp)
             }
         } else {
             val active = playing || battery.charging
             Row(
-                modifier = Modifier.width(if (active) 168.dp else 116.dp).height(34.dp).padding(horizontal = 12.dp),
+                modifier = Modifier.width(if (active) 168.dp else 116.dp).height(34.dp).padding(horizontal = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (active) {
-                    Icon(
-                        if (playing) Icons.Rounded.MusicNote else Icons.Rounded.Bolt,
-                        contentDescription = null,
-                        modifier = Modifier.size(17.dp),
-                        tint = if (playing) Orange else Green
-                    )
-                    Text(
-                        "${battery.level}%",
-                        color = if (battery.charging) Green else Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                if (playing) {
+                    Cover(media, 6.dp, Modifier.size(23.dp))
+                    SoundBars(true, Orange, Modifier.width(19.dp).height(15.dp))
+                } else if (active) {
+                    Icon(Icons.Rounded.Bolt, null, Modifier.size(17.dp), Green)
+                    Text("${battery.level}%", color = Green, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
     }
+}
+
+/**
+ * The current minute since 1970. It follows Android's own clock signals, because a timer of ours stops
+ * while the phone sleeps and would show an old time on waking.
+ */
+@Composable
+fun rememberMinute(): Long {
+    val context = LocalContext.current
+    var minute by remember { mutableLongStateOf(System.currentTimeMillis() / 60000L) }
+    DisposableEffect(Unit) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: Intent) {
+                minute = System.currentTimeMillis() / 60000L
+            }
+        }
+        context.registerReceiver(receiver, IntentFilter(Intent.ACTION_TIME_TICK).apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+        })
+        onDispose { context.unregisterReceiver(receiver) }
+    }
+    return minute
+}
+
+/** The status bar's full height even while SKUI hides it, so nothing jumps when it comes and goes. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun rememberTopInset(): Dp =
+    maxOf(WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding(), 36.dp)
+
+/** The flashlight, which can also be switched from outside SKUI. */
+class Torch(val on: Boolean, val toggle: () -> Unit)
+
+@Composable
+fun rememberTorch(): Torch {
+    val context = LocalContext.current
+    val cameras = remember { context.getSystemService(CameraManager::class.java) }
+    var camera by remember { mutableStateOf<String?>(null) }
+    var on by remember { mutableStateOf(false) }
+    // Asking the camera service is slow, so it happens in the background before it is needed.
+    LaunchedEffect(Unit) {
+        camera = withContext(Dispatchers.IO) {
+            runCatching {
+                cameras.cameraIdList.firstOrNull {
+                    val info = cameras.getCameraCharacteristics(it)
+                    info.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
+                        info.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+                }
+            }.getOrNull()
+        }
+    }
+    DisposableEffect(camera) {
+        val mine = camera
+        val callback = object : CameraManager.TorchCallback() {
+            override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+                if (cameraId == mine) on = enabled
+            }
+        }
+        if (mine != null) cameras.registerTorchCallback(callback, null)
+        onDispose { if (mine != null) cameras.unregisterTorchCallback(callback) }
+    }
+    return Torch(on) { camera?.let { runCatching { cameras.setTorchMode(it, !on) } } }
 }
 
 @Composable
@@ -357,15 +408,16 @@ internal fun MediaControls(audio: AudioManager, playing: Boolean, iconSize: Dp) 
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        MediaButton(Icons.Rounded.SkipPrevious, "Previous", iconSize) {
-            sendMediaKey(audio, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
-        }
-        MediaButton(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play or pause", iconSize) {
-            sendMediaKey(audio, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
-        }
-        MediaButton(Icons.Rounded.SkipNext, "Next", iconSize) {
-            sendMediaKey(audio, KeyEvent.KEYCODE_MEDIA_NEXT)
-        }
+        MediaButton(Icons.Rounded.SkipPrevious, "Previous", iconSize) { PhoneFeed.previous(audio) }
+        PlayButton(audio, playing, iconSize)
+        MediaButton(Icons.Rounded.SkipNext, "Next", iconSize) { PhoneFeed.next(audio) }
+    }
+}
+
+@Composable
+internal fun PlayButton(audio: AudioManager, playing: Boolean, iconSize: Dp) {
+    MediaButton(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play or pause", iconSize) {
+        PhoneFeed.playPause(audio)
     }
 }
 

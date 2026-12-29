@@ -1,5 +1,9 @@
 package com.example.glasslauncher
 
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import kotlin.math.sqrt
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.BlendMode
@@ -20,7 +24,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animate
@@ -48,12 +51,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -63,7 +63,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -167,12 +166,22 @@ private const val ROWS = 6
 private const val WIDGET_ROWS = 2
 private const val PAGE_APPS = COLUMNS * ROWS
 private const val BOTTOM_AREA = 162
+private const val UNLOCK_DONE = 10f
 
 /** Apps that fit on page one, which gives up rows to the clock widget when it is on. */
 private fun firstPageApps() = if (LauncherState.prefs.showClock) COLUMNS * (ROWS - WIDGET_ROWS) else PAGE_APPS
 
-/** State shared by every item that takes part in the unlock fly-in. */
-private data class UnlockMotion(val cycle: Int, val hidden: Boolean)
+/** One clock drives every icon after an unlock, so they move as a single sheet rather than 28 timers. */
+private class UnlockMotion(val hidden: Boolean, val seconds: () -> Float, val centre: () -> Offset)
+
+/** How far a spring released at time zero still has to travel: 1 at the start, settling to 0. */
+fun landing(seconds: Float, response: Float = 0.58f, damping: Float = 0.8f): Float {
+    if (seconds <= 0f) return 1f
+    val speed = 6.2831855f / response
+    val swing = speed * sqrt(1f - damping * damping)
+    val fade = exp(-damping * speed * seconds)
+    return fade * (cos(swing * seconds) + damping * speed / swing * sin(swing * seconds))
+}
 
 /** The app whose icon grows into, and settles back out of, its window. */
 private class LaunchMotion(val key: String?, val amount: () -> Float)
@@ -235,7 +244,6 @@ private fun Modifier.placedWhen(shown: () -> Boolean): Modifier = layout { measu
     layout(placeable.width, placeable.height) { if (shown()) placeable.place(0, 0) }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun IosExactLauncherScreen(
     installedApps: List<InstalledApp>,
@@ -245,6 +253,7 @@ fun IosExactLauncherScreen(
     homeSignal: Int,
     returnSignal: Int,
     onLaunchApp: (InstalledApp, android.graphics.Rect?) -> Unit,
+    onDismissSystemBar: () -> Unit,
     onPickWallpaper: () -> Unit
 ) {
     val context = LocalContext.current
@@ -255,6 +264,11 @@ fun IosExactLauncherScreen(
     val search = remember { Panel() }
     val controls = remember { Panel() }
     val drawer = remember { Panel() }
+    val notices = remember { Panel() }
+    val noticeList = rememberLazyListState()
+    val keyboardOwner = LocalFocusManager.current
+    // True while Android is showing its own status bar after a pull from the very top.
+    var systemBarUp by remember { mutableStateOf(false) }
     var libraryButton by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var editing by remember { mutableStateOf(false) }
     var openFolderId by remember { mutableStateOf<String?>(null) }
@@ -297,7 +311,27 @@ fun IosExactLauncherScreen(
     val libraryPage = 1 + morePages.size
     val latestLibraryPage by rememberUpdatedState(libraryPage)
     val pagerState = rememberPagerState(pageCount = { latestLibraryPage + 1 })
-    val motion = if (prefs.unlockAnimation) UnlockMotion(unlockCycle, screenWasOff) else UnlockMotion(0, false)
+    val unlockClock = remember { Animatable(UNLOCK_DONE) }
+    var playedCycle by remember { mutableIntStateOf(unlockCycle) }
+    LaunchedEffect(unlockCycle) {
+        if (playedCycle == unlockCycle) return@LaunchedEffect
+        if (LauncherState.prefs.unlockAnimation) {
+            unlockClock.snapTo(0f)
+            playedCycle = unlockCycle
+            val length = 1.5f / LauncherState.prefs.animationSpeed
+            unlockClock.animateTo(1.5f, tween((length * 1000).toInt(), easing = LinearEasing))
+        }
+        playedCycle = unlockCycle
+        unlockClock.snapTo(UNLOCK_DONE)
+    }
+    // Zero until the clock has really started, so the finished screen never flashes first.
+    val motion = remember(unlockCycle, screenWasOff, prefs.unlockAnimation) {
+        UnlockMotion(
+            hidden = screenWasOff && prefs.unlockAnimation,
+            seconds = { if (playedCycle != unlockCycle && prefs.unlockAnimation) 0f else unlockClock.value },
+            centre = { Offset(rootSize.width / 2f, rootSize.height / 2f) }
+        )
+    }
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val reflow = remember { Reflow(scope) }
@@ -306,9 +340,14 @@ fun IosExactLauncherScreen(
     /** [velocity] is in panel lengths per second, so a flick carries straight into the spring. */
     fun show(panel: Panel, open: Boolean, velocity: Float = 0f) {
         if (panel.open != open) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        // A keyboard left open by a search would cover the panel that is arriving.
+        if (open && panel !== search) keyboardOwner.clearFocus()
         panel.open = open
         val speed = LauncherState.prefs.animationSpeed
-        val motion = if (open) {
+        val motion = if (panel === drawer) {
+            // Long enough to see the cards travel, with just a hint of overshoot on the way in.
+            spring<Float>(dampingRatio = if (open) 0.86f else 0.95f, stiffness = (if (open) 95f else 130f) * speed * speed)
+        } else if (open) {
             spring<Float>(dampingRatio = 0.78f, stiffness = 260f * speed * speed)
         } else {
             spring<Float>(dampingRatio = 1f, stiffness = 380f * speed * speed)
@@ -346,21 +385,13 @@ fun IosExactLauncherScreen(
         }
     }
 
-    val wallpaperZoom = remember { Animatable(0f) }
-    LaunchedEffect(motion.cycle) {
-        if (motion.cycle > 0) {
-            wallpaperZoom.snapTo(1f)
-            wallpaperZoom.animateTo(0f, tween((900 / prefs.animationSpeed).toInt(), easing = FastOutSlowInEasing))
-        }
-    }
-
     val popup = animateFloatAsState(
         targetValue = if (openFolderId != null || menuId != null) 1f else 0f,
         animationSpec = spring(dampingRatio = 1f, stiffness = 380f),
         label = "popup"
     )
     // Read only while drawing, so moving a panel never rebuilds the screen.
-    val covered = { maxOf(popup.value, controls.progress.value, search.progress.value).coerceIn(0f, 1f) }
+    val covered = { maxOf(popup.value, controls.progress.value, search.progress.value, notices.progress.value).coerceIn(0f, 1f) }
     val tipFits by remember {
         derivedStateOf { covered() < 0.01f && pagerState.currentPage < latestLibraryPage && !editing }
     }
@@ -372,6 +403,7 @@ fun IosExactLauncherScreen(
             android.graphics.Rect(it.left.toInt(), it.top.toInt(), it.right.toInt(), it.bottom.toInt())
         }
         if (search.open) show(search, false)
+        keyboardOwner.clearFocus()
         openFolderId = null
         menuId = null
         launchedKey = app.key
@@ -487,10 +519,12 @@ fun IosExactLauncherScreen(
 
     LaunchedEffect(homeSignal) {
         if (homeSignal > 0) {
-            val somethingOpen = search.open || controls.open || drawer.open || openFolderId != null || menuId != null || editing
+            val somethingOpen = search.open || controls.open || drawer.open || notices.open ||
+                openFolderId != null || menuId != null || editing
             if (search.open) show(search, false)
             if (controls.open) show(controls, false)
             if (drawer.open) show(drawer, false)
+            if (notices.open) show(notices, false)
             openFolderId = null
             menuId = null
             editing = false
@@ -510,6 +544,7 @@ fun IosExactLauncherScreen(
     // Always handle Back so that a launcher never closes itself.
     BackHandler {
         when {
+            notices.open -> show(notices, false)
             menuId != null -> menuId = null
             openFolderId != null -> openFolderId = null
             search.open -> show(search, false)
@@ -521,9 +556,7 @@ fun IosExactLauncherScreen(
     }
 
     // The bar's full height even while SKUI hides it, so the layout never jumps.
-    val topInset = maxOf(
-        WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding(), 36.dp
-    )
+    val topInset = rememberTopInset()
 
     Box(
         modifier = Modifier
@@ -536,7 +569,7 @@ fun IosExactLauncherScreen(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     val top = down.position.y < topStrip
-                    if (editing || controls.open || search.open || openFolderId != null || menuId != null ||
+                    if (editing || controls.open || search.open || notices.open || openFolderId != null || menuId != null ||
                         ((drawer.open || pagerState.currentPage == latestLibraryPage) && !top)
                     ) return@awaitEachGesture
 
@@ -546,7 +579,13 @@ fun IosExactLauncherScreen(
                         top -> Pull.Notifications
                         else -> Pull.Search
                     }
-                    val panel = if (pull == Pull.Search) search else controls
+                    val panel = when (pull) {
+                        Pull.Controls -> controls
+                        Pull.Notifications -> notices
+                        Pull.Search -> search
+                    }
+                    // The notification cover stays under the finger; the others arrive over a shorter pull.
+                    val travel = if (pull == Pull.Notifications) size.height.toFloat() else pullTravel
                     val tracker = VelocityTracker()
                     var claimed = false
                     var from = 0f
@@ -566,24 +605,30 @@ fun IosExactLauncherScreen(
                             from = change.position.y
                             // Catches a panel that is still closing, instead of jumping back to the start.
                             base = panel.progress.value
-                            if (pull == Pull.Notifications) context.openNotifications()
+                            if (top) systemBarUp = true
+                            if (pull != Pull.Search) keyboardOwner.clearFocus()
                         }
                         val cancelled = !change.pressed && change.isConsumed
                         tracker.addPosition(change.uptimeMillis, change.position)
                         change.consume()
-                        if (pull != Pull.Notifications) {
-                            val reached = (base + (change.position.y - from) / pullTravel).coerceAtLeast(0f)
-                            // Past the end the panel still gives a little, like stretched rubber.
-                            val shown = if (reached <= 1f) reached else 1f + 0.12f * (1f - exp(1f - reached))
-                            if (change.pressed) {
-                                scope.launch { panel.progress.snapTo(shown) }
-                            } else {
-                                val speed = if (cancelled) 0f else tracker.calculateVelocity().y / pullTravel
-                                // If Android takes the touch away mid-pull, the pull still counts.
-                                show(panel, cancelled || reached + speed * 0.2f > 0.3f, speed)
-                            }
+                        val reached = (base + (change.position.y - from) / travel).coerceAtLeast(0f)
+                        // Past the end the panel still gives a little, like stretched rubber.
+                        val shown = if (reached <= 1f) reached else 1f + 0.12f * (1f - exp(1f - reached))
+                        if (change.pressed) {
+                            scope.launch { panel.progress.snapTo(shown) }
+                        } else {
+                            val speed = if (cancelled) 0f else tracker.calculateVelocity().y / travel
+                            // If Android takes the touch away mid-pull, the pull still counts.
+                            show(panel, cancelled || reached + speed * 0.2f > 0.3f, speed)
                         }
                         if (!change.pressed) break
+                    }
+                    if (systemBarUp) {
+                        scope.launch {
+                            onDismissSystemBar()
+                            delay(450L)
+                            systemBarUp = false
+                        }
                     }
                 }
             }
@@ -591,7 +636,7 @@ fun IosExactLauncherScreen(
                 val edge = 28.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    if (search.open || controls.open || drawer.open || openFolderId != null || menuId != null ||
+                    if (search.open || controls.open || drawer.open || notices.open || openFolderId != null || menuId != null ||
                         pagerState.currentPage == latestLibraryPage
                     ) return@awaitEachGesture
 
@@ -667,7 +712,7 @@ fun IosExactLauncherScreen(
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize().graphicsLayer {
-                        val zoom = 1f + 0.18f * wallpaperZoom.value + 0.05f * recede.value.coerceAtLeast(0f)
+                        val zoom = 1f + 0.22f * landing(motion.seconds(), response = 0.9f, damping = 0.99f) + 0.05f * recede.value.coerceAtLeast(0f)
                         scaleX = zoom
                         scaleY = zoom
                     }
@@ -706,9 +751,9 @@ fun IosExactLauncherScreen(
                         .graphicsLayer {
                             // Pages sink back while the App Library opens over them from the Dock.
                             val p = drawer.progress.value.coerceIn(0f, 1f)
-                            alpha = 1f - p
-                            scaleX = 1f - 0.08f * p
-                            scaleY = 1f - 0.08f * p
+                            alpha = (1f - 2.2f * p).coerceIn(0f, 1f)
+                            scaleX = 1f - 0.12f * p
+                            scaleY = 1f - 0.12f * p
                         }
                 ) { page ->
                     val cell: @Composable (Entry) -> Unit = { entry ->
@@ -746,17 +791,17 @@ fun IosExactLauncherScreen(
                         }
                         0 -> Column(pagePadding) {
                             if (prefs.showClock) {
-                                FlyIn(motion, 1.5f, 0.5f, Modifier.weight(WIDGET_ROWS.toFloat()).fillMaxWidth()) {
+                                FlyIn(motion, Modifier.weight(WIDGET_ROWS.toFloat()).fillMaxWidth()) {
                                     ClockWidget {
                                         if (!editing) context.open(Intent(AlarmClock.ACTION_SHOW_ALARMS))
                                     }
                                 }
                             }
                             val start = if (prefs.showClock) WIDGET_ROWS else 0
-                            IconRows(home.take(firstPageApps()), ROWS - start, start, motion, cell)
+                            IconRows(home.take(firstPageApps()), ROWS - start, motion, cell)
                         }
                         else -> Column(pagePadding) {
-                            IconRows(morePages.getOrElse(page - 1) { emptyList() }, ROWS, 0, motion, cell)
+                            IconRows(morePages.getOrElse(page - 1) { emptyList() }, ROWS, motion, cell)
                         }
                     }
                 }
@@ -797,7 +842,8 @@ fun IosExactLauncherScreen(
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .graphicsLayer {
-                            translationY = if (library() > 0.96f) 240.dp.toPx() else 0f
+                            val rising = if (motion.hidden) 1f else landing(motion.seconds() - 0.06f)
+                            translationY = if (library() > 0.96f) 240.dp.toPx() else rising * 190.dp.toPx()
                             alpha = (1f - 1.5f * library()).coerceIn(0f, 1f)
                         }
                         .navigationBarsPadding()
@@ -814,9 +860,9 @@ fun IosExactLauncherScreen(
                         .onGloballyPositioned { dockPlace = it }
                     val dockIcons: @Composable () -> Unit = {
                         Row(Modifier.fillMaxWidth().height(94.dp), verticalAlignment = Alignment.CenterVertically) {
-                            dock.forEachIndexed { index, entry ->
+                            dock.forEach { entry ->
                                 key(entry.id) {
-                                    FlyIn(motion, index.toFloat(), 6f, Modifier.weight(1f)) {
+                                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                                         EntryIcon(
                                             entry = entry,
                                             appsByKey = appsByKey,
@@ -834,7 +880,7 @@ fun IosExactLauncherScreen(
                             }
                             if (prefs.libraryInDock) {
                                 Box(Modifier.width(1.dp).height(44.dp).background(Color.White.copy(alpha = 0.25f)))
-                                FlyIn(motion, 4f, 6f, Modifier.weight(1f)) {
+                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                                     LibraryButton(
                                         installedApps,
                                         Modifier.onGloballyPositioned { libraryButton = it }
@@ -870,14 +916,28 @@ fun IosExactLauncherScreen(
                 }
         )
 
-        if (wallpaper == null && !prefs.glassTipDismissed && tipFits && layout != null) {
-            GlassTip(
+        val tipPlace = Modifier
+            .align(Alignment.BottomCenter)
+            .navigationBarsPadding()
+            .padding(start = 18.dp, end = 18.dp, bottom = BOTTOM_AREA.dp)
+        val isHome = remember(returnSignal) { context.isDefaultHome() }
+        if (tipFits && layout != null && !isHome && !prefs.homeTipDismissed) {
+            TipCard(
+                "Make SKUI your Home",
+                "Right now the Home gesture and unlocking go to Samsung's Home Screen, so the unlock animation can't play.",
+                "Set as Default",
+                onChoose = { context.openSkuiSettings(SettingsPage.Root) },
+                onDismiss = { LauncherState.update(prefs.copy(homeTipDismissed = true)) },
+                modifier = tipPlace
+            )
+        } else if (wallpaper == null && !prefs.glassTipDismissed && tipFits && layout != null) {
+            TipCard(
+                "Turn on Liquid Glass",
+                "Android won't let SKUI see your phone's wallpaper. Choose the same photo here and the glass can bend it.",
+                "Choose Photo",
                 onChoose = onPickWallpaper,
                 onDismiss = { LauncherState.update(prefs.copy(glassTipDismissed = true)) },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(start = 18.dp, end = 18.dp, bottom = BOTTOM_AREA.dp)
+                modifier = tipPlace
             )
         }
 
@@ -919,6 +979,12 @@ fun IosExactLauncherScreen(
             }
         }
 
+        // Both pull-down panels are built shortly after start and kept ready, so the first pull does not stutter.
+        var panelsReady by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            delay(1500L)
+            panelsReady = true
+        }
         CompositionLocalProvider(LocalGlassSource provides homeLayer) {
         // Keeps drawing the folder while its closing animation runs.
         val folder = (home + dock).filterIsInstance<Entry.Folder>().firstOrNull { it.id == openFolderId }
@@ -979,19 +1045,13 @@ fun IosExactLauncherScreen(
             }
         }
 
-        // Built shortly after start and then kept ready, so the first pull does not stutter.
-        var controlsReady by remember { mutableStateOf(false) }
-        LaunchedEffect(Unit) {
-            delay(1500L)
-            controlsReady = true
-        }
         // Dims the whole screen by itself, so its edges never show while the controls grow into place.
         Box(
             Modifier.fillMaxSize().placedWhen { controls.showing }.graphicsLayer {
                 alpha = controls.progress.value.coerceIn(0f, 1f)
             }.background(Color.Black.copy(alpha = if (LauncherState.backdrop == null) 0.5f else 0.18f))
         )
-        if (controlsReady || controls.showing) {
+        if (panelsReady || controls.showing) {
             CompositionLocalProvider(LocalGlassPresence provides { controls.progress.value }) {
                 Box(
                     Modifier
@@ -1029,10 +1089,59 @@ fun IosExactLauncherScreen(
         }
         }
 
-        if (prefs.iosStatusBar && !editing) {
+        // Notification Center comes down like a curtain: the photo behind it stays still and only its
+        // edge moves, so the glass on the cards always lines up with it.
+        if (panelsReady || notices.showing) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .placedWhen { notices.showing }
+                    .liftable(
+                        canLift = { !noticeList.canScrollForward },
+                        onStart = { },
+                        onLift = { dy ->
+                            scope.launch { notices.progress.snapTo((1f + dy / rootSize.height.coerceAtLeast(1)).coerceIn(0f, 1f)) }
+                        },
+                        onRelease = { speed ->
+                            val flick = speed / rootSize.height.coerceAtLeast(1)
+                            show(notices, notices.progress.value + flick * 0.2f > 0.8f, flick)
+                        }
+                    )
+                    .drawWithContent {
+                        clipRect(bottom = size.height * notices.progress.value.coerceAtLeast(0f)) {
+                            this@drawWithContent.drawContent()
+                        }
+                    }
+            ) {
+                if (wallpaper != null) {
+                    Image(wallpaper, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                }
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (wallpaper == null) 0.55f else 0.18f)))
+                Box(
+                    Modifier.fillMaxSize().offset {
+                        IntOffset(0, ((notices.progress.value.coerceAtMost(1f) - 1f) * rootSize.height).roundToInt())
+                    }
+                ) {
+                    NoticeBoard(
+                        topInset = topInset, bottomInset = 90.dp, locked = false, active = notices.showing, state = noticeList,
+                        onOpen = { notice ->
+                            show(notices, false)
+                            PhoneFeed.open(context, notice)
+                        },
+                        onAction = { it() }
+                    )
+                }
+                Box(
+                    Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 10.dp)
+                        .width(140.dp).height(5.dp).background(Color.White.copy(alpha = 0.8f), CircleShape)
+                )
+            }
+        }
+
+        if (prefs.iosStatusBar && !editing && !systemBarUp) {
             IosStatusBar(
                 height = topInset,
-                onNotifications = { context.openNotifications() },
+                onNotifications = { show(notices, !notices.open) },
                 onControls = { show(controls, !controls.open) },
                 modifier = Modifier.align(Alignment.TopCenter)
             )
@@ -1045,9 +1154,11 @@ fun IosExactLauncherScreen(
     }
 }
 
-/** Shown until a photo is chosen, because without one the glass has nothing to bend. */
+/** A setup step worth doing, shown on the Home Screen until it is done or dismissed. */
 @Composable
-private fun GlassTip(onChoose: () -> Unit, onDismiss: () -> Unit, modifier: Modifier) {
+private fun TipCard(
+    title: String, words: String, action: String, onChoose: () -> Unit, onDismiss: () -> Unit, modifier: Modifier
+) {
     Column(
         modifier
             .fillMaxWidth()
@@ -1055,10 +1166,10 @@ private fun GlassTip(onChoose: () -> Unit, onDismiss: () -> Unit, modifier: Modi
             .background(Color(0xF21C1C1E))
             .padding(18.dp)
     ) {
-        Text("Turn on Liquid Glass", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        Text(title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(4.dp))
         Text(
-            "Android won't let SKUI see your phone's wallpaper. Choose the same photo here and the glass can bend it.",
+            words,
             color = Color.White.copy(alpha = 0.7f),
             fontSize = 14.sp
         )
@@ -1068,7 +1179,7 @@ private fun GlassTip(onChoose: () -> Unit, onDismiss: () -> Unit, modifier: Modi
                 modifier = Modifier.clickable(onClick = onDismiss).padding(vertical = 8.dp)
             )
             Text(
-                "Choose Photo", color = Color(0xFF0A84FF), fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                action, color = Color(0xFF0A84FF), fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.clickable(onClick = onChoose).padding(vertical = 8.dp)
             )
         }
@@ -1222,12 +1333,34 @@ private fun EntryIcon(
                 .clickable(interactionSource = interaction, indication = null, onClick = onClick)
                 .semantics { contentDescription = label }
         ) {
-            EntryArt(entry, appsByKey)
+            Box {
+                EntryArt(entry, appsByKey)
+                if (LauncherState.prefs.badges && !editing) Badge(entry, Modifier.align(Alignment.TopEnd))
+            }
             if (showLabel) {
                 Spacer(Modifier.height(5.dp))
                 IconLabel(label)
             }
         }
+    }
+}
+
+/** The red count of waiting notifications. A folder adds up the apps inside it. */
+@Composable
+private fun Badge(entry: Entry, modifier: Modifier) {
+    val keys = when (entry) {
+        is Entry.App -> listOf(entry.key)
+        is Entry.Folder -> entry.keys
+    }
+    val counts = PhoneFeed.counts
+    val total = keys.map { it.substringBefore('/') }.distinct().sumOf { counts[it] ?: 0 }
+    if (total == 0) return
+    Box(
+        modifier.offset(x = 8.dp, y = (-8).dp).height(23.dp).widthIn(min = 23.dp)
+            .background(Color(0xFFFF3B30), CircleShape).padding(horizontal = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(if (total > 99) "99+" else "$total", color = Color.White, fontSize = 14.sp, lineHeight = 16.sp)
     }
 }
 
@@ -1524,45 +1657,37 @@ internal fun SearchField(
     }
 }
 
-/** Flies its content in from the screen edges after each unlock. */
+/**
+ * After an unlock its content arrives from in front of the screen: large, spread out past the edges
+ * and closing in on its place in true perspective, the middle of the screen landing first.
+ */
 @Composable
-private fun FlyIn(
-    motion: UnlockMotion,
-    column: Float,
-    row: Float,
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit
-) {
-    val progress = remember { Animatable(1f) }
-    val cycleAtStart = remember { motion.cycle }
-    val fromCentreX = column - 1.5f
-    val fromCentreY = row - 2.5f
-
-    LaunchedEffect(motion.cycle, motion.hidden) {
-        if (motion.hidden) {
-            progress.snapTo(0f)
-        } else if (motion.cycle > cycleAtStart) {
-            val speed = LauncherState.prefs.animationSpeed
-            progress.snapTo(0f)
-            delay(((abs(fromCentreX) + abs(fromCentreY)) * 28f / speed).toLong())
-            progress.animateTo(1f, spring(dampingRatio = 0.82f, stiffness = 210f * speed * speed))
-        } else {
-            progress.snapTo(1f)
+private fun FlyIn(motion: UnlockMotion, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val seat = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    Box(modifier.onGloballyPositioned { seat[0] = it }, contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.graphicsLayer {
+                if (motion.hidden) {
+                    alpha = 0f
+                    return@graphicsLayer
+                }
+                val seconds = motion.seconds()
+                val here = seat[0]?.takeIf { it.isAttached }
+                if (seconds >= UNLOCK_DONE || here == null) return@graphicsLayer
+                val out = here.positionInRoot() + Offset(here.size.width / 2f, here.size.height / 2f) - motion.centre()
+                val reach = (out.getDistance() / motion.centre().getDistance().coerceAtLeast(1f)).coerceAtMost(1f)
+                val left = landing(seconds - 0.03f - 0.12f * reach)
+                val near = 1f + 1.7f * left
+                translationX = out.x * (near - 1f)
+                translationY = out.y * (near - 1f)
+                scaleX = near
+                scaleY = near
+                alpha = ((1f - left) * 2.4f).coerceIn(0f, 1f)
+            },
+            contentAlignment = Alignment.Center
+        ) {
+            content()
         }
-    }
-
-    Box(
-        modifier = modifier.graphicsLayer {
-            val remaining = 1f - progress.value
-            translationX = remaining * fromCentreX * 130.dp.toPx()
-            translationY = remaining * fromCentreY * 110.dp.toPx()
-            scaleX = 1f + remaining * 0.6f
-            scaleY = 1f + remaining * 0.6f
-            alpha = if (motion.hidden) 0f else progress.value.coerceIn(0f, 1f)
-        },
-        contentAlignment = Alignment.Center
-    ) {
-        content()
     }
 }
 
@@ -1571,7 +1696,6 @@ private fun FlyIn(
 private fun ColumnScope.IconRows(
     entries: List<Entry>,
     rows: Int,
-    firstRow: Int,
     motion: UnlockMotion,
     cell: @Composable (Entry) -> Unit
 ) {
@@ -1583,7 +1707,7 @@ private fun ColumnScope.IconRows(
                     Spacer(Modifier.weight(1f))
                 } else {
                     key(entry.id) {
-                        FlyIn(motion, c.toFloat(), (r + firstRow).toFloat(), Modifier.weight(1f)) {
+                        FlyIn(motion, Modifier.weight(1f)) {
                             cell(entry)
                         }
                     }
@@ -1643,6 +1767,15 @@ private fun PageIndicator(pager: PagerState, count: Int, editing: Boolean, onSea
         modifier = Modifier.fillMaxWidth().height(40.dp),
         contentAlignment = Alignment.Center
     ) {
+        if (LauncherState.prefs.siriButton && !editing) {
+            val context = LocalContext.current
+            GlassCard(17, Modifier.align(Alignment.CenterEnd).padding(end = 24.dp).size(34.dp), Alignment.Center) {
+                Box(
+                    Modifier.fillMaxSize().clickable { context.openSiri() }.semantics { contentDescription = "Siri" },
+                    contentAlignment = Alignment.Center
+                ) { SiriOrb(21.dp) }
+            }
+        }
         GlassCard(15, Modifier) {
             Row(
                 modifier = Modifier
@@ -1725,6 +1858,11 @@ private fun AppLibraryPage(apps: List<InstalledApp>, flight: Flight, onLaunchApp
         query = ""
         focusManager.clearFocus()
     }
+    // Coming back from an app finds the library as it was, not the last search with its keyboard.
+    val launchApp: (InstalledApp) -> Unit = {
+        leaveSearch()
+        onLaunchApp(it)
+    }
 
     // Starts fresh each time, so nothing left open here can swallow Back on the Home Screen.
     LaunchedEffect(flight) {
@@ -1755,7 +1893,7 @@ private fun AppLibraryPage(apps: List<InstalledApp>, flight: Flight, onLaunchApp
                 hint = "App Library",
                 onChange = { query = it },
                 onGo = {
-                    apps.firstOrNull { it.label.contains(query.trim(), ignoreCase = true) }?.let(onLaunchApp)
+                    apps.firstOrNull { it.label.contains(query.trim(), ignoreCase = true) }?.let(launchApp)
                 },
                 modifier = Modifier.onFocusChanged { searching = it.isFocused }
             )
@@ -1788,7 +1926,7 @@ private fun AppLibraryPage(apps: List<InstalledApp>, flight: Flight, onLaunchApp
                     modifier = Modifier.fillMaxSize().fadeTop()
                 ) {
                     itemsIndexed(groups, key = { _, group -> group.first }) { index, (name, members) ->
-                        CategoryCard(name, members, index, flight, onLaunchApp) {
+                        CategoryCard(name, members, index, flight, launchApp) {
                             origin = it
                             openCategory = name
                         }
@@ -1803,7 +1941,7 @@ private fun AppLibraryPage(apps: List<InstalledApp>, flight: Flight, onLaunchApp
                     ) {
                         items(matches, key = { it.key }) { app ->
                             Row(
-                                Modifier.fillMaxWidth().clickable { onLaunchApp(app) }.padding(vertical = 8.dp),
+                                Modifier.fillMaxWidth().clickable { launchApp(app) }.padding(vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 AppArt(app, 44.dp)
@@ -1831,7 +1969,7 @@ private fun AppLibraryPage(apps: List<InstalledApp>, flight: Flight, onLaunchApp
                     ) {
                         items(groups.firstOrNull { it.first == shown }?.second.orEmpty(), key = { it.key }) { app ->
                             Box(contentAlignment = Alignment.Center) {
-                                AppIcon(app, true) { onLaunchApp(app) }
+                                AppIcon(app, true) { launchApp(app) }
                             }
                         }
                     }

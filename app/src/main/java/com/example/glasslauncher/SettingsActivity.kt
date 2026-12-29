@@ -1,5 +1,12 @@
 package com.example.glasslauncher
 
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Mic
+import android.content.pm.PackageManager
+import android.content.Context
 import androidx.compose.material.icons.rounded.Tune
 import android.app.role.RoleManager
 import android.content.Intent
@@ -72,7 +79,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
-private enum class SettingsPage(val title: String) {
+internal enum class SettingsPage(val title: String) {
     Root("Settings"),
     Wallpaper("Wallpaper"),
     Glass("Liquid Glass"),
@@ -81,6 +88,8 @@ private enum class SettingsPage(val title: String) {
     Controls("Control Center"),
     Clock("World Clock"),
     StatusBar("Status Bar & Island"),
+    Notices("Notifications"),
+    Siri("Siri"),
     Motion("Motion")
 }
 
@@ -100,6 +109,11 @@ fun zoneCity(zone: String): String = when (zone) {
 }
 
 class SettingsActivity : ComponentActivity() {
+
+    companion object {
+        /** The page to show next, set by whoever opens Settings. */
+        internal var wanted by mutableStateOf<SettingsPage?>(null)
+    }
 
     private val wallpaperPicker = registerForActivityResult(
         ActivityResultContracts.GetContent()
@@ -142,6 +156,13 @@ class SettingsActivity : ComponentActivity() {
     }
 }
 
+/** What Android currently allows SKUI to do. */
+private data class Access(val home: Boolean = false, val notices: Boolean = false, val overlay: Boolean = false)
+
+fun Context.isDefaultHome(): Boolean = packageManager.resolveActivity(
+    Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY
+)?.activityInfo?.packageName == packageName
+
 /** iOS grouped-list colours for the phone's current light or dark mode. */
 private class Palette(dark: Boolean) {
     val page = if (dark) Color.Black else Color(0xFFF2F2F7)
@@ -158,6 +179,20 @@ private fun SettingsScreen(onPickWallpaper: () -> Unit, onSetDefault: () -> Unit
     val colors = Palette(isSystemInDarkTheme())
     val prefs = LauncherState.prefs
     var page by remember { mutableStateOf(SettingsPage.Root) }
+
+    val wanted = SettingsActivity.wanted
+    LaunchedEffect(wanted) {
+        if (wanted != null) page = wanted
+        SettingsActivity.wanted = null
+    }
+    val context = LocalContext.current
+    // Permissions change on Android's own screens, so their state is read again while this page shows.
+    val access by produceState(Access(), page) {
+        while (true) {
+            value = Access(context.isDefaultHome(), PhoneFeed.connected, LockScreen.allowed(context))
+            delay(700L)
+        }
+    }
 
     BackHandler(enabled = page != SettingsPage.Root) { page = SettingsPage.Root }
 
@@ -209,6 +244,10 @@ private fun SettingsScreen(onPickWallpaper: () -> Unit, onSetDefault: () -> Unit
                         NavRow(colors, "Home Screen", Icons.Rounded.GridView, Color(0xFF0A84FF)) { page = SettingsPage.Home }
                     }
                     Group(colors) {
+                        NavRow(colors, "Notifications & Lock Screen", Icons.Rounded.Notifications, Color(0xFFFF3B30)) { page = SettingsPage.Notices }
+                        Line(colors)
+                        NavRow(colors, "Siri", Icons.Rounded.Mic, Color(0xFFBF5AF2)) { page = SettingsPage.Siri }
+                        Line(colors)
                         NavRow(colors, "Control Center", Icons.Rounded.Tune, Color(0xFF636366)) { page = SettingsPage.Controls }
                         Line(colors)
                         NavRow(colors, "World Clock", Icons.Rounded.Schedule, Color(0xFF48484A)) { page = SettingsPage.Clock }
@@ -218,13 +257,12 @@ private fun SettingsScreen(onPickWallpaper: () -> Unit, onSetDefault: () -> Unit
                         NavRow(colors, "Motion", Icons.Rounded.PlayArrow, Color(0xFF34C759)) { page = SettingsPage.Motion }
                     }
                     Group(colors) {
-                        NavRow(colors, "Default Home App", Icons.Rounded.Home, Color(0xFF8E8E93), onSetDefault)
+                        NavRow(colors, "Default Home App", Icons.Rounded.Home, Color(0xFF8E8E93), if (access.home) "SKUI" else "Not Set", onSetDefault)
                     }
                 }
 
                 SettingsPage.Wallpaper -> {
                     val wallpaper = LauncherState.wallpaper
-                    val context = LocalContext.current
                     var applied by remember { mutableStateOf("Also Set as Phone Wallpaper") }
                     if (wallpaper != null) {
                         Image(
@@ -428,6 +466,59 @@ private fun SettingsScreen(onPickWallpaper: () -> Unit, onSetDefault: () -> Unit
                     )
                 }
 
+                SettingsPage.Notices -> {
+                    GroupTitle(colors, "SET UP")
+                    Group(colors) {
+                        ActionRow("1.  Open App Info", colors.link) { context.openAppInfo() }
+                        Line(colors)
+                        ChoiceRow(colors, "2.  Notification Access", access.notices) { context.openNotificationAccess() }
+                        Line(colors)
+                        ChoiceRow(colors, "3.  Appear on Top", access.overlay) { context.openOverlayAccess() }
+                    }
+                    Footer(
+                        colors,
+                        "In App Info tap ⋮ and choose Allow restricted settings. Android hides steps 2 and 3 from apps installed " +
+                            "outside a store until you do. If ⋮ doesn't offer it, try step 2 once and come back. Notifications " +
+                            "are only shown, never saved or sent anywhere."
+                    )
+                    Group(colors) {
+                        SwitchRow(colors, "SKUI Lock Screen", prefs.lockScreen) {
+                            LauncherState.update(prefs.copy(lockScreen = it))
+                        }
+                        Line(colors)
+                        SwitchRow(colors, "Show Previews When Locked", prefs.lockPreviews) {
+                            LauncherState.update(prefs.copy(lockPreviews = it))
+                        }
+                        Line(colors)
+                        SwitchRow(colors, "Badges", prefs.badges) { LauncherState.update(prefs.copy(badges = it)) }
+                    }
+                    Footer(
+                        colors,
+                        "SKUI's lock screen covers Samsung's, which stays on underneath. Swipe up and Android asks for your " +
+                            "fingerprint or PIN as usual. With previews off, a locked phone shows only which app sent something."
+                    )
+                    Group(colors) { ActionRow("Preview Lock Screen", colors.link) { LockScreen.open(context) } }
+                }
+
+                SettingsPage.Siri -> {
+                    Group(colors) {
+                        ActionRow("Try Siri", colors.link) { context.openSiri() }
+                        Line(colors)
+                        SwitchRow(colors, "Button on Home Screen", prefs.siriButton) {
+                            LauncherState.update(prefs.copy(siriButton = it))
+                        }
+                        Line(colors)
+                        ActionRow("Choose Digital Assistant", colors.link) {
+                            context.open(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
+                        }
+                    }
+                    Footer(
+                        colors,
+                        "The glow is SKUI's. Bixby does the listening and answering. To use it from any app, choose SKUI as the " +
+                            "digital assistant, then set the side button's long press to Digital assistant in Samsung's settings."
+                    )
+                }
+
                 SettingsPage.Motion -> {
                     Group(colors) {
                         SwitchRow(colors, "Unlock Animation", prefs.unlockAnimation) {
@@ -479,7 +570,7 @@ private fun Line(colors: Palette) {
 }
 
 @Composable
-private fun NavRow(colors: Palette, label: String, icon: ImageVector, tint: Color, onClick: () -> Unit) {
+private fun NavRow(colors: Palette, label: String, icon: ImageVector, tint: Color, value: String = "", onClick: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -492,6 +583,7 @@ private fun NavRow(colors: Palette, label: String, icon: ImageVector, tint: Colo
         }
         Spacer(Modifier.width(14.dp))
         Text(label, color = colors.text, fontSize = 17.sp, modifier = Modifier.weight(1f))
+        if (value.isNotEmpty()) Text(value, color = colors.secondary, fontSize = 17.sp)
         Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.secondary, modifier = Modifier.size(22.dp))
     }
 }

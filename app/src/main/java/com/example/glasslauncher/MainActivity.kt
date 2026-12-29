@@ -1,5 +1,6 @@
 package com.example.glasslauncher
 
+import android.os.SystemClock
 import android.app.ActivityOptions
 import android.app.KeyguardManager
 import android.content.BroadcastReceiver
@@ -66,10 +67,20 @@ class MainActivity : ComponentActivity() {
     private var homeSignal by mutableIntStateOf(0)
     private var returnSignal by mutableIntStateOf(0)
     private var wasStopped = false
+    private var resumed = false
+    private var unlockedAt = 0L
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            screenWasOff = true
+            if (intent.action == Intent.ACTION_USER_PRESENT) {
+                unlockedAt = SystemClock.uptimeMillis()
+                if (resumed) playUnlock()
+            } else {
+                unlockedAt = 0L
+                screenWasOff = true
+                // The notification service does this when it is running, which it is even in other apps.
+                if (!PhoneFeed.connected) LockScreen.show(context)
+            }
         }
     }
 
@@ -97,7 +108,9 @@ class MainActivity : ComponentActivity() {
         // Asks for the smoothest rate; the phone still decides, and lowers it to save power.
         window.attributes = window.attributes.apply { preferredRefreshRate = 120f }
 
-        registerReceiver(screenReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
+        registerReceiver(screenReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF).apply {
+            addAction(Intent.ACTION_USER_PRESENT)
+        })
         registerReceiver(packageReceiver, IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED)
             addAction(Intent.ACTION_PACKAGE_REMOVED)
@@ -118,13 +131,32 @@ class MainActivity : ComponentActivity() {
                 homeSignal = homeSignal,
                 returnSignal = returnSignal,
                 onLaunchApp = { app, from -> launchApp(app, from) },
+                onDismissSystemBar = { dismissSystemBar() },
                 onPickWallpaper = { wallpaperPicker.launch("image/*") }
             )
         }
     }
 
+    /** Starts the icons flying in once the lock screen has gone. */
+    private fun playUnlock() {
+        if (!screenWasOff || getSystemService(KeyguardManager::class.java).isKeyguardLocked) return
+        screenWasOff = false
+        // Unlocking into another app and coming Home later is not an unlock.
+        val stale = unlockedAt != 0L && SystemClock.uptimeMillis() - unlockedAt > 2500L
+        if (!stale) unlockCycle++
+    }
+
+    /** Pushes away the bar Android slides in when a pull starts at the very top. */
+    private fun dismissSystemBar() {
+        if (!LauncherState.prefs.iosStatusBar) return
+        val bars = WindowCompat.getInsetsController(window, window.decorView)
+        bars.show(WindowInsetsCompat.Type.statusBars())
+        window.decorView.postDelayed({ applyStatusBar() }, 60L)
+    }
+
     override fun onPause() {
         super.onPause()
+        resumed = false
         getSystemService(SensorManager::class.java).unregisterListener(tiltListener)
     }
 
@@ -135,6 +167,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        resumed = true
         applyStatusBar()
         if (LauncherState.prefs.motionLight) {
             val sensors = getSystemService(SensorManager::class.java)
@@ -157,11 +190,7 @@ class MainActivity : ComponentActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus) return
         applyStatusBar()
-        val keyguard = getSystemService(KeyguardManager::class.java)
-        if (screenWasOff && !keyguard.isKeyguardLocked) {
-            screenWasOff = false
-            unlockCycle++
-        }
+        playUnlock()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -291,7 +320,7 @@ fun glyphPixels(pixels: IntArray, size: Int): IntArray {
     }
 }
 
-private fun Drawable.toIcon(uniform: Boolean): Bitmap {
+internal fun Drawable.toIcon(uniform: Boolean): Bitmap {
     val art = Bitmap.createBitmap(ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(art)
     if (!uniform || this !is AdaptiveIconDrawable) {

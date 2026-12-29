@@ -46,7 +46,12 @@ data class LauncherPreferencesState(
     val showIsland: Boolean = true,
     val iosStatusBar: Boolean = true,
     val unlockAnimation: Boolean = true,
-    val animationSpeed: Float = 1f
+    val animationSpeed: Float = 1f,
+    val lockScreen: Boolean = true,
+    val lockPreviews: Boolean = false,
+    val badges: Boolean = true,
+    val siriButton: Boolean = true,
+    val homeTipDismissed: Boolean = false
 )
 
 class LauncherPrefsStore(context: Context) {
@@ -76,7 +81,12 @@ class LauncherPrefsStore(context: Context) {
             showIsland = prefs.getBoolean("show_island", d.showIsland),
             iosStatusBar = prefs.getBoolean("ios_status_bar", d.iosStatusBar),
             unlockAnimation = prefs.getBoolean("unlock_animation", d.unlockAnimation),
-            animationSpeed = prefs.getFloat("animation_speed", d.animationSpeed)
+            animationSpeed = prefs.getFloat("animation_speed", d.animationSpeed),
+            lockScreen = prefs.getBoolean("lock_screen", d.lockScreen),
+            lockPreviews = prefs.getBoolean("lock_previews", d.lockPreviews),
+            badges = prefs.getBoolean("badges", d.badges),
+            siriButton = prefs.getBoolean("siri_button", d.siriButton),
+            homeTipDismissed = prefs.getBoolean("home_tip_dismissed", d.homeTipDismissed)
         )
     }
 
@@ -104,6 +114,11 @@ class LauncherPrefsStore(context: Context) {
             .putBoolean("ios_status_bar", state.iosStatusBar)
             .putBoolean("unlock_animation", state.unlockAnimation)
             .putFloat("animation_speed", state.animationSpeed)
+            .putBoolean("lock_screen", state.lockScreen)
+            .putBoolean("lock_previews", state.lockPreviews)
+            .putBoolean("badges", state.badges)
+            .putBoolean("siri_button", state.siriButton)
+            .putBoolean("home_tip_dismissed", state.homeTipDismissed)
             .apply()
     }
 
@@ -112,8 +127,8 @@ class LauncherPrefsStore(context: Context) {
         set(value) = prefs.edit().putString("layout_v1", value).apply()
 
     var controlsJson: String?
-        get() = prefs.getString("controls_v1", null)
-        set(value) = prefs.edit().putString("controls_v1", value).apply()
+        get() = prefs.getString("controls_v2", null)
+        set(value) = prefs.edit().putString("controls_v2", value).apply()
 
     var wallpaperPath: String?
         get() = prefs.getString("wallpaper_path", null)?.takeIf { File(it).exists() }

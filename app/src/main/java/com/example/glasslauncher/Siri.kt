@@ -1,0 +1,173 @@
+package com.example.glasslauncher
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+private const val BIXBY = "com.samsung.android.bixby.agent"
+private val hues = listOf(
+    Color(0xFFFF8A3D), Color(0xFFFF4F8B), Color(0xFFC065FF), Color(0xFF5B7CFF), Color(0xFF45D6FF), Color(0xFFFFC46B)
+)
+
+/** The colours around a circle, turned by [phase] of a full turn. The first and last match, so no seam shows. */
+private fun turned(phase: Float): List<Color> = List(13) { step ->
+    val at = ((step / 12f + phase) % 1f) * hues.size
+    val index = at.toInt() % hues.size
+    lerp(hues[index], hues[(index + 1) % hues.size], at - at.toInt())
+}
+
+fun Context.openSiri() =
+    open(Intent(this, SiriActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION))
+
+/**
+ * Hands over to Bixby, which does all the listening and answering. Samsung publishes no way to start
+ * it, so this tries its voice entry first and its own app last.
+ */
+fun launchBixby(context: Context): Boolean {
+    val manager = context.packageManager
+    val tries = listOf(
+        Intent(Intent.ACTION_VOICE_COMMAND).setPackage(BIXBY),
+        Intent(Intent.ACTION_ASSIST).setPackage(BIXBY),
+        Intent().setClassName(BIXBY, "com.samsung.android.bixby.assistanthome.AssistantHomeLauncherActivity"),
+        manager.getLaunchIntentForPackage(BIXBY),
+        Intent(Intent.ACTION_VOICE_COMMAND)
+    )
+    return tries.filterNotNull().any { intent ->
+        runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+    }
+}
+
+/** A clear window over whatever is showing: the edges of the screen glow, then Bixby opens under them. */
+class SiriActivity : ComponentActivity() {
+
+    private val main = Handler(Looper.getMainLooper())
+    private var handedOver = false
+    private var leaving by mutableStateOf(false)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            SiriGlow(leaving, onGone = { close() }, Modifier.pointerInput(Unit) { detectTapGestures { leaving = true } })
+        }
+        main.postDelayed({
+            if (!isFinishing) {
+                handedOver = true
+                if (!launchBixby(this)) leaving = true
+            }
+        }, 480L)
+        // Never leaves an invisible window over the phone.
+        main.postDelayed({ leaving = true }, 12000L)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // Focus comes back when Bixby's panel closes.
+        if (hasFocus && handedOver) leaving = true
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Bixby opened as a full screen, so there is nothing left to glow around.
+        if (handedOver) close()
+    }
+
+    override fun onDestroy() {
+        main.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+
+    private fun close() {
+        if (isFinishing) return
+        finish()
+        @Suppress("DEPRECATION")
+        overridePendingTransition(0, 0)
+    }
+}
+
+@Composable
+private fun SiriGlow(leaving: Boolean, onGone: () -> Unit, modifier: Modifier) {
+    val arrive = remember { Animatable(0f) }
+    LaunchedEffect(leaving) {
+        if (leaving) {
+            arrive.animateTo(0f, tween(260))
+            onGone()
+        } else {
+            arrive.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 170f))
+        }
+    }
+    val endless = rememberInfiniteTransition(label = "siri")
+    val turn = endless.animateFloat(0f, 1f, infiniteRepeatable(tween(5200, easing = LinearEasing)), label = "siri_turn")
+    Box(modifier.fillMaxSize()) {
+        // Wide and soft, then narrow and bright.
+        listOf(Triple(34.dp, 26.dp, 0.75f), Triple(14.dp, 7.dp, 0.95f), Triple(4.dp, 1.dp, 1f)).forEach { (wide, soft, strong) ->
+            Ring(wide, soft, { strong * arrive.value.coerceIn(0f, 1f) }, { turn.value }) { arrive.value }
+        }
+    }
+}
+
+@Composable
+private fun Ring(wide: Dp, soft: Dp, alpha: () -> Float, turn: () -> Float, grow: () -> Float) {
+    Canvas(
+        Modifier.fillMaxSize().graphicsLayer {
+            this.alpha = alpha()
+            renderEffect = BlurEffect(soft.toPx(), soft.toPx(), TileMode.Decal)
+        }
+    ) {
+        drawRoundRect(
+            Brush.sweepGradient(turned(turn()), Offset(size.width / 2f, size.height / 2f)),
+            cornerRadius = CornerRadius(46.dp.toPx()),
+            style = Stroke((wide.toPx() * grow()).coerceAtLeast(1f))
+        )
+    }
+}
+
+/** The small glowing ball that stands for Siri on buttons. It keeps still, so the Home Screen can rest. */
+@Composable
+fun SiriOrb(size: Dp) {
+    Canvas(Modifier.size(size)) {
+        val middle = Offset(this.size.width / 2f, this.size.height / 2f)
+        val radius = this.size.minDimension / 2f
+        drawCircle(Brush.sweepGradient(turned(0.1f), middle), radius, middle)
+        drawCircle(
+            Brush.radialGradient(listOf(Color.White.copy(alpha = 0.9f), Color.White.copy(alpha = 0f)), middle, radius * 0.8f),
+            radius * 0.8f, middle
+        )
+    }
+}

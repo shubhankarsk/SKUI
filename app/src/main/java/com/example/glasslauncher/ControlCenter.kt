@@ -1,9 +1,14 @@
 package com.example.glasslauncher
 
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.geometry.Size
+import androidx.compose.foundation.Canvas
 import android.content.Context
 import android.content.Intent
-import android.hardware.camera2.CameraCharacteristics
-import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
@@ -85,7 +90,6 @@ import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -120,61 +124,87 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.json.JSONArray
 
 const val CONTROL_COLUMNS = 4
 private const val APP_PREFIX = "app:"
 private val GAP = 14.dp
 
-/** One control and how many grid cells it covers. */
-data class ControlSlot(val id: String, val w: Int, val h: Int)
+/** One control: its top-left grid cell and how many cells it covers. */
+data class ControlSlot(val id: String, val x: Int, val y: Int, val w: Int, val h: Int) {
+    fun overlaps(other: ControlSlot) =
+        x < other.x + other.w && other.x < x + w && y < other.y + other.h && other.y < y + h
+}
 
 val defaultControls = listOf(
-    ControlSlot("connectivity", 2, 2), ControlSlot("media", 2, 2), ControlSlot("focus", 2, 1),
-    ControlSlot("brightness", 1, 2), ControlSlot("volume", 1, 2), ControlSlot("torch", 1, 1),
-    ControlSlot("timer", 1, 1), ControlSlot("calculator", 1, 1), ControlSlot("camera", 1, 1),
-    ControlSlot("assistant", 1, 1), ControlSlot("settings", 1, 1)
+    ControlSlot("connectivity", 0, 0, 2, 2), ControlSlot("media", 2, 0, 2, 2), ControlSlot("focus", 0, 2, 2, 1),
+    ControlSlot("brightness", 2, 2, 1, 2), ControlSlot("volume", 3, 2, 1, 2), ControlSlot("torch", 0, 3, 1, 1),
+    ControlSlot("timer", 1, 3, 1, 1), ControlSlot("calculator", 0, 4, 1, 1), ControlSlot("camera", 1, 4, 1, 1),
+    ControlSlot("assistant", 2, 4, 1, 1), ControlSlot("settings", 3, 4, 1, 1)
 )
 
-/** Gives each control the first free place that fits it, in order, like icons on a Home Screen. */
-fun packControls(slots: List<ControlSlot>): Map<String, IntOffset> {
-    val taken = HashSet<IntOffset>()
-    return slots.associate { slot ->
-        var row = 0
-        var column = 0
-        while (true) {
-            val cells = (0 until slot.h).flatMap { dy -> (0 until slot.w).map { dx -> IntOffset(column + dx, row + dy) } }
-            if (column + slot.w <= CONTROL_COLUMNS && cells.none { it in taken }) {
-                taken += cells
-                break
-            }
-            column++
-            if (column + slot.w > CONTROL_COLUMNS) {
-                column = 0
-                row++
+fun controlRows(slots: List<ControlSlot>): Int = slots.maxOfOrNull { it.y + it.h } ?: 0
+
+/** The free place closest to where [slot] wants to be, given what is already [placed]. */
+private fun nearestFree(slot: ControlSlot, placed: List<ControlSlot>): ControlSlot {
+    var best: ControlSlot? = null
+    var bestCost = Float.MAX_VALUE
+    for (y in 0..controlRows(placed) + slot.h) {
+        for (x in 0..CONTROL_COLUMNS - slot.w) {
+            // Ties go sideways before down, and down before up.
+            val cost = abs(x - slot.x) + abs(y - slot.y) * 1.1f + if (y < slot.y) 0.4f else 0f
+            if (cost < bestCost && placed.none { it.overlaps(slot.copy(x = x, y = y)) }) {
+                bestCost = cost
+                best = slot.copy(x = x, y = y)
             }
         }
-        slot.id to IntOffset(column, row)
+    }
+    return best ?: slot.copy(x = 0, y = controlRows(placed))
+}
+
+/**
+ * Puts [changed] exactly where it asks to be. Controls it does not touch stay put, and the ones it
+ * lands on step aside to the nearest free place.
+ */
+fun withControl(slots: List<ControlSlot>, changed: ControlSlot): List<ControlSlot> {
+    val wanted = changed.copy(x = changed.x.coerceIn(0, CONTROL_COLUMNS - changed.w), y = changed.y.coerceAtLeast(0))
+    val others = slots.filter { it.id != wanted.id }
+    val placed = (others.filter { !it.overlaps(wanted) } + wanted).toMutableList()
+    others.filter { it.overlaps(wanted) }.sortedWith(compareBy({ it.y }, { it.x })).forEach {
+        placed += nearestFree(it, placed)
+    }
+    // The original order is kept so that nothing is redrawn needlessly.
+    val byId = placed.associateBy { it.id }
+    val known = slots.mapNotNull { byId[it.id] }
+    return if (slots.any { it.id == wanted.id }) known else known + wanted
+}
+
+/** Adds a control in the first gap, reading from the top left. */
+fun addControl(slots: List<ControlSlot>, id: String, w: Int, h: Int): List<ControlSlot> {
+    var y = 0
+    while (true) {
+        for (x in 0..CONTROL_COLUMNS - w) {
+            val slot = ControlSlot(id, x, y, w, h)
+            if (slots.none { it.overlaps(slot) }) return slots + slot
+        }
+        y++
     }
 }
 
-fun controlRows(slots: List<ControlSlot>): Int {
-    val places = packControls(slots)
-    return slots.maxOfOrNull { (places[it.id]?.y ?: 0) + it.h } ?: 0
-}
-
 fun controlsToJson(slots: List<ControlSlot>): String =
-    JSONArray().also { out -> slots.forEach { out.put("${it.w}|${it.h}|${it.id}") } }.toString()
+    JSONArray().also { out -> slots.forEach { out.put("${it.x}|${it.y}|${it.w}|${it.h}|${it.id}") } }.toString()
 
 fun controlsFromJson(text: String): List<ControlSlot>? = runCatching {
     val array = JSONArray(text)
     (0 until array.length()).map { i ->
-        val (w, h, id) = array.getString(i).split("|", limit = 3)
-        ControlSlot(id, w.toInt().coerceIn(1, CONTROL_COLUMNS), h.toInt().coerceIn(1, 4))
+        val part = array.getString(i).split("|", limit = 5)
+        val w = part[2].toInt().coerceIn(1, CONTROL_COLUMNS)
+        ControlSlot(
+            part[4], part[0].toInt().coerceIn(0, CONTROL_COLUMNS - w), part[1].toInt().coerceIn(0, 20),
+            w, part[3].toInt().coerceIn(1, 4)
+        )
     }.distinctBy { it.id }
 }.getOrNull()
 
@@ -184,7 +214,7 @@ private class ControlKind(
 
 private val controlKinds = listOf(
     ControlKind("connectivity", "Connectivity", Icons.Rounded.Wifi, listOf(2 to 2)),
-    ControlKind("media", "Now Playing", Icons.Rounded.MusicNote, listOf(2 to 1, 2 to 2, 4 to 1)),
+    ControlKind("media", "Now Playing", Icons.Rounded.MusicNote, listOf(2 to 1, 2 to 2, 4 to 1, 4 to 2)),
     ControlKind("brightness", "Brightness", Icons.Rounded.LightMode, listOf(1 to 2, 1 to 3, 2 to 2)),
     ControlKind("volume", "Volume", Icons.Rounded.VolumeUp, listOf(1 to 2, 1 to 3, 2 to 2)),
     ControlKind("focus", "Focus", Icons.Rounded.DarkMode),
@@ -202,7 +232,7 @@ private val controlKinds = listOf(
     ControlKind("alarm", "Alarm", Icons.Rounded.Alarm),
     ControlKind("calculator", "Calculator", Icons.Rounded.Calculate),
     ControlKind("camera", "Camera", Icons.Rounded.PhotoCamera),
-    ControlKind("assistant", "Assistant", Icons.Rounded.Mic),
+    ControlKind("assistant", "Siri", Icons.Rounded.Mic),
     ControlKind("settings", "Phone Settings", Icons.Rounded.Settings),
     ControlKind("skui", "SKUI Settings", Icons.Rounded.Tune)
 )
@@ -215,6 +245,7 @@ private class Controls(
     val audio: AudioManager,
     val connection: Connectivity,
     val playing: Boolean,
+    val visible: Boolean,
     val on: (String) -> Boolean,
     val vibrating: Boolean,
     val brightness: Float,
@@ -244,23 +275,32 @@ fun ControlCenter(
     val scope = rememberCoroutineScope()
     val controls = rememberControls(visible, onClose)
     val appsByKey = remember(apps) { apps.associateBy { it.key } }
-    // An uninstalled app leaves no hole, and comes back to its place if it is installed again.
     val slots = LauncherState.controls.filter {
         !it.id.startsWith(APP_PREFIX) || apps.isEmpty() || it.id.removePrefix(APP_PREFIX) in appsByKey
     }
 
     var editing by remember { mutableStateOf(false) }
     var gallery by remember { mutableStateOf(false) }
+    var player by remember { mutableStateOf(false) }
     var dragId by remember { mutableStateOf<String?>(null) }
     var dragAt by remember { mutableStateOf(Offset.Zero) }
+    var resizeId by remember { mutableStateOf<String?>(null) }
+    var stretch by remember { mutableStateOf(Offset.Zero) }
+    // How things would look if the finger let go now. Saved only when it does.
+    var preview by remember { mutableStateOf<List<ControlSlot>?>(null) }
     LaunchedEffect(visible) {
         if (!visible) {
             editing = false
             gallery = false
+            player = false
             dragId = null
+            resizeId = null
+            preview = null
         }
     }
-    BackHandler(enabled = visible && (editing || gallery)) { if (gallery) gallery = false else editing = false }
+    BackHandler(enabled = visible && (editing || gallery || player)) {
+        if (player) player = false else if (gallery) gallery = false else editing = false
+    }
 
     val latestClose by rememberUpdatedState(onClose)
     val latestDrag by rememberUpdatedState(onDrag)
@@ -300,27 +340,49 @@ fun ControlCenter(
         val topPx = with(LocalDensity.current) { top.toPx() }
         val roomForRows = ((maxHeight - top - 110.dp) / pitch).toInt().coerceAtLeast(4)
 
-        val places = packControls(slots)
+        val shown = preview ?: slots
         val latestSlots by rememberUpdatedState(slots)
-        val latestRoom by rememberUpdatedState(roomForRows)
-
-        fun corner(id: String): Offset {
-            val at = packControls(latestSlots)[id] ?: IntOffset(0, 0)
-            return Offset(sidePx + at.x * pitchPx, topPx + at.y * pitchPx)
-        }
-
+        val latestRoom by rememberUpdatedState(maxOf(roomForRows, controlRows(slots)))
         val lastWarning = remember { longArrayOf(0L) }
 
-        /** Saves a new arrangement, unless it would run off the screen. */
-        fun arrange(next: List<ControlSlot>, explain: Boolean = false): Boolean {
-            val fits = controlRows(next) <= maxOf(latestRoom, controlRows(latestSlots))
-            if (fits) {
-                LauncherState.updateControls(next)
-            } else if (explain && SystemClock.uptimeMillis() - lastWarning[0] > 2500L) {
+        fun corner(slot: ControlSlot) = Offset(sidePx + slot.x * pitchPx, topPx + slot.y * pitchPx)
+
+        fun fits(next: List<ControlSlot>): Boolean {
+            if (controlRows(next) <= latestRoom) return true
+            if (SystemClock.uptimeMillis() - lastWarning[0] > 2500L) {
                 lastWarning[0] = SystemClock.uptimeMillis()
                 Toast.makeText(context, "No room left. Remove or shrink a control first.", Toast.LENGTH_SHORT).show()
             }
-            return fits
+            return false
+        }
+
+        /** Shows an arrangement while the finger is still down. */
+        fun tryOut(next: List<ControlSlot>) {
+            if (next != (preview ?: latestSlots) && controlRows(next) <= latestRoom) {
+                preview = next
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+        }
+
+        fun keep() {
+            preview?.let { LauncherState.updateControls(it) }
+            preview = null
+        }
+
+        // Open places show as faint circles, so it is clear where a control can go.
+        if (editing) {
+            Canvas(Modifier.fillMaxSize()) {
+                for (row in 0 until latestRoom) {
+                    for (column in 0 until CONTROL_COLUMNS) {
+                        val spot = ControlSlot("", column, row, 1, 1)
+                        if (shown.any { it.overlaps(spot) && it.id != dragId }) continue
+                        val radius = cell.toPx() / 2f
+                        val middle = corner(spot) + Offset(radius, radius)
+                        val landing = dragId != null && shown.any { it.id == dragId && it.overlaps(spot) }
+                        drawCircle(Color.White.copy(alpha = if (landing) 0.26f else 0.07f), radius, middle)
+                    }
+                }
+            }
         }
 
         // The edit button, then the controls themselves.
@@ -360,18 +422,20 @@ fun ControlCenter(
             null
         }
 
-        slots.forEachIndexed { index, slot ->
+        shown.forEachIndexed { index, slot ->
             key(slot.id) {
-                val at = places[slot.id] ?: IntOffset(0, 0)
-                val move = spring<Dp>(dampingRatio = 0.76f, stiffness = 380f)
-                val x = animateDpAsState(side + pitch * at.x, move, label = "control_x")
-                val y = animateDpAsState(top + pitch * at.y, move, label = "control_y")
-                val width by animateDpAsState(pitch * slot.w - GAP, move, label = "control_w")
-                val height by animateDpAsState(pitch * slot.h - GAP, move, label = "control_h")
+                val move = spring<Dp>(dampingRatio = 0.8f, stiffness = 300f)
+                val x = animateDpAsState(side + pitch * slot.x, move, label = "control_x")
+                val y = animateDpAsState(top + pitch * slot.y, move, label = "control_y")
+                val width = animateDpAsState(pitch * slot.w - GAP, move, label = "control_w")
+                val height = animateDpAsState(pitch * slot.h - GAP, move, label = "control_h")
                 val dragged = dragId == slot.id
+                val resizing = resizeId == slot.id
+                val latestSlot by rememberUpdatedState(slot)
+                val sizes = sizesOf(slot.id)
                 Box(
                     Modifier
-                        .zIndex(if (dragged) 1f else 0f)
+                        .zIndex(if (dragged || resizing) 1f else 0f)
                         .offset {
                             if (dragged) {
                                 IntOffset(dragAt.x.roundToInt(), dragAt.y.roundToInt())
@@ -379,88 +443,109 @@ fun ControlCenter(
                                 IntOffset(x.value.roundToPx(), y.value.roundToPx())
                             }
                         }
-                        .size(width, height)
+                        .size(
+                            // Between two sizes the control leans toward the finger before it gives way.
+                            if (resizing) (width.value + stretch.x.dp).coerceAtLeast(40.dp) else width.value,
+                            if (resizing) (height.value + stretch.y.dp).coerceAtLeast(40.dp) else height.value
+                        )
                         .graphicsLayer {
-                            rotationZ = (wiggle?.value ?: 0f) * (if (index % 2 == 0) 1f else -1f) / maxOf(slot.w, slot.h)
-                            val lift = if (dragged) 1.07f else 1f
+                            if (!dragged && !resizing) {
+                                rotationZ = (wiggle?.value ?: 0f) * (if (index % 2 == 0) 1f else -1f) / maxOf(slot.w, slot.h)
+                            }
+                            val lift = if (dragged) 1.08f else 1f
                             scaleX = lift
                             scaleY = lift
+                            alpha = if (dragged) 0.92f else 1f
                         }
                 ) {
-                    Tile(slot, controls, appsByKey[slot.id.removePrefix(APP_PREFIX)], cell, onLaunchApp)
+                    Tile(slot, controls, appsByKey[slot.id.removePrefix(APP_PREFIX)], cell, onLaunchApp) {
+                        // Song details need notification access, so without it this opens the page that asks.
+                        if (PhoneFeed.media != null) player = true else if (!PhoneFeed.connected) controls.act("feed")
+                    }
                     if (editing) {
                         // Covers the control so that touching it moves it instead of using it.
                         Box(
                             Modifier.fillMaxSize().pointerInput(slot.id) {
-                                var lastMove = 0L
+                                var before = emptyList<ControlSlot>()
+                                var self = latestSlot
                                 detectDragGestures(
                                     onDragStart = {
-                                        dragAt = corner(slot.id)
+                                        before = latestSlots
+                                        self = latestSlot
+                                        dragAt = corner(self)
                                         dragId = slot.id
                                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     },
                                     onDragEnd = {
                                         val from = dragAt
-                                        val to = corner(slot.id)
+                                        val to = corner(latestSlot)
+                                        keep()
                                         scope.launch {
-                                            animate(0f, 1f, animationSpec = spring(0.75f, 420f)) { t, _ ->
-                                                dragAt = from + (to - from) * t
+                                            animate(0f, 1f, animationSpec = spring(0.78f, 380f)) { t, _ ->
+                                                if (dragId == slot.id) dragAt = from + (to - from) * t
                                             }
                                             if (dragId == slot.id) dragId = null
                                         }
                                     },
-                                    onDragCancel = { dragId = null }
+                                    onDragCancel = {
+                                        preview = null
+                                        dragId = null
+                                    }
                                 ) { change, amount ->
                                     change.consume()
                                     dragAt += amount
-                                    val current = latestSlots
-                                    val self = current.firstOrNull { it.id == slot.id } ?: return@detectDragGestures
-                                    val centreX = (dragAt.x - sidePx) / pitchPx + self.w / 2f
-                                    val centreY = (dragAt.y - topPx) / pitchPx + self.h / 2f
-                                    val spots = packControls(current)
-                                    val target = current.firstOrNull { other ->
-                                        val spot = spots[other.id]
-                                        other.id != self.id && spot != null &&
-                                            centreX > spot.x && centreX < spot.x + other.w &&
-                                            centreY > spot.y && centreY < spot.y + other.h
-                                    }
-                                    // The pause keeps two controls from trading places over and over.
-                                    if (target != null && change.uptimeMillis - lastMove > 220L) {
-                                        val next = current.toMutableList()
-                                        val to = current.indexOf(target)
-                                        next.remove(self)
-                                        next.add(to.coerceAtMost(next.size), self)
-                                        if (arrange(next)) {
-                                            lastMove = change.uptimeMillis
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        }
-                                    }
+                                    // Always worked out from the start, so controls that stepped aside step back.
+                                    val column = ((dragAt.x - sidePx) / pitchPx).roundToInt()
+                                    val row = ((dragAt.y - topPx) / pitchPx).roundToInt().coerceIn(0, latestRoom - self.h)
+                                    tryOut(withControl(before, self.copy(x = column, y = row)))
                                 }
                             }
                         )
+                        val round = slot.w == 1 && slot.h == 1
+                        if (sizes.size > 1) {
+                            ResizeHandle(
+                                radius = if (slot.w == 1 || slot.h == 1) cell / 2 else 36.dp,
+                                modifier = Modifier.align(Alignment.BottomEnd),
+                                onStart = {
+                                    resizeId = slot.id
+                                    stretch = Offset.Zero
+                                    latestSlots to latestSlot
+                                },
+                                onPull = { (before, start), pulled ->
+                                    val wantW = start.w + pulled.x / pitchPx
+                                    val wantH = start.h + pulled.y / pitchPx
+                                    val best = sizes.minByOrNull { abs(it.first - wantW) + abs(it.second - wantH) } ?: return@ResizeHandle
+                                    stretch = Offset(
+                                        ((wantW - best.first) * 18f).coerceIn(-10f, 10f),
+                                        ((wantH - best.second) * 18f).coerceIn(-10f, 10f)
+                                    )
+                                    tryOut(withControl(before, start.copy(w = best.first, h = best.second)))
+                                },
+                                onEnd = {
+                                    keep()
+                                    resizeId = null
+                                },
+                                onTap = {
+                                    val now = latestSlot
+                                    val next = sizes[(sizes.indexOf(now.w to now.h) + 1) % sizes.size]
+                                    val changed = withControl(latestSlots, now.copy(w = next.first, h = next.second))
+                                    if (fits(changed)) {
+                                        LauncherState.updateControls(changed)
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                }
+                            )
+                        }
                         Box(
                             Modifier
                                 .align(Alignment.TopStart)
-                                .offset(x = (-7).dp, y = (-7).dp)
-                                .size(26.dp)
-                                .background(Color(0xFFD1D1D6), CircleShape)
+                                .offset(x = if (round) (-3).dp else (-6).dp, y = if (round) (-3).dp else (-6).dp)
+                                .size(24.dp)
+                                .background(Color(0xE6E5E5EA), CircleShape)
                                 .clickable { LauncherState.updateControls(latestSlots.filter { it.id != slot.id }) },
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.Remove, "Remove control", Modifier.size(18.dp), Color.Black)
-                        }
-                        if (sizesOf(slot.id).size > 1) {
-                            ResizeHandle(
-                                modifier = Modifier.align(Alignment.BottomEnd),
-                                pitch = pitchPx,
-                                current = { latestSlots.firstOrNull { it.id == slot.id } ?: slot },
-                                sizes = sizesOf(slot.id)
-                            ) { w, h ->
-                                val next = latestSlots.map { if (it.id == slot.id) it.copy(w = w, h = h) else it }
-                                if (arrange(next, explain = true)) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                }
-                            }
+                            Icon(Icons.Rounded.Remove, "Remove control", Modifier.size(17.dp), Color.Black)
                         }
                     }
                 }
@@ -492,7 +577,9 @@ fun ControlCenter(
                 topInset = topInset,
                 onAdd = { id ->
                     val (w, h) = sizesOf(id).first()
-                    if (arrange(latestSlots + ControlSlot(id, w, h), explain = true)) {
+                    val next = addControl(latestSlots, id, w, h)
+                    if (fits(next)) {
+                        LauncherState.updateControls(next)
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         gallery = false
                     }
@@ -500,54 +587,93 @@ fun ControlCenter(
                 onClose = { gallery = false }
             )
         }
+
+        // Now Playing grows out of its tile into the full player.
+        val tile = shown.firstOrNull { it.id == "media" }
+        val from = TransformOrigin(
+            pivotFractionX = if (tile == null) 0.5f else (tile.x + tile.w / 2f) / CONTROL_COLUMNS,
+            pivotFractionY = if (tile == null) 0.2f else ((top + pitch * (tile.y + tile.h / 2f)) / maxHeight).coerceIn(0f, 1f)
+        )
+        val song = PhoneFeed.media
+        LaunchedEffect(song == null) { if (song == null) player = false }
+        AnimatedVisibility(
+            visible = player && song != null,
+            modifier = Modifier.zIndex(3f),
+            enter = fadeIn(tween(140)) + scaleIn(spring(dampingRatio = 0.8f, stiffness = 300f), 0.35f, from),
+            exit = fadeOut(tween(200)) + scaleOut(tween(240), 0.35f, from)
+        ) {
+            Box(
+                Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f))
+                    .pointerInput(Unit) { detectTapGestures { player = false } }
+                    .padding(start = side, end = side, top = topInset),
+                contentAlignment = Alignment.Center
+            ) {
+                // A touch on the card itself must not close it.
+                Box(Modifier.pointerInput(Unit) { detectTapGestures { } }) {
+                    PhoneFeed.media?.let { now ->
+                        FullPlayer(now, controls.audio, controls.volume, controls.setVolume) {
+                            apps.firstOrNull { it.packageName == now.packageName }?.let(onLaunchApp)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
-/** The curved grip on a control's corner. Drag it, or tap it to step through the sizes. */
+/** The curved white grip that hugs a control's corner. Drag it, or tap it to step through the sizes. */
 @Composable
-private fun ResizeHandle(
-    modifier: Modifier, pitch: Float, current: () -> ControlSlot, sizes: List<Pair<Int, Int>>, onResize: (Int, Int) -> Unit
+private fun <T> ResizeHandle(
+    radius: Dp, modifier: Modifier, onStart: () -> T, onPull: (T, Offset) -> Unit, onEnd: () -> Unit, onTap: () -> Unit
 ) {
-    val latest by rememberUpdatedState(onResize)
-    Box(
+    val start by rememberUpdatedState(onStart)
+    val pull by rememberUpdatedState(onPull)
+    val end by rememberUpdatedState(onEnd)
+    val tap by rememberUpdatedState(onTap)
+    Canvas(
         modifier
-            .offset(x = 9.dp, y = 9.dp)
-            .size(34.dp)
-            .pointerInput(pitch) {
-                detectTapGestures {
-                    val now = current()
-                    val next = sizes[(sizes.indexOf(now.w to now.h) + 1) % sizes.size]
-                    latest(next.first, next.second)
-                }
-            }
-            .pointerInput(pitch) {
-                var start = current()
+            .offset(x = 8.dp, y = 8.dp)
+            .size(32.dp)
+            .pointerInput(Unit) { detectTapGestures { tap() } }
+            .pointerInput(Unit) {
+                var begun: T? = null
                 var pulled = Offset.Zero
                 detectDragGestures(
                     onDragStart = {
-                        start = current()
+                        begun = start()
                         pulled = Offset.Zero
-                    }
+                    },
+                    onDragEnd = { end() },
+                    onDragCancel = { end() }
                 ) { change, amount ->
                     change.consume()
                     pulled += amount
-                    val wantW = start.w + pulled.x / pitch
-                    val wantH = start.h + pulled.y / pitch
-                    val best = sizes.minByOrNull { abs(it.first - wantW) + abs(it.second - wantH) }
-                    val now = current()
-                    if (best != null && best != now.w to now.h) latest(best.first, best.second)
+                    begun?.let { pull(it, pulled) }
                 }
             }
-            .semantics { contentDescription = "Resize control" },
-        contentAlignment = Alignment.Center
+            .semantics { contentDescription = "Resize control" }
     ) {
-        Box(Modifier.size(18.dp).background(Color.White, RoundedCornerShape(topStart = 4.dp, topEnd = 9.dp, bottomEnd = 18.dp, bottomStart = 9.dp)))
+        // The control's own corner sits 8 dp in from this canvas's bottom right.
+        val r = radius.toPx() + 1.dp.toPx()
+        val right = size.width - 8.dp.toPx() + 1.dp.toPx()
+        val bottom = size.height - 8.dp.toPx() + 1.dp.toPx()
+        val half = if (radius > 34.dp) 17f else 19f
+        drawArc(
+            Color.White,
+            startAngle = 45f - half,
+            sweepAngle = half * 2f,
+            useCenter = false,
+            topLeft = Offset(right - 2f * r, bottom - 2f * r),
+            size = Size(2f * r, 2f * r),
+            style = Stroke(5.dp.toPx(), cap = StrokeCap.Round)
+        )
     }
 }
 
 @Composable
 private fun Tile(
-    slot: ControlSlot, controls: Controls, app: InstalledApp?, cell: Dp, onLaunchApp: (InstalledApp) -> Unit
+    slot: ControlSlot, controls: Controls, app: InstalledApp?, cell: Dp, onLaunchApp: (InstalledApp) -> Unit,
+    onPlayer: () -> Unit
 ) {
     val radius = if (slot.w == 1 || slot.h == 1) (cell / 2).value.roundToInt() else 36
     val kind = controlKinds.firstOrNull { it.id == slot.id }
@@ -571,18 +697,7 @@ private fun Tile(
                 }
             }
 
-            slot.id == "media" -> if (slot.h == 1) {
-                Box(Modifier.padding(horizontal = 10.dp)) { MediaControls(controls.audio, controls.playing, 30.dp) }
-            } else {
-                Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.SpaceBetween) {
-                    Icon(Icons.Rounded.MusicNote, null, Modifier.size(26.dp), Color.White.copy(alpha = 0.8f))
-                    Text(
-                        if (controls.playing) "Now Playing" else "Not Playing",
-                        color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold
-                    )
-                    MediaControls(controls.audio, controls.playing, 30.dp)
-                }
-            }
+            slot.id == "media" -> MediaTile(slot.w, slot.h, controls.audio, controls.playing, controls.visible, onPlayer)
 
             slot.id == "brightness" ->
                 Slider(Icons.Rounded.LightMode, "Brightness", controls.brightness, Color(0xFFFFCC00), controls.setBrightness)
@@ -594,7 +709,11 @@ private fun Tile(
                 val on = controls.on(slot.id)
                 val icon = if (slot.id == "ringer" && controls.vibrating) Icons.Rounded.Vibration else kind.icon
                 Launchable(slot, kind.label, on, tintOf(slot.id), onClick = { controls.act(slot.id) }) { size ->
-                    Icon(icon, null, Modifier.size(size * 0.52f), if (on && slot.id == "torch") Color(0xFF0A84FF) else Color.White)
+                    if (slot.id == "assistant") {
+                        SiriOrb(size * 0.6f)
+                    } else {
+                        Icon(icon, null, Modifier.size(size * 0.52f), if (on && slot.id == "torch") Color(0xFF0A84FF) else Color.White)
+                    }
                 }
             }
         }
@@ -779,10 +898,8 @@ private fun GalleryItem(label: String, onClick: () -> Unit, art: @Composable () 
 private fun rememberControls(visible: Boolean, onClose: () -> Unit): Controls {
     val context = LocalContext.current
     val audio = remember { context.getSystemService(AudioManager::class.java) }
-    val cameras = remember { context.getSystemService(CameraManager::class.java) }
+    val torch = rememberTorch()
     val connection = rememberConnectivity(1000L, visible)
-    var torchCamera by remember { mutableStateOf<String?>(null) }
-    var torchOn by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(false) }
     var rotationLocked by remember { mutableStateOf(false) }
     var vibrating by remember { mutableStateOf(false) }
@@ -794,18 +911,6 @@ private fun rememberControls(visible: Boolean, onClose: () -> Unit): Controls {
     fun system(name: String, fallback: Int) =
         runCatching { Settings.System.getInt(context.contentResolver, name, fallback) }.getOrDefault(fallback)
 
-    // Asking the camera service is slow, so it happens in the background before the panel is needed.
-    LaunchedEffect(Unit) {
-        torchCamera = withContext(Dispatchers.IO) {
-            runCatching {
-                cameras.cameraIdList.firstOrNull {
-                    val info = cameras.getCameraCharacteristics(it)
-                    info.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
-                        info.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
-                }
-            }.getOrNull()
-        }
-    }
     LaunchedEffect(visible) {
         if (visible) {
             volume = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVolume
@@ -819,17 +924,6 @@ private fun rememberControls(visible: Boolean, onClose: () -> Unit): Controls {
             delay(500L)
         }
     }
-    DisposableEffect(torchCamera) {
-        val camera = torchCamera
-        val callback = object : CameraManager.TorchCallback() {
-            override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
-                if (cameraId == camera) torchOn = enabled
-            }
-        }
-        if (camera != null) cameras.registerTorchCallback(callback, null)
-        onDispose { if (camera != null) cameras.unregisterTorchCallback(callback) }
-    }
-
     /** Runs [change], or asks for the permission Android wants before changing system settings. */
     fun changeSystem(change: () -> Unit) {
         if (Settings.System.canWrite(context)) {
@@ -845,7 +939,8 @@ private fun rememberControls(visible: Boolean, onClose: () -> Unit): Controls {
     return Controls(
         audio = audio,
         connection = connection,
-        playing = playing,
+        playing = PhoneFeed.media?.playing ?: playing,
+        visible = visible,
         vibrating = vibrating,
         on = { id ->
             when (id) {
@@ -854,7 +949,7 @@ private fun rememberControls(visible: Boolean, onClose: () -> Unit): Controls {
                 "bluetooth" -> connection.bluetooth
                 "data" -> connection.online && !connection.wifi
                 "focus" -> connection.focus
-                "torch" -> torchOn
+                "torch" -> torch.on
                 "rotation" -> rotationLocked
                 "ringer" -> vibrating
                 "saver" -> saving
@@ -877,7 +972,7 @@ private fun rememberControls(visible: Boolean, onClose: () -> Unit): Controls {
         },
         act = { id ->
             when (id) {
-                "torch" -> torchCamera?.let { camera -> runCatching { cameras.setTorchMode(camera, !torchOn) } }
+                "torch" -> torch.toggle()
                 "rotation" -> changeSystem {
                     Settings.System.putInt(
                         context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, if (rotationLocked) 1 else 0
@@ -888,7 +983,8 @@ private fun rememberControls(visible: Boolean, onClose: () -> Unit): Controls {
                     audio.ringerMode = if (vibrating) AudioManager.RINGER_MODE_NORMAL else AudioManager.RINGER_MODE_VIBRATE
                     vibrating = !vibrating
                 }
-                "assistant" -> launchBixbyOrAssistant(context)
+                "assistant" -> context.openSiri()
+                "feed" -> context.openSkuiSettings(SettingsPage.Notices)
                 "skui" -> context.openSkuiSettings()
                 else -> context.openControl(id)
             }
