@@ -39,6 +39,7 @@ data class LauncherPreferencesState(
     val iconStyle: Int = ICON_STYLE_DEFAULT,
     val iconTint: Int = 0xFF64D2FF.toInt(),
     val showDockGlass: Boolean = true,
+    val libraryInDock: Boolean = true,
     val showClock: Boolean = true,
     val clockZoneA: String = "America/New_York",
     val clockZoneB: String = "Europe/Brussels",
@@ -68,6 +69,7 @@ class LauncherPrefsStore(context: Context) {
             iconStyle = prefs.getInt("icon_style", d.iconStyle),
             iconTint = prefs.getInt("icon_tint", d.iconTint),
             showDockGlass = prefs.getBoolean("dock_glass", d.showDockGlass),
+            libraryInDock = prefs.getBoolean("library_in_dock", d.libraryInDock),
             showClock = prefs.getBoolean("show_clock", d.showClock),
             clockZoneA = prefs.getString("clock_a", null) ?: d.clockZoneA,
             clockZoneB = prefs.getString("clock_b", null) ?: d.clockZoneB,
@@ -94,6 +96,7 @@ class LauncherPrefsStore(context: Context) {
             .putInt("icon_style", state.iconStyle)
             .putInt("icon_tint", state.iconTint)
             .putBoolean("dock_glass", state.showDockGlass)
+            .putBoolean("library_in_dock", state.libraryInDock)
             .putBoolean("show_clock", state.showClock)
             .putString("clock_a", state.clockZoneA)
             .putString("clock_b", state.clockZoneB)
@@ -107,6 +110,10 @@ class LauncherPrefsStore(context: Context) {
     var layoutJson: String?
         get() = prefs.getString("layout_v1", null)
         set(value) = prefs.edit().putString("layout_v1", value).apply()
+
+    var controlsJson: String?
+        get() = prefs.getString("controls_v1", null)
+        set(value) = prefs.edit().putString("controls_v1", value).apply()
 
     var wallpaperPath: String?
         get() = prefs.getString("wallpaper_path", null)?.takeIf { File(it).exists() }
@@ -127,6 +134,10 @@ object LauncherState {
     /** Heavily blurred copy that fills the screen behind the App Library. */
     var frosted by mutableStateOf<Bitmap?>(null)
         private set
+
+    /** What Control Center shows, in order. */
+    var controls by mutableStateOf(defaultControls)
+        private set
     var layoutResets by mutableIntStateOf(0)
         private set
 
@@ -143,6 +154,7 @@ object LauncherState {
         if (::store.isInitialized) return
         store = LauncherPrefsStore(context.applicationContext)
         prefs = store.load()
+        controls = store.controlsJson?.let { controlsFromJson(it) } ?: defaultControls
         store.wallpaperPath?.let { path -> thread { showWallpaper(path) } }
     }
 
@@ -160,6 +172,11 @@ object LauncherState {
             val glass = blurred(source, radius)
             main.post { if (request == blurRequest) backdrop = glass }
         }
+    }
+
+    fun updateControls(next: List<ControlSlot>) {
+        controls = next
+        store.controlsJson = controlsToJson(next)
     }
 
     fun resetLayout() {

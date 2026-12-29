@@ -1,5 +1,6 @@
 package com.example.glasslauncher
 
+import androidx.compose.material.icons.rounded.Tune
 import android.app.role.RoleManager
 import android.content.Intent
 import android.net.Uri
@@ -77,6 +78,7 @@ private enum class SettingsPage(val title: String) {
     Glass("Liquid Glass"),
     Icons("App Icons"),
     Home("Home Screen"),
+    Controls("Control Center"),
     Clock("World Clock"),
     StatusBar("Status Bar & Island"),
     Motion("Motion")
@@ -207,6 +209,8 @@ private fun SettingsScreen(onPickWallpaper: () -> Unit, onSetDefault: () -> Unit
                         NavRow(colors, "Home Screen", Icons.Rounded.GridView, Color(0xFF0A84FF)) { page = SettingsPage.Home }
                     }
                     Group(colors) {
+                        NavRow(colors, "Control Center", Icons.Rounded.Tune, Color(0xFF636366)) { page = SettingsPage.Controls }
+                        Line(colors)
                         NavRow(colors, "World Clock", Icons.Rounded.Schedule, Color(0xFF48484A)) { page = SettingsPage.Clock }
                         Line(colors)
                         NavRow(colors, "Status Bar & Island", Icons.Rounded.Smartphone, Color(0xFF30B0C7)) { page = SettingsPage.StatusBar }
@@ -365,6 +369,10 @@ private fun SettingsScreen(onPickWallpaper: () -> Unit, onSetDefault: () -> Unit
                             LauncherState.update(prefs.copy(showDockGlass = it))
                         }
                         Line(colors)
+                        SwitchRow(colors, "App Library in Dock", prefs.libraryInDock) {
+                            LauncherState.update(prefs.copy(libraryInDock = it))
+                        }
+                        Line(colors)
                         SwitchRow(colors, "World Clock Widget", prefs.showClock) {
                             LauncherState.update(prefs.copy(showClock = it))
                         }
@@ -376,6 +384,22 @@ private fun SettingsScreen(onPickWallpaper: () -> Unit, onSetDefault: () -> Unit
                         ) {
                             if (confirmReset) LauncherState.resetLayout()
                             confirmReset = !confirmReset
+                        }
+                    }
+                }
+
+                SettingsPage.Controls -> {
+                    var done by remember { mutableStateOf(false) }
+                    Footer(
+                        colors,
+                        "Open Control Center and tap +, or touch and hold an empty spot. Then drag controls to " +
+                            "rearrange them, pull a corner to resize, tap the minus to remove, and use Add a " +
+                            "Control for more, including any of your apps."
+                    )
+                    Group(colors) {
+                        ActionRow(if (done) "Control Center Reset" else "Reset Control Center", colors.danger) {
+                            LauncherState.updateControls(defaultControls)
+                            done = true
                         }
                     }
                 }

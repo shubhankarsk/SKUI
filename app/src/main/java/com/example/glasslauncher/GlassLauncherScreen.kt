@@ -1,5 +1,10 @@
 package com.example.glasslauncher
 
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.gestures.detectTapGestures
 import android.app.SearchManager
 import android.content.Context
 import android.content.Intent
@@ -91,6 +96,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -178,6 +184,9 @@ private class Panel {
     val showing by derivedStateOf { open || progress.value > 0.002f }
 }
 
+/** Where App Library cards fly out from, and how far they have flown: 0 in the Dock, 1 in place. */
+private class Flight(val progress: () -> Float, val anchor: () -> Offset)
+
 private enum class Pull { Controls, Notifications, Search }
 
 /** Slides icons from their old place to their new one after the layout changes under them. */
@@ -245,6 +254,8 @@ fun IosExactLauncherScreen(
 
     val search = remember { Panel() }
     val controls = remember { Panel() }
+    val drawer = remember { Panel() }
+    var libraryButton by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var editing by remember { mutableStateOf(false) }
     var openFolderId by remember { mutableStateOf<String?>(null) }
     var menuId by remember { mutableStateOf<String?>(null) }
@@ -306,9 +317,22 @@ fun IosExactLauncherScreen(
     }
 
     // 0 on the icon pages, 1 on the App Library.
-    val library = {
+    val swiped = {
         (pagerState.currentPage + pagerState.currentPageOffsetFraction - (latestLibraryPage - 1)).coerceIn(0f, 1f)
     }
+
+    // The same, whether the App Library was swiped to or opened from the Dock.
+    val library = { maxOf(swiped(), drawer.progress.value).coerceIn(0f, 1f) }
+    val dockCorner = {
+        val button = libraryButton?.takeIf { it.isAttached }
+        if (button != null) {
+            button.positionInRoot() + Offset(button.size.width / 2f, button.size.height / 2f)
+        } else {
+            Offset(rootSize.width * 0.5f, rootSize.height * 0.93f)
+        }
+    }
+    val swipeFlight = remember { Flight({ swiped() }, { dockCorner() }) }
+    val drawerFlight = remember { Flight({ drawer.progress.value }, { dockCorner() }) }
 
     // 1 while an app is opening over the Home Screen, springing back to 0 on return.
     val recede = remember { Animatable(0f) }
@@ -344,7 +368,7 @@ fun IosExactLauncherScreen(
     fun boundsOf(id: String): Rect? = places[id]?.takeIf { it.isAttached }?.boundsInRoot()
 
     fun launch(app: InstalledApp) {
-        val from = boundsOf(app.key)?.takeIf { it.width > 0f }?.let {
+        val from = boundsOf(app.key)?.takeIf { it.width > 0f && !drawer.open }?.let {
             android.graphics.Rect(it.left.toInt(), it.top.toInt(), it.right.toInt(), it.bottom.toInt())
         }
         if (search.open) show(search, false)
@@ -463,9 +487,10 @@ fun IosExactLauncherScreen(
 
     LaunchedEffect(homeSignal) {
         if (homeSignal > 0) {
-            val somethingOpen = search.open || controls.open || openFolderId != null || menuId != null || editing
+            val somethingOpen = search.open || controls.open || drawer.open || openFolderId != null || menuId != null || editing
             if (search.open) show(search, false)
             if (controls.open) show(controls, false)
+            if (drawer.open) show(drawer, false)
             openFolderId = null
             menuId = null
             editing = false
@@ -489,6 +514,7 @@ fun IosExactLauncherScreen(
             openFolderId != null -> openFolderId = null
             search.open -> show(search, false)
             controls.open -> show(controls, false)
+            drawer.open -> show(drawer, false)
             editing -> editing = false
             pagerState.currentPage != 0 -> scope.launch { pagerState.animateScrollToPage(0) }
         }
@@ -511,7 +537,7 @@ fun IosExactLauncherScreen(
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     val top = down.position.y < topStrip
                     if (editing || controls.open || search.open || openFolderId != null || menuId != null ||
-                        (pagerState.currentPage == latestLibraryPage && !top)
+                        ((drawer.open || pagerState.currentPage == latestLibraryPage) && !top)
                     ) return@awaitEachGesture
 
                     val right = down.position.x > size.width / 2
@@ -565,7 +591,7 @@ fun IosExactLauncherScreen(
                 val edge = 28.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    if (search.open || controls.open || openFolderId != null || menuId != null ||
+                    if (search.open || controls.open || drawer.open || openFolderId != null || menuId != null ||
                         pagerState.currentPage == latestLibraryPage
                     ) return@awaitEachGesture
 
@@ -677,6 +703,13 @@ fun IosExactLauncherScreen(
                     beyondViewportPageCount = 1,
                     modifier = Modifier
                         .fillMaxSize()
+                        .graphicsLayer {
+                            // Pages sink back while the App Library opens over them from the Dock.
+                            val p = drawer.progress.value.coerceIn(0f, 1f)
+                            alpha = 1f - p
+                            scaleX = 1f - 0.08f * p
+                            scaleY = 1f - 0.08f * p
+                        }
                 ) { page ->
                     val cell: @Composable (Entry) -> Unit = { entry ->
                         EntryIcon(
@@ -702,14 +735,14 @@ fun IosExactLauncherScreen(
                             Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
-                                    val p = library()
-                                    alpha = p
-                                    scaleX = 0.8f + 0.2f * p
-                                    scaleY = 0.8f + 0.2f * p
+                                    // Holds still while the pages slide, because the cards fly in instead.
+                                    val p = swiped()
+                                    if (p > 0f && p < 1f) translationX = -(1f - p) * size.width
+                                    alpha = (p * 4f).coerceIn(0f, 1f)
                                 }
                                 .padding(top = topInset + 12.dp)
                         ) {
-                            AppLibraryPage(installedApps) { launch(it) }
+                            AppLibraryPage(installedApps, swipeFlight) { launch(it) }
                         }
                         0 -> Column(pagePadding) {
                             if (prefs.showClock) {
@@ -728,14 +761,44 @@ fun IosExactLauncherScreen(
                     }
                 }
 
-                // Search pill and dock slide away as the App Library comes in.
+                if (drawer.showing) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = (drawer.progress.value * 4f).coerceIn(0f, 1f) }
+                            .pointerInput(Unit) { detectTapGestures { show(drawer, false) } }
+                            .pointerInput(Unit) {
+                                // Swiping right gathers the cards back into the Dock, under the finger.
+                                val tracker = VelocityTracker()
+                                detectHorizontalDragGestures(
+                                    onDragStart = { tracker.resetTracking() },
+                                    onDragEnd = {
+                                        val speed = -tracker.calculateVelocity().x / size.width
+                                        show(drawer, drawer.progress.value + speed * 0.2f > 0.7f, speed)
+                                    },
+                                    onDragCancel = { show(drawer, true) }
+                                ) { change, amount ->
+                                    tracker.addPosition(change.uptimeMillis, change.position)
+                                    change.consume()
+                                    scope.launch {
+                                        drawer.progress.snapTo((drawer.progress.value - amount / size.width).coerceIn(0f, 1f))
+                                    }
+                                }
+                            }
+                            .padding(top = topInset + 12.dp)
+                    ) {
+                        AppLibraryPage(installedApps, drawerFlight) { launch(it) }
+                    }
+                }
+
+                // The dock stays put as the target the App Library flies from, and only then clears away.
                 Column(
                     Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .graphicsLayer {
-                            translationY = library() * 240.dp.toPx()
-                            alpha = 1f - library()
+                            translationY = if (library() > 0.96f) 240.dp.toPx() else 0f
+                            alpha = (1f - 1.5f * library()).coerceIn(0f, 1f)
                         }
                         .navigationBarsPadding()
                 ) {
@@ -767,6 +830,15 @@ fun IosExactLauncherScreen(
                                             onClick = { open(entry) }
                                         )
                                     }
+                                }
+                            }
+                            if (prefs.libraryInDock) {
+                                Box(Modifier.width(1.dp).height(44.dp).background(Color.White.copy(alpha = 0.25f)))
+                                FlyIn(motion, 4f, 6f, Modifier.weight(1f)) {
+                                    LibraryButton(
+                                        installedApps,
+                                        Modifier.onGloballyPositioned { libraryButton = it }
+                                    ) { if (!editing) show(drawer, true) }
                                 }
                             }
                         }
@@ -832,7 +904,11 @@ fun IosExactLauncherScreen(
 
         if (editing) {
             Row(
-                Modifier.fillMaxWidth().padding(top = topInset).padding(horizontal = 16.dp),
+                // Beside the island, where the clock and battery were, so no icon is covered.
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = if (prefs.iosStatusBar) ((topInset - 32.dp) / 2).coerceAtLeast(2.dp) else topInset)
+                    .padding(horizontal = 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 EditPill("Customize") {
@@ -909,6 +985,12 @@ fun IosExactLauncherScreen(
             delay(1500L)
             controlsReady = true
         }
+        // Dims the whole screen by itself, so its edges never show while the controls grow into place.
+        Box(
+            Modifier.fillMaxSize().placedWhen { controls.showing }.graphicsLayer {
+                alpha = controls.progress.value.coerceIn(0f, 1f)
+            }.background(Color.Black.copy(alpha = if (LauncherState.backdrop == null) 0.5f else 0.18f))
+        )
         if (controlsReady || controls.showing) {
             CompositionLocalProvider(LocalGlassPresence provides { controls.progress.value }) {
                 Box(
@@ -924,6 +1006,11 @@ fun IosExactLauncherScreen(
                         }
                 ) {
                     ControlCenter(
+                        apps = installedApps,
+                        onLaunchApp = {
+                            show(controls, false)
+                            launch(it)
+                        },
                         topInset = topInset,
                         visible = controls.showing,
                         onClose = { show(controls, false) },
@@ -942,7 +1029,7 @@ fun IosExactLauncherScreen(
         }
         }
 
-        if (prefs.iosStatusBar) {
+        if (prefs.iosStatusBar && !editing) {
             IosStatusBar(
                 height = topInset,
                 onNotifications = { context.openNotifications() },
@@ -1003,7 +1090,7 @@ private fun EditPill(label: String, onClick: () -> Unit) {
 
 /** App icon with the Default, Dark, Clear or Tinted style from Settings. */
 @Composable
-private fun AppArt(app: InstalledApp, size: Dp, modifier: Modifier = Modifier) {
+internal fun AppArt(app: InstalledApp, size: Dp, modifier: Modifier = Modifier) {
     val style = LauncherState.prefs.iconStyle
     val tint = LauncherState.prefs.iconTint
     val glyph = app.glyph
@@ -1405,7 +1492,7 @@ private fun SearchOverlay(
 }
 
 @Composable
-private fun SearchField(
+internal fun SearchField(
     query: String, hint: String, onChange: (String) -> Unit, onGo: () -> Unit, modifier: Modifier = Modifier
 ) {
     GlassCard(26, Modifier.fillMaxWidth()) {
@@ -1623,7 +1710,7 @@ private fun categoryName(category: Int): String = when (category) {
 
 /** App Library: category cards that zoom open, and an alphabetical list while searching. */
 @Composable
-private fun AppLibraryPage(apps: List<InstalledApp>, onLaunchApp: (InstalledApp) -> Unit) {
+private fun AppLibraryPage(apps: List<InstalledApp>, flight: Flight, onLaunchApp: (InstalledApp) -> Unit) {
     var query by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
     var openCategory by remember { mutableStateOf<String?>(null) }
@@ -1639,15 +1726,30 @@ private fun AppLibraryPage(apps: List<InstalledApp>, onLaunchApp: (InstalledApp)
         focusManager.clearFocus()
     }
 
+    // Starts fresh each time, so nothing left open here can swallow Back on the Home Screen.
+    LaunchedEffect(flight) {
+        snapshotFlow { flight.progress() < 0.01f }.collect { away ->
+            if (away) {
+                openCategory = null
+                query = ""
+            }
+        }
+    }
     BackHandler(enabled = openCategory != null || searching || query.isNotEmpty()) {
         if (searching || query.isNotEmpty()) leaveSearch() else openCategory = null
     }
 
-    Column(
-        modifier = Modifier.fillMaxSize().imePadding(),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Box(Modifier.padding(horizontal = 18.dp)) {
+    CompositionLocalProvider(LocalGlassOnFrost provides true) {
+    Column(modifier = Modifier.fillMaxSize().imePadding()) {
+        Box(
+            Modifier
+                .graphicsLayer {
+                    val p = flight.progress().coerceIn(0f, 1f)
+                    alpha = (p * 2f - 1f).coerceIn(0f, 1f)
+                    translationY = -(1f - p) * 60.dp.toPx()
+                }
+                .padding(horizontal = 18.dp)
+        ) {
             SearchField(
                 query = query,
                 hint = "App Library",
@@ -1682,11 +1784,11 @@ private fun AppLibraryPage(apps: List<InstalledApp>, onLaunchApp: (InstalledApp)
                     columns = GridCells.Fixed(2),
                     horizontalArrangement = Arrangement.spacedBy(18.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
-                    contentPadding = PaddingValues(start = 22.dp, end = 22.dp, bottom = 60.dp),
-                    modifier = Modifier.fillMaxSize()
+                    contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 16.dp, bottom = 60.dp),
+                    modifier = Modifier.fillMaxSize().fadeTop()
                 ) {
-                    items(groups, key = { it.first }) { (name, members) ->
-                        CategoryCard(name, members, onLaunchApp) {
+                    itemsIndexed(groups, key = { _, group -> group.first }) { index, (name, members) ->
+                        CategoryCard(name, members, index, flight, onLaunchApp) {
                             origin = it
                             openCategory = name
                         }
@@ -1696,8 +1798,8 @@ private fun AppLibraryPage(apps: List<InstalledApp>, onLaunchApp: (InstalledApp)
                 "search" -> {
                     val matches = apps.filter { it.label.contains(query.trim(), ignoreCase = true) }
                     LazyColumn(
-                        contentPadding = PaddingValues(start = 22.dp, end = 22.dp, bottom = 60.dp),
-                        modifier = Modifier.fillMaxSize()
+                        contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 60.dp),
+                        modifier = Modifier.fillMaxSize().fadeTop()
                     ) {
                         items(matches, key = { it.key }) { app ->
                             Row(
@@ -1737,6 +1839,41 @@ private fun AppLibraryPage(apps: List<InstalledApp>, onLaunchApp: (InstalledApp)
             }
         }
     }
+    }
+}
+
+/** Lets scrolling content dissolve under the search field instead of being cut off in a straight line. */
+private fun Modifier.fadeTop(): Modifier = this
+    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        drawRect(
+            Brush.verticalGradient(listOf(Color.Transparent, Color.Black), startY = 0f, endY = 22.dp.toPx()),
+            blendMode = BlendMode.DstIn
+        )
+    }
+
+/** The App Library's place in the Dock, as on iPad, showing the newest apps. */
+@Composable
+private fun LibraryButton(apps: List<InstalledApp>, modifier: Modifier, onClick: () -> Unit) {
+    val size = LauncherState.prefs.iconSize.dp
+    val newest = remember(apps) { apps.sortedByDescending { it.installedAt }.take(4) }
+    GlassCard((size.value * 0.26f).roundToInt(), modifier.size(size)) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .clickable(onClick = onClick)
+                .semantics { contentDescription = "App Library" }
+                .padding(size * 0.12f),
+            verticalArrangement = Arrangement.spacedBy(size * 0.06f)
+        ) {
+            newest.chunked(2).forEach { pair ->
+                Row(horizontalArrangement = Arrangement.spacedBy(size * 0.06f)) {
+                    pair.forEach { AppArt(it, size * 0.35f) }
+                }
+            }
+        }
+    }
 }
 
 /** Three large launchable icons, then a small cluster that opens the whole category. */
@@ -1744,6 +1881,8 @@ private fun AppLibraryPage(apps: List<InstalledApp>, onLaunchApp: (InstalledApp)
 private fun CategoryCard(
     name: String,
     apps: List<InstalledApp>,
+    index: Int,
+    flight: Flight,
     onLaunchApp: (InstalledApp) -> Unit,
     onOpen: (TransformOrigin) -> Unit
 ) {
@@ -1760,10 +1899,33 @@ private fun CategoryCard(
             }
         )
     }
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    var seat by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    Box(Modifier.onGloballyPositioned { seat = it }) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.graphicsLayer {
+            // Each card leaves the Dock a moment after the one before it, and returns in reverse.
+            val late = 0.45f * (index % 8) / 7f
+            val t = ((flight.progress() - late) / (1f - late)).coerceIn(0f, 1.08f)
+            if (t != 1f) {
+                val here = seat?.takeIf { it.isAttached }
+                if (here != null) {
+                    val from = flight.anchor() - here.positionInRoot() - Offset(size.width / 2f, size.height / 2f)
+                    translationX = from.x * (1f - t)
+                    // Rising faster than it spreads gives the path a slight arc.
+                    translationY = from.y * (1f - t) * (1f - 0.25f * t)
+                }
+                val grown = 0.14f + 0.86f * t
+                scaleX = grown
+                scaleY = grown
+                alpha = (t * 5f).coerceIn(0f, 1f)
+            }
+        }
+    ) {
         GlassCard(
             30,
-            Modifier.fillMaxWidth().aspectRatio(1f).onGloballyPositioned { place = it }
+            Modifier.fillMaxWidth().aspectRatio(1f).onGloballyPositioned { place = it },
+            gel = false
         ) {
             Column(Modifier.fillMaxSize().clickable(onClick = ::openFromHere).padding(12.dp)) {
                 repeat(2) { row ->
@@ -1798,6 +1960,7 @@ private fun CategoryCard(
         }
         Spacer(Modifier.height(6.dp))
         IconLabel(name)
+    }
     }
 }
 

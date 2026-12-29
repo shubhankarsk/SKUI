@@ -162,6 +162,9 @@ val LocalGlassSource = staticCompositionLocalOf<GraphicsLayer?> { null }
 /** How far a panel has arrived, from 0 to 1. Glass appears by starting to bend light, not by fading. */
 val LocalGlassPresence = staticCompositionLocalOf<() -> Float> { { 1f } }
 
+/** Glass that sits on the blurred App Library background, so it bends that instead of the sharp photo. */
+val LocalGlassOnFrost = staticCompositionLocalOf { false }
+
 private class LensShape(
     val width: Float, val height: Float, val radius: Float, val rim: Float, val bend: Float,
     val pixel: Float, val tint: Color, val light: Offset, val touch: Offset, val glow: Float
@@ -226,9 +229,10 @@ val lensProblem: String? by lazy {
  * Screen itself. Touching it lights it from the fingertip and makes it swell and stretch like gel.
  */
 @Composable
-fun Modifier.glass(radius: Dp): Modifier {
+fun Modifier.glass(radius: Dp, gel: Boolean = true): Modifier {
     val prefs = LauncherState.prefs
-    val backdrop = LauncherState.backdrop
+    val onFrost = LocalGlassOnFrost.current
+    val backdrop = if (onFrost) LauncherState.frosted else LauncherState.backdrop
     val live = LocalGlassSource.current
     val presence = LocalGlassPresence.current
     val shape = RoundedCornerShape(radius)
@@ -245,6 +249,7 @@ fun Modifier.glass(radius: Dp): Modifier {
     val tint = when {
         live != null -> base.copy(alpha = (prefs.glassTint + 0.2f).coerceAtMost(0.8f))
         backdrop == null -> Color.White.copy(alpha = 0.15f)
+        onFrost -> Color.White.copy(alpha = 0.16f)
         else -> base.copy(alpha = prefs.glassTint)
     }
 
@@ -258,7 +263,8 @@ fun Modifier.glass(radius: Dp): Modifier {
             origin = it.positionInRoot()
             root = it.findRootCoordinates().size
         }
-        .pointerInput(Unit) {
+        .pointerInput(gel) {
+            if (!gel) return@pointerInput
             // Only watches: nothing is consumed, so buttons and gestures underneath work as usual.
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -360,7 +366,8 @@ fun GlassCard(
     radius: Int,
     modifier: Modifier = Modifier,
     contentAlignment: Alignment = Alignment.TopStart,
+    gel: Boolean = true,
     content: @Composable BoxScope.() -> Unit
 ) {
-    Box(modifier = modifier.glass(radius.dp), contentAlignment = contentAlignment, content = content)
+    Box(modifier = modifier.glass(radius.dp, gel), contentAlignment = contentAlignment, content = content)
 }
