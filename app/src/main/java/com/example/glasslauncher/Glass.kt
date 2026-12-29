@@ -238,10 +238,10 @@ val lensProblem: String? by lazy {
 
 /**
  * Liquid Glass. On the Home Screen it bends the SKUI wallpaper photo; in panels it bends the Home
- * Screen itself. Touching it lights it from the fingertip and makes it swell and stretch like gel.
+ * Screen itself. [lucid] glass has no tint and hardly any blur. Touching it lights it from the fingertip and makes it swell and stretch like gel.
  */
 @Composable
-fun Modifier.glass(radius: Dp, gel: Boolean = true): Modifier {
+fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false): Modifier {
     val prefs = LauncherState.prefs
     val onFrost = LocalGlassOnFrost.current
     val backdrop = if (LocalGlassPlain.current) null else if (onFrost) LauncherState.frosted else LauncherState.backdrop
@@ -249,6 +249,7 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true): Modifier {
     val presence = LocalGlassPresence.current
     val shape = ContinuousShape(radius)
     val module = LocalGlassModule.current
+    val plain = LocalGlassPlain.current
     var origin by remember { mutableStateOf(Offset.Zero) }
     var root by remember { mutableStateOf(IntSize.Zero) }
     // Falls back to plain glass if the phone is too old for shaders or rejects this one.
@@ -260,6 +261,7 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true): Modifier {
     // With no photo there is nothing opaque to look through, so the glass gets a little body of its own.
     // Over live icons it is a little denser, so that labels on it stay readable.
     val tint = when {
+        lucid -> Color.Transparent
         live != null -> base.copy(alpha = (prefs.glassTint + 0.2f).coerceAtMost(0.8f))
         backdrop == null -> Color.White.copy(alpha = 0.15f)
         onFrost -> Color.White.copy(alpha = 0.16f)
@@ -313,7 +315,8 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true): Modifier {
         .clip(shape)
         .drawBehind {
             if (module) {
-                drawRect(Ios.module)
+                // Over other apps the panel dims the screen evenly itself, whatever the wallpaper.
+                drawRect(if (plain) Color.White.copy(alpha = 0.2f) else Ios.module)
                 drawRect(Color.White.copy(alpha = 0.1f * press.value.coerceIn(0f, 1f)))
                 return@drawBehind
             }
@@ -344,7 +347,7 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true): Modifier {
                 behind.record(IntSize(ceil(size.width).toInt(), ceil(size.height).toInt())) {
                     translate(-origin.x, -origin.y) { drawLayer(live) }
                 }
-                behind.renderEffect = lens.effect(form, 8.dp.toPx())
+                behind.renderEffect = lens.effect(form, (if (lucid) 1.5f else 8f).dp.toPx())
                 drawLayer(behind)
             } else {
                 // Same mapping as ContentScale.Crop, so the glass lines up with the wallpaper behind it.
@@ -356,7 +359,7 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true): Modifier {
         .then(
             // The lens draws its own lit rim; plain glass needs an outline.
             if (module) {
-                Modifier.hairline(shape)
+                Modifier.rim(shape)
             } else if (lens != null) {
                 Modifier
             } else {
@@ -375,10 +378,10 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true): Modifier {
         )
 }
 
-private fun coverScale(root: IntSize, image: Bitmap) =
+internal fun coverScale(root: IntSize, image: Bitmap) =
     maxOf(root.width / image.width.toFloat(), root.height / image.height.toFloat())
 
-private fun coverOffset(root: IntSize, image: Bitmap, scale: Float) =
+internal fun coverOffset(root: IntSize, image: Bitmap, scale: Float) =
     Offset((root.width - image.width * scale) / 2f, (root.height - image.height * scale) / 2f)
 
 @Composable

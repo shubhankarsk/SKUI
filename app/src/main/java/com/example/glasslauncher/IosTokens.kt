@@ -2,8 +2,10 @@ package com.example.glasslauncher
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
@@ -19,49 +21,95 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 
 /**
- * Every measurement and material that makes a screen read as iOS, in one place. Sizes are points on a
- * 393 point wide iPhone; [pt] turns them into the same share of this phone's width.
+ * Every measurement and material that makes a screen read as iOS, in one place. Home, Dock, App Library
+ * and island sizes were measured on Apple's own iOS 27 pictures, in points on a 402 point wide iPhone;
+ * [pt] turns them into the same share of this phone's width.
  */
 object Ios {
-    const val SCREEN = 393f
+    const val SCREEN = 402f
 
-    // Home Screen: four 93 point columns put the first icon 27 points from the edge.
-    const val HOME_SIDE = 10.5f
-    const val HOME_TOP = 22f
-    const val HOME_BOTTOM = 142f
-    const val ICON_GAP = 33f
-    const val LABEL = 12f
-    const val LABEL_WIDTH = 82f
-    const val DOCK_SIDE = 12f
-    const val DOCK_HEIGHT = 88f
-    const val DOCK_CORNER = 36f
+    // Home Screen: 64 point icons, 92.3 apart across and 100.3 down, the first row 89 from the top.
+    const val ICON = 64f
+    const val HOME_SIDE = 16.4f
+    const val HOME_TOP = 81.4f
+    /** From the bottom of the Dock up to the bottom of the sixth row. */
+    const val HOME_BOTTOM = 172.5f
+    const val ICON_GAP = 28.3f
+    const val LABEL = 12.5f
+    const val LABEL_WIDTH = 84f
+
+    const val DOCK_SIDE = 17f
+    const val DOCK_HEIGHT = 104f
+    const val DOCK_CORNER = 44f
+    /** Brings four Dock icons to 88.3 points apart. */
+    const val DOCK_INSET = 7.4f
+    const val DOCK_BOTTOM = 15.5f
+    const val SEARCH_HEIGHT = 29.5f
+    const val SEARCH_TO_DOCK = 18f
 
     /** The corner of every icon, folder and icon-shaped tile, as a share of its width. */
     const val ICON_CORNER = 0.225f
 
-    // App Library: four 60 point icons in a card, with the same space around and between them.
-    const val LIBRARY_SIDE = 24f
-    const val LIBRARY_GAP = 20f
-    const val LIBRARY_ICON = 60f
-    const val LIBRARY_MINI = 26f
+    // App Library: 164.5 point cards, with the same 12 points around and between their icons.
+    const val LIBRARY_TOP = 88f
+    const val LIBRARY_SIDE = 26f
+    const val LIBRARY_GAP = 21f
+    const val LIBRARY_ROW_GAP = 15.5f
+    const val LIBRARY_FIRST = 32f
+    const val LIBRARY_ICON = 64f
+    const val LIBRARY_MINI = 25.5f
+    const val LIBRARY_MINI_GAP = 6.4f
+    const val LIBRARY_CORNER = 28f
+
+    // The open island: 14 points from the sides, black, then clear over its last stretch.
+    const val ISLAND_WIDTH = 374f
+    const val ISLAND_CORNER = 46f
+    const val ISLAND_CLEAR = 90f
+
+    // Control Center, measured on an iPhone: 68.6 point cells, 84.4 apart both ways.
+    const val MODULE_SIDE = 39.7f
+    const val MODULE_GAP = 15.8f
+    const val MODULE_TOP = 135.6f
+    /** The middle of its own status line, which moves down from beside the island. */
+    const val MODULE_STATUS = 107f
+    /** Larger modules. One cell is a circle and one cell across is a capsule. */
+    const val MODULE_CORNER = 30f
+
+    // The lock screen and Notification Center.
+    const val CLOCK_TOP = 97f
+    const val CLOCK_SIZE = 136f
+    const val CORNER_BUTTON = 57f
+    /** From the side of the screen to the middle of the flashlight and camera buttons, and up from the bottom. */
+    const val CORNER_SIDE = 78f
+    const val CORNER_UP = 75f
+
+    // The menu that a held icon opens.
+    const val MENU_WIDTH = 243f
+    const val MENU_ROW = 41f
+    const val MENU_CORNER = 28f
 
     // Widgets, notifications and the player.
-    const val WIDGET_CORNER = 24f
-    const val CARD_CORNER = 24f
+    const val WIDGET_CORNER = 26f
+    const val CARD_CORNER = 26f
+    const val CARD_SIDE = 16f
+    const val CARD_INSET = 13f
     const val CARD_GAP = 8f
-    const val CARD_ICON = 38f
+    const val CARD_ICON = 39f
+
+    // The iPhone's materials lighten what is behind them. That only leaves white text readable while the
+    // photo is not too bright itself, so the brighter it is, the more they darken instead.
 
     /** The one material of Control Center: a flat film over the blurred screen, never a lens. */
-    val module = Color.White.copy(alpha = 0.13f)
+    val module: Color get() = Color.White.copy(alpha = 0.3f - 0.16f * LauncherState.light)
+
+    /** How much the whole screen darkens behind Control Center and Search. */
+    val panelDim: Float get() = 0.14f + 0.36f * LauncherState.light
 
     /** A switched-off button lying on a module. */
-    val moduleButton = Color.White.copy(alpha = 0.15f)
+    val moduleButton = Color.White.copy(alpha = 0.18f)
 
     /** What a slider is filled with. Brightness and volume share it. */
-    val moduleFill = Color.White.copy(alpha = 0.9f)
-
-    /** Darkens glass under text, so that it can be read over any photo. */
-    val cardShade = Color.Black.copy(alpha = 0.3f)
+    val moduleFill = Color.White
 
     val hairline = Color.White.copy(alpha = 0.22f)
 }
@@ -78,9 +126,9 @@ fun ptText(points: Float): TextUnit {
     return with(LocalDensity.current) { size.toSp() }
 }
 
-/** Icons are 60 points wide, unless Settings says otherwise. */
+/** The size of an iOS icon, unless Settings says otherwise; 60 there means exactly iOS. */
 @Composable
-fun iconSide(): Dp = pt(LauncherState.prefs.iconSize.toFloat())
+fun iconSide(): Dp = pt(Ios.ICON * LauncherState.prefs.iconSize / 60f)
 
 /** One corner as three curves, measured from that corner in units of the radius. */
 val continuousCorner = listOf(
@@ -137,6 +185,30 @@ fun Modifier.hairline(shape: Shape): Modifier = drawWithCache {
         drawContent()
         drawOutline(outline, Ios.hairline, style = Stroke(2f))
     }
+}
+
+/** Light caught by the edge of thick glass: bright along the top and bottom, faint down the sides. Goes after a clip. */
+fun Modifier.rim(shape: Shape): Modifier = drawWithCache {
+    val outline = shape.createOutline(size, layoutDirection, this)
+    val light = Brush.verticalGradient(
+        0f to Color.White.copy(alpha = 0.55f), 0.24f to Color.White.copy(alpha = 0.14f),
+        0.76f to Color.White.copy(alpha = 0.14f), 1f to Color.White.copy(alpha = 0.42f)
+    )
+    val line = Stroke(1.3f * density)
+    onDrawWithContent {
+        drawContent()
+        drawOutline(outline, light, style = line)
+    }
+}
+
+/**
+ * What lies between the glass of a notification and its words. On the iPhone a card is a little lighter
+ * than the photo behind it; over a bright photo this darkens it, so that white words stay readable.
+ */
+fun Modifier.cardFilm(): Modifier = drawBehind {
+    val light = LauncherState.light
+    drawRect(Color.White.copy(alpha = (0.14f - 0.25f * light).coerceAtLeast(0f)))
+    drawRect(Color.Black.copy(alpha = (0.55f * light - 0.12f).coerceIn(0f, 0.34f)))
 }
 
 /** What Home shows of [apps]. Work apps, second copies and repeats of one app stay in the App Library and Search. */

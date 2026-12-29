@@ -1,9 +1,12 @@
 package com.example.glasslauncher
 
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
+import android.location.LocationManager
 import android.media.AudioManager
 import android.net.Uri
+import android.nfc.NfcAdapter
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
@@ -13,6 +16,7 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animate
@@ -53,18 +57,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.AirplanemodeActive
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Calculate
+import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.LocationOn
@@ -73,10 +81,11 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Nfc
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PhotoCamera
-import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SignalCellularAlt
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Vibration
@@ -85,7 +94,9 @@ import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -124,6 +135,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -131,7 +143,24 @@ import org.json.JSONArray
 
 const val CONTROL_COLUMNS = 4
 private const val APP_PREFIX = "app:"
-private val GAP = 14.dp
+
+/** Favourites, the player, and every connection: the pages iOS marks along the right edge. */
+private val leafIcons = listOf(
+    Icons.Rounded.Favorite to "Favourites", Icons.Rounded.MusicNote to "Now Playing", Icons.Rounded.WifiTethering to "Connectivity"
+)
+
+/**
+ * How Control Center comes and goes. It fades in where it stands, at full size, hanging a little way below
+ * the finger that pulls it by [tug], and springs up into place when let go.
+ */
+fun Modifier.controlsArrival(progress: () -> Float, tug: () -> Float): Modifier = graphicsLayer {
+    val p = progress().coerceAtMost(1f)
+    alpha = ((p - 0.03f) * 1.7f).coerceIn(0f, 1f)
+    translationY = (tug() * 44f - (1f - p) * 20f).dp.toPx()
+}
+
+/** How far a panel hangs below its place for a finger that has pulled it [pulled] times its travel. */
+fun tugFor(pulled: Float): Float = 1f - exp(-1.5f * pulled.coerceAtLeast(0f))
 
 /** One control: its top-left grid cell and how many cells it covers. */
 data class ControlSlot(val id: String, val x: Int, val y: Int, val w: Int, val h: Int) {
@@ -140,10 +169,11 @@ data class ControlSlot(val id: String, val x: Int, val y: Int, val w: Int, val h
 }
 
 val defaultControls = listOf(
-    ControlSlot("connectivity", 0, 0, 2, 2), ControlSlot("media", 2, 0, 2, 2), ControlSlot("focus", 0, 2, 2, 1),
-    ControlSlot("brightness", 2, 2, 1, 2), ControlSlot("volume", 3, 2, 1, 2), ControlSlot("torch", 0, 3, 1, 1),
-    ControlSlot("timer", 1, 3, 1, 1), ControlSlot("calculator", 0, 4, 1, 1), ControlSlot("camera", 1, 4, 1, 1),
-    ControlSlot("assistant", 2, 4, 1, 1), ControlSlot("settings", 3, 4, 1, 1)
+    ControlSlot("connectivity", 0, 0, 2, 2), ControlSlot("media", 2, 0, 2, 2), ControlSlot("rotation", 0, 2, 1, 1),
+    ControlSlot("ringer", 1, 2, 1, 1), ControlSlot("focus", 0, 3, 2, 1), ControlSlot("brightness", 2, 2, 1, 2),
+    ControlSlot("volume", 3, 2, 1, 2), ControlSlot("torch", 0, 4, 1, 1), ControlSlot("timer", 1, 4, 1, 1),
+    ControlSlot("calculator", 2, 4, 1, 1), ControlSlot("camera", 3, 4, 1, 1), ControlSlot("assistant", 0, 5, 1, 1),
+    ControlSlot("saver", 1, 5, 1, 1), ControlSlot("settings", 2, 5, 1, 1)
 )
 
 fun controlRows(slots: List<ControlSlot>): Int = slots.maxOfOrNull { it.y + it.h } ?: 0
@@ -229,6 +259,7 @@ private val controlKinds = listOf(
     ControlKind("saver", "Low Power Mode", Icons.Rounded.BatterySaver),
     ControlKind("location", "Location", Icons.Rounded.LocationOn),
     ControlKind("nfc", "NFC", Icons.Rounded.Nfc),
+    ControlKind("sync", "Auto Sync", Icons.Rounded.Sync),
     ControlKind("timer", "Timer", Icons.Rounded.Timer),
     ControlKind("alarm", "Alarm", Icons.Rounded.Alarm),
     ControlKind("calculator", "Calculator", Icons.Rounded.Calculate),
@@ -256,10 +287,15 @@ private class Controls(
     val act: (String) -> Unit
 )
 
+/** One cell is a circle and one cell across a capsule; anything larger has the same corners, however large. */
+@Composable
+private fun cornerOf(w: Int, h: Int, cell: Dp): Dp = if (w > 1 && h > 1) pt(Ios.MODULE_CORNER) else cell / 2
+
 /**
  * iOS-style Control Center. Hold an empty spot or tap + to edit: drag to rearrange, pull a corner to
- * resize, tap minus to remove. Android does not let apps switch the radios, so those controls show
- * the real state and open the matching system panel.
+ * resize, tap minus to remove. Swiping up turns to the player and then to every connection; swiping up
+ * from the bottom edge, or tapping beside the controls, closes it. Android does not let apps switch the
+ * radios, so those controls show the real state and open the matching system panel.
  */
 @Composable
 fun ControlCenter(
@@ -269,7 +305,8 @@ fun ControlCenter(
     onLaunchApp: (InstalledApp) -> Unit,
     onClose: () -> Unit,
     onDrag: (Float) -> Unit,
-    onRelease: (Float) -> Unit
+    onRelease: (Float) -> Unit,
+    tug: () -> Float = { 0f }
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -287,6 +324,10 @@ fun ControlCenter(
     var dragAt by remember { mutableStateOf(Offset.Zero) }
     var resizeId by remember { mutableStateOf<String?>(null) }
     var stretch by remember { mutableStateOf(Offset.Zero) }
+    val leaf = remember { Animatable(0f) }
+    fun turnTo(page: Int, speed: Float = 0f) {
+        scope.launch { leaf.animateTo(page.toFloat(), iosFloat(0.36f, 1f), speed) }
+    }
     // How things would look if the finger let go now. Saved only when it does.
     var preview by remember { mutableStateOf<List<ControlSlot>?>(null) }
     LaunchedEffect(visible) {
@@ -297,6 +338,7 @@ fun ControlCenter(
             dragId = null
             resizeId = null
             preview = null
+            leaf.snapTo(0f)
         }
     }
     BackHandler(enabled = visible && (editing || gallery || player)) {
@@ -320,26 +362,44 @@ fun ControlCenter(
                 )
             }
             .pointerInput(Unit) {
-                // The panel follows the finger back up and keeps its speed when let go.
+                // From the bottom edge the panel follows the finger away. Anywhere else the pages turn.
                 val tracker = VelocityTracker()
+                var fromEdge = false
+                var closing: Boolean? = null
                 detectVerticalDragGestures(
-                    onDragStart = { tracker.resetTracking() },
-                    onDragEnd = { if (!editing) latestRelease(tracker.calculateVelocity().y) },
-                    onDragCancel = { if (!editing) latestRelease(0f) }
+                    onDragStart = {
+                        tracker.resetTracking()
+                        fromEdge = it.y > size.height * 0.88f
+                        closing = null
+                    },
+                    onDragEnd = {
+                        val speed = tracker.calculateVelocity().y
+                        if (closing == true) latestRelease(speed) else if (closing == false) {
+                            val flick = -speed / size.height
+                            turnTo((leaf.value + flick * 0.22f).roundToInt().coerceIn(0, leafIcons.lastIndex), flick)
+                        }
+                    },
+                    onDragCancel = { if (closing == true) latestRelease(0f) else if (closing == false) turnTo(leaf.value.roundToInt()) }
                 ) { change, amount ->
+                    if (editing || gallery || player) return@detectVerticalDragGestures
                     tracker.addPosition(change.uptimeMillis, change.position)
-                    if (!editing) latestDrag(amount)
+                    val away = closing ?: (fromEdge || (amount > 0f && leaf.value < 0.01f) || (amount < 0f && leaf.value > leafIcons.lastIndex - 0.01f))
+                    closing = away
+                    if (away) latestDrag(amount) else {
+                        scope.launch { leaf.snapTo((leaf.value - amount / size.height).coerceIn(0f, leafIcons.lastIndex.toFloat())) }
+                    }
                 }
             }
     ) {
-        val side = 28.dp
-        val top = topInset + 48.dp
-        val cell = (maxWidth - side * 2 - GAP * (CONTROL_COLUMNS - 1)) / CONTROL_COLUMNS
-        val pitch = cell + GAP
+        val side = pt(Ios.MODULE_SIDE)
+        val top = maxOf(pt(Ios.MODULE_TOP), topInset + 74.dp)
+        val gap = pt(Ios.MODULE_GAP)
+        val cell = (maxWidth - side * 2 - gap * (CONTROL_COLUMNS - 1)) / CONTROL_COLUMNS
+        val pitch = cell + gap
         val pitchPx = with(LocalDensity.current) { pitch.toPx() }
         val sidePx = with(LocalDensity.current) { side.toPx() }
         val topPx = with(LocalDensity.current) { top.toPx() }
-        val roomForRows = ((maxHeight - top - 110.dp) / pitch).toInt().coerceAtLeast(4)
+        val roomForRows = ((maxHeight - top - 70.dp) / pitch).toInt().coerceAtLeast(4)
 
         val shown = preview ?: slots
         val latestSlots by rememberUpdatedState(slots)
@@ -370,6 +430,60 @@ fun ControlCenter(
             preview = null
         }
 
+        // Its own status line, which iOS moves down here from beside the island.
+        ControlStatus(
+            controls.on("rotation"),
+            Modifier.offset(y = top - pt(Ios.MODULE_TOP - Ios.MODULE_STATUS) - 10.dp).padding(horizontal = pt(42f)).height(20.dp)
+        )
+
+        val turned by remember { derivedStateOf { leaf.value.roundToInt() } }
+        val moving by remember { derivedStateOf { leaf.value != leaf.value.roundToInt().toFloat() } }
+
+        /** Slides a page with the finger, and fades it as it goes. */
+        fun Modifier.page(index: Int) = graphicsLayer {
+            val away = index - leaf.value
+            translationY = away * size.height
+            alpha = (1f - 1.6f * abs(away)).coerceIn(0f, 1f)
+        }
+
+        if (turned == 1 || moving) {
+            Box(Modifier.fillMaxSize().page(1).padding(start = side, end = side, top = top)) {
+                val media = PhoneFeed.media
+                if (media != null) {
+                    Box(Modifier.pointerInput(Unit) { detectTapGestures { } }) {
+                        FullPlayer(media, controls.audio, controls.volume, controls.setVolume) {
+                            apps.firstOrNull { it.packageName == media.packageName }?.let(onLaunchApp)
+                        }
+                    }
+                } else {
+                    Box(Modifier.fillMaxWidth().height(cell * 2 + gap).glass(pt(Ios.MODULE_CORNER))) {
+                        MediaTile(4, 2, controls.audio, controls.playing, visible) { if (!PhoneFeed.connected) controls.act("feed") }
+                    }
+                }
+            }
+        }
+        if (turned == 2 || moving) {
+            Column(
+                Modifier.fillMaxSize().page(2).padding(start = side, end = side, top = top),
+                verticalArrangement = Arrangement.spacedBy(pt(10f))
+            ) {
+                listOf("airplane", "wifi", "bluetooth", "data", "nfc", "location", "sync").forEach { ConnectionRow(it, controls, cell) }
+            }
+        }
+
+        if (!editing) {
+            // Which page this is. Each mark also turns to its page.
+            Column(Modifier.align(Alignment.CenterEnd).width(pt(38f)), horizontalAlignment = Alignment.CenterHorizontally) {
+                leafIcons.forEachIndexed { index, (icon, name) ->
+                    Box(
+                        Modifier.fillMaxWidth().height(pt(54f)).clip(CircleShape).clickable { turnTo(index) },
+                        contentAlignment = Alignment.Center
+                    ) { Icon(icon, name, Modifier.size(pt(17f)), Color.White.copy(alpha = if (index == turned) 1f else 0.42f)) }
+                }
+            }
+        }
+
+        val onFavourites = turned == 0 || moving
         // Open places show as faint circles, so it is clear where a control can go.
         if (editing) {
             Canvas(Modifier.fillMaxSize()) {
@@ -386,29 +500,29 @@ fun ControlCenter(
             }
         }
 
-        // The edit button, then the controls themselves.
-        Row(
-            Modifier.fillMaxWidth().padding(start = side, end = side, top = topInset + 6.dp),
+        // The edit button and the power button, level with the island. Both leave while editing.
+        if (!editing) Row(
+            Modifier.fillMaxWidth().padding(horizontal = pt(27f)).height(topInset),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
-                Modifier.size(34.dp).clip(CircleShape).clickable {
-                    if (editing) gallery = true else editing = true
+                Modifier.size(36.dp).clip(CircleShape).clickable {
+                    turnTo(0)
+                    editing = true
                 },
                 contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Rounded.Add, "Edit controls", Modifier.size(26.dp), Color.White)
-            }
-            if (editing) {
-                Text(
-                    "Done",
-                    color = Color.White,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clip(CircleShape).clickable { editing = false }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                )
+            ) { Icon(Icons.Rounded.Add, "Edit controls", Modifier.size(24.dp), Color.White) }
+            // Only the service that draws over the status bar may open the power menu.
+            val service = EdgeService.running
+            if (service != null) {
+                Box(
+                    Modifier.size(36.dp).clip(CircleShape).clickable {
+                        latestClose()
+                        service.showPowerMenu()
+                    },
+                    contentAlignment = Alignment.Center
+                ) { Icon(Icons.Rounded.PowerSettingsNew, "Power", Modifier.size(22.dp), Color.White) }
             }
         }
 
@@ -423,13 +537,13 @@ fun ControlCenter(
             null
         }
 
-        shown.forEachIndexed { index, slot ->
+        if (onFavourites) Box(Modifier.fillMaxSize().page(0)) { shown.forEachIndexed { index, slot ->
             key(slot.id) {
                 val move = spring<Dp>(dampingRatio = 0.8f, stiffness = 300f)
                 val x = animateDpAsState(side + pitch * slot.x, move, label = "control_x")
                 val y = animateDpAsState(top + pitch * slot.y, move, label = "control_y")
-                val width = animateDpAsState(pitch * slot.w - GAP, move, label = "control_w")
-                val height = animateDpAsState(pitch * slot.h - GAP, move, label = "control_h")
+                val width = animateDpAsState(pitch * slot.w - gap, move, label = "control_w")
+                val height = animateDpAsState(pitch * slot.h - gap, move, label = "control_h")
                 val dragged = dragId == slot.id
                 val resizing = resizeId == slot.id
                 val latestSlot by rememberUpdatedState(slot)
@@ -441,7 +555,8 @@ fun ControlCenter(
                             if (dragged) {
                                 IntOffset(dragAt.x.roundToInt(), dragAt.y.roundToInt())
                             } else {
-                                IntOffset(x.value.roundToPx(), y.value.roundToPx())
+                                // Rows further down hang a little lower while the panel is being pulled.
+                                IntOffset(x.value.roundToPx(), y.value.roundToPx() + (tug() * slot.y * 2.5f).dp.roundToPx())
                             }
                         }
                         .size(
@@ -459,7 +574,7 @@ fun ControlCenter(
                             alpha = if (dragged) 0.92f else 1f
                         }
                 ) {
-                    Tile(slot, controls, appsByKey[slot.id.removePrefix(APP_PREFIX)], cell, onLaunchApp) {
+                    Tile(slot, controls, appsByKey[slot.id.removePrefix(APP_PREFIX)], cell, gap, onLaunchApp) {
                         // Song details need notification access, so without it this opens the page that asks.
                         if (PhoneFeed.media != null) player = true else if (!PhoneFeed.connected) controls.act("feed")
                     }
@@ -505,7 +620,7 @@ fun ControlCenter(
                         val round = slot.w == 1 && slot.h == 1
                         if (sizes.size > 1) {
                             ResizeHandle(
-                                radius = cell / 2,
+                                radius = cornerOf(slot.w, slot.h, cell),
                                 modifier = Modifier.align(Alignment.BottomEnd),
                                 onStart = {
                                     resizeId = slot.id
@@ -542,27 +657,23 @@ fun ControlCenter(
                                 .align(Alignment.TopStart)
                                 .offset(x = if (round) (-3).dp else (-6).dp, y = if (round) (-3).dp else (-6).dp)
                                 .size(24.dp)
-                                .background(Color(0xE6E5E5EA), CircleShape)
                                 .clickable { LauncherState.updateControls(latestSlots.filter { it.id != slot.id }) },
                             contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Rounded.Remove, "Remove control", Modifier.size(17.dp), Color.Black)
-                        }
+                        ) { MinusBadge("Remove control") }
                     }
                 }
             }
-        }
+        } }
 
         if (editing) {
-            GlassCard(24, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 28.dp)) {
-                Row(
-                    Modifier.clickable { gallery = true }.padding(horizontal = 22.dp, vertical = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Rounded.Add, null, Modifier.size(20.dp), Color.White)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Add a Control", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                }
+            Row(
+                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 22.dp).clip(CircleShape)
+                    .clickable { gallery = true }.padding(horizontal = 18.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.AddCircle, null, Modifier.size(19.dp), Color.White)
+                Spacer(Modifier.width(6.dp))
+                Text("Add a Control", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             }
         }
 
@@ -660,7 +771,7 @@ private fun <T> ResizeHandle(
         val bottom = size.height - 8.dp.toPx() + 1.dp.toPx()
         val half = if (radius > 34.dp) 17f else 19f
         drawArc(
-            Color.White,
+            Color.White.copy(alpha = 0.85f),
             startAngle = 45f - half,
             sweepAngle = half * 2f,
             useCenter = false,
@@ -673,30 +784,36 @@ private fun <T> ResizeHandle(
 
 @Composable
 private fun Tile(
-    slot: ControlSlot, controls: Controls, app: InstalledApp?, cell: Dp, onLaunchApp: (InstalledApp) -> Unit,
+    slot: ControlSlot, controls: Controls, app: InstalledApp?, cell: Dp, gap: Dp, onLaunchApp: (InstalledApp) -> Unit,
     onPlayer: () -> Unit
 ) {
     val kind = controlKinds.firstOrNull { it.id == slot.id }
-    // One corner for everything: half a cell, so circles, pills, sliders and squares line up.
-    Box(Modifier.fillMaxSize().glass(cell / 2), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize().glass(cornerOf(slot.w, slot.h, cell)), contentAlignment = Alignment.Center) {
         when {
             app != null -> Launchable(
                 slot, cell, app.label, on = false, tint = Color.Transparent, onClick = { onLaunchApp(app) }
             ) { AppArt(app, it) }
 
             slot.id == "connectivity" -> {
-                // The four buttons sit closer to each other than to the rim of their module.
-                val inset = cell * 0.16f
-                val gap = cell * 0.12f
-                val size = (cell * 2 + GAP - inset * 2 - gap) / 2
-                Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                // Three large buttons and four small ones, with the same space around and between them.
+                val space = pt(14f)
+                val size = (cell * 2 + gap - space * 3) / 2
+                val small = pt(5.6f)
+                Column(verticalArrangement = Arrangement.spacedBy(space)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(space)) {
                         Toggle("airplane", controls, size)
-                        Toggle("data", controls, size)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                        Toggle("wifi", controls, size)
                         Toggle("bluetooth", controls, size)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(space)) {
+                        Toggle("wifi", controls, size)
+                        Column(verticalArrangement = Arrangement.spacedBy(small)) {
+                            listOf("data" to "location", "nfc" to "sync").forEach { (left, right) ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(small)) {
+                                    Toggle(left, controls, (size - small) / 2)
+                                    Toggle(right, controls, (size - small) / 2)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -716,7 +833,8 @@ private fun Tile(
                     if (slot.id == "assistant") {
                         SiriOrb(size * 0.6f)
                     } else {
-                        Icon(icon, null, Modifier.size(size * 0.52f), if (on && slot.id == "torch") Color(0xFF0A84FF) else Color.White)
+                        // Switched on, a control turns white and its symbol takes the colour.
+                        Icon(icon, null, Modifier.size(size * 0.52f), if (on) tintOf(slot.id) else Color.White)
                     }
                 }
             }
@@ -725,7 +843,7 @@ private fun Tile(
 }
 
 private fun tintOf(id: String): Color = when (id) {
-    "torch" -> Color.White
+    "torch" -> Color(0xFF5E5CE6)
     "focus" -> Color(0xFF5E5CE6)
     "airplane" -> Color(0xFFFF9F0A)
     "data" -> Color(0xFF30D158)
@@ -742,16 +860,16 @@ private fun Launchable(
     val described = Modifier.fillMaxSize().clickable(onClick = onClick)
         .semantics { contentDescription = if (on) "$label, on" else label }
     if (slot.w == 1 && slot.h == 1) {
-        Box(described.background(if (on) tint else Color.Transparent), contentAlignment = Alignment.Center) { art(cell * 0.72f) }
+        Box(described.background(if (on) Color.White else Color.Transparent), contentAlignment = Alignment.Center) { art(cell * 0.8f) }
         return
     }
     // The symbol's circle keeps the same distance from the left, top and bottom of its module.
-    val round = cell * 0.62f
+    val round = pt(41.5f)
     val inset = (cell - round) / 2
     val badge: @Composable () -> Unit = {
         Box(
             Modifier.size(round).background(
-                if (on) tint else if (tint == Color.Transparent) tint else Ios.moduleButton, CircleShape
+                if (on) Color.White else if (tint == Color.Transparent) tint else Ios.moduleButton, CircleShape
             ),
             contentAlignment = Alignment.Center
         ) { art(round) }
@@ -759,16 +877,16 @@ private fun Launchable(
     val words: @Composable () -> Unit = {
         Column {
             Text(
-                label, color = Color.White, fontSize = 15.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold,
+                label, color = Color.White, fontSize = ptText(15f), lineHeight = ptText(17f), fontWeight = FontWeight.SemiBold,
                 maxLines = 2, overflow = TextOverflow.Ellipsis
             )
-            if (on) Text("On", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp)
+            if (on) Text("On", color = Color.White.copy(alpha = 0.7f), fontSize = ptText(13f), lineHeight = ptText(16f))
         }
     }
     if (slot.h == 1) {
         Row(described.padding(start = inset, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             badge()
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(pt(9f)))
             words()
         }
     } else {
@@ -793,6 +911,39 @@ private fun Toggle(id: String, controls: Controls, size: Dp) {
     ) {
         Icon(kind.icon, "${kind.label}, ${if (on) "on" else "off"}", Modifier.size(size * 0.48f), Color.White)
     }
+}
+
+/** One connection on the page that has them all: its button, its name and how things stand. */
+@Composable
+private fun ConnectionRow(id: String, controls: Controls, cell: Dp) {
+    val kind = controlKinds.first { it.id == id }
+    val on = controls.on(id)
+    val high = cell * 0.92f
+    Row(
+        Modifier.fillMaxWidth().height(high).glass(high / 2).clickable { controls.act(id) }.padding(horizontal = pt(12f)),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        val round = pt(41.5f)
+        Box(
+            Modifier.size(round).background(if (on) tintOf(id) else Ios.moduleButton, CircleShape), contentAlignment = Alignment.Center
+        ) { Icon(kind.icon, null, Modifier.size(round * 0.52f), Color.White) }
+        Spacer(Modifier.width(pt(11f)))
+        Column {
+            Text(kind.label, color = Color.White, fontSize = ptText(16f), lineHeight = ptText(19f), fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(
+                if (on) "On" else "Off", color = Color.White.copy(alpha = 0.7f), fontSize = ptText(13f), lineHeight = ptText(16f), maxLines = 1
+            )
+        }
+    }
+}
+
+/** The light grey minus that sits on the corner of whatever can be taken away. */
+@Composable
+internal fun MinusBadge(label: String, modifier: Modifier = Modifier) {
+    Box(
+        modifier.size(pt(24f)).background(Color(0xE0D5D6E0), CircleShape).semantics { contentDescription = label },
+        contentAlignment = Alignment.Center
+    ) { Box(Modifier.width(pt(11f)).height(pt(2f)).background(Color(0xFF3A3A44), CircleShape)) }
 }
 
 @Composable
@@ -820,7 +971,7 @@ private fun Slider(cell: Dp, icon: ImageVector, label: String, value: Float, tin
             }
     ) {
         val level = value.coerceIn(0f, 1f)
-        val place = Modifier.align(Alignment.BottomCenter).padding(bottom = cell * 0.3f).size(cell * 0.4f)
+        val place = Modifier.align(Alignment.BottomCenter).padding(bottom = cell * 0.31f).size(cell * 0.38f)
         // White on the empty track, coloured where the fill has covered it, split exactly at the level.
         Icon(icon, contentDescription = null, modifier = place, tint = Color.White)
         Box(
@@ -834,12 +985,13 @@ private fun Slider(cell: Dp, icon: ImageVector, label: String, value: Float, tin
     }
 }
 
-/** Everything that can be added: built-in controls first, then any installed app. */
+/** Everything that can be added, at the size it will have: built-in controls first, then any installed app. */
 @Composable
 private fun Gallery(
     apps: List<InstalledApp>, used: Set<String>, topInset: Dp, onAdd: (String) -> Unit, onClose: () -> Unit
 ) {
     var query by remember { mutableStateOf("") }
+    val latestClose by rememberUpdatedState(onClose)
     val wanted = query.trim()
     val kinds = controlKinds.filter { it.id !in used && it.label.contains(wanted, ignoreCase = true) }
     val openable = apps.filter { APP_PREFIX + it.key !in used && it.label.contains(wanted, ignoreCase = true) }
@@ -848,39 +1000,50 @@ private fun Gallery(
             .fillMaxSize()
             .padding(top = topInset + 10.dp)
             .clip(RoundedCornerShape(topStart = 38.dp, topEnd = 38.dp))
-            .background(Color(0xF01C1C1E))
+            .background(Color(0xF52A2C30))
             .pointerInput(Unit) { detectTapGestures { } }
             .imePadding()
-            .padding(start = 18.dp, end = 18.dp, top = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = pt(18f))
     ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Add a Control", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-            Text(
-                "Cancel", color = Color(0xFF0A84FF), fontSize = 17.sp,
-                modifier = Modifier.clickable(onClick = onClose).padding(6.dp)
-            )
+        // The handle: tapping it or pulling it down puts the sheet away.
+        Box(
+            Modifier.fillMaxWidth().height(26.dp).clickable(onClick = onClose).semantics { contentDescription = "Close" }
+                .pointerInput(Unit) { detectVerticalDragGestures { _, amount -> if (amount > 6f) latestClose() } },
+            contentAlignment = Alignment.Center
+        ) { Box(Modifier.width(pt(36f)).height(5.dp).background(Color.White.copy(alpha = 0.35f), CircleShape)) }
+        CompositionLocalProvider(LocalGlassModule provides true) {
+            SearchField(query, "Search Controls", centred = true, onChange = { query = it }, onGo = {
+                kinds.firstOrNull()?.let { onAdd(it.id) } ?: openable.firstOrNull()?.let { onAdd(APP_PREFIX + it.key) }
+            })
         }
-        SearchField(query, "Search Controls", onChange = { query = it }, onGo = {
-            kinds.firstOrNull()?.let { onAdd(it.id) } ?: openable.firstOrNull()?.let { onAdd(APP_PREFIX + it.key) }
-        })
         Bouncy(Modifier.fillMaxSize()) { LazyVerticalGrid(
             columns = GridCells.Fixed(CONTROL_COLUMNS),
             flingBehavior = iosFling(),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
-            contentPadding = PaddingValues(bottom = 60.dp),
+            verticalArrangement = Arrangement.spacedBy(pt(20f)),
+            contentPadding = PaddingValues(top = pt(26f), bottom = 60.dp),
             modifier = Modifier.fillMaxSize()
         ) {
             items(kinds, key = { it.id }) { kind ->
                 GalleryItem(kind.label, onClick = { onAdd(kind.id) }) {
                     Box(
-                        Modifier.size(62.dp).background(Color.White.copy(alpha = 0.16f), CircleShape),
+                        Modifier.size(pt(62f)).background(Color.White.copy(alpha = 0.1f), CircleShape),
                         contentAlignment = Alignment.Center
-                    ) { Icon(kind.icon, null, Modifier.size(28.dp), Color.White) }
+                    ) { Icon(kind.icon, null, Modifier.size(pt(27f)), Color.White) }
+                }
+            }
+            if (kinds.isNotEmpty() && openable.isNotEmpty()) {
+                item(key = "line", span = { GridItemSpan(maxLineSpan) }) {
+                    Column {
+                        Box(Modifier.fillMaxWidth().height(0.5.dp).background(Color.White.copy(alpha = 0.2f)))
+                        Text(
+                            "Apps", color = Color.White, fontSize = ptText(16f), fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(top = pt(14f), start = pt(6f))
+                        )
+                    }
                 }
             }
             items(openable, key = { APP_PREFIX + it.key }) { app ->
-                GalleryItem(app.label, onClick = { onAdd(APP_PREFIX + app.key) }) { AppArt(app, 62.dp) }
+                GalleryItem(app.label, onClick = { onAdd(APP_PREFIX + app.key) }) { AppArt(app, pt(62f)) }
             }
         } }
     }
@@ -911,6 +1074,9 @@ private fun rememberControls(visible: Boolean, onClose: () -> Unit): Controls {
     var rotationLocked by remember { mutableStateOf(false) }
     var vibrating by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
+    var syncing by remember { mutableStateOf(false) }
+    var located by remember { mutableStateOf(false) }
+    var touching by remember { mutableStateOf(false) }
     val maxVolume = remember { audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
     var volume by remember { mutableFloatStateOf(0.5f) }
     var brightness by remember { mutableFloatStateOf(0.5f) }
@@ -928,6 +1094,10 @@ private fun rememberControls(visible: Boolean, onClose: () -> Unit): Controls {
             rotationLocked = system(Settings.System.ACCELEROMETER_ROTATION, 1) == 0
             vibrating = audio.ringerMode != AudioManager.RINGER_MODE_NORMAL
             saving = context.getSystemService(PowerManager::class.java).isPowerSaveMode
+            syncing = runCatching { ContentResolver.getMasterSyncAutomatically() }.getOrDefault(false)
+            located = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                runCatching { context.getSystemService(LocationManager::class.java).isLocationEnabled }.getOrDefault(false)
+            touching = runCatching { NfcAdapter.getDefaultAdapter(context)?.isEnabled == true }.getOrDefault(false)
             delay(500L)
         }
     }
@@ -960,6 +1130,9 @@ private fun rememberControls(visible: Boolean, onClose: () -> Unit): Controls {
                 "rotation" -> rotationLocked
                 "ringer" -> vibrating
                 "saver" -> saving
+                "sync" -> syncing
+                "location" -> located
+                "nfc" -> touching
                 else -> false
             }
         },
@@ -989,6 +1162,10 @@ private fun rememberControls(visible: Boolean, onClose: () -> Unit): Controls {
                 "ringer" -> runCatching {
                     audio.ringerMode = if (vibrating) AudioManager.RINGER_MODE_NORMAL else AudioManager.RINGER_MODE_VIBRATE
                     vibrating = !vibrating
+                }
+                "sync" -> runCatching {
+                    ContentResolver.setMasterSyncAutomatically(!syncing)
+                    syncing = !syncing
                 }
                 "assistant" -> context.openSiri()
                 "feed" -> context.openSkuiSettings(SettingsPage.Notices)

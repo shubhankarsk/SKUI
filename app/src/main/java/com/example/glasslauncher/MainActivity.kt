@@ -1,21 +1,15 @@
 package com.example.glasslauncher
 
-import android.widget.Toast
-import android.appwidget.AppWidgetManager
-import android.util.DisplayMetrics
-import android.os.UserManager
-import android.os.UserHandle
-import android.os.Process
-import android.content.pm.LauncherApps
-import android.content.pm.ApplicationInfo
-import android.content.ComponentName
-import android.os.SystemClock
 import android.app.ActivityOptions
 import android.app.KeyguardManager
+import android.appwidget.AppWidgetManager
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
+import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
@@ -32,6 +26,13 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.Process
+import android.os.SystemClock
+import android.os.UserHandle
+import android.os.UserManager
+import android.util.DisplayMetrics
+import android.view.KeyEvent
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -225,6 +226,8 @@ class MainActivity : ComponentActivity() {
         window.decorView.postDelayed({ applyStatusBar() }, 60L)
     }
 
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean = VolumeKeys.take(this, event) || super.dispatchKeyEvent(event)
+
     override fun onPause() {
         super.onPause()
         resumed = false
@@ -275,6 +278,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // Some phones ask the Home app where to aim a closing window. Settings shows whether this one does.
+        if (intent.hasExtra("gesture_nav_contract_v1")) LauncherState.store.aimsAtIcons = true
         // Coming back from an app keeps the page; pressing Home on the Home Screen goes to page one.
         if (intent.hasCategory(Intent.CATEGORY_HOME) && !wasStopped) homeSignal++
     }

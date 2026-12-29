@@ -48,6 +48,33 @@ fun iosFloat(response: Float, damping: Float, speed: Float = 1f): SpringSpec<Flo
     return spring(dampingRatio = damping, stiffness = pace * pace, visibilityThreshold = 0.0004f)
 }
 
+/**
+ * How each move of the system goes, timed frame by frame on an iPhone. Apple publishes none of these, so
+ * they are the springs that fit the recording, to within a frame of a 30 frame video.
+ */
+object Motion {
+    /** An icon growing into its app: there in under a quarter of a second, with no bounce at all. */
+    fun open() = iosFloat(0.29f, 1f, speed())
+    /** The app falling back into its icon, with the slightest give. */
+    fun close() = iosFloat(0.38f, 0.86f, speed())
+    /** The Home Screen coming back into focus behind it. */
+    fun focus() = iosFloat(0.28f, 1f, speed())
+    /** One page to the next. */
+    fun page() = iosSpring<Float>(0.314f, 1f)
+    fun arrive() = iosFloat(0.4f, 1f, speed())
+    fun leave() = iosFloat(0.34f, 1f, speed())
+    fun search(open: Boolean) = iosFloat(if (open) 0.32f else 0.28f, 1f, speed())
+    /** A pulled panel springing back up to its place under the released finger. */
+    fun recoil() = iosFloat(0.42f, 0.86f, speed())
+    /** Icons closing in after an unlock, and how much too large they start. */
+    const val UNLOCK = 0.26f
+    const val UNLOCK_ZOOM = 2f
+    /** How much of its size the Home Screen gives up while something opens over it. */
+    const val SINK = 0.065f
+
+    private fun speed() = LauncherState.prefs.animationSpeed
+}
+
 /** Lists on iOS lose a five-hundredth of their speed every millisecond, however fast they were going. */
 private val glide = exponentialDecay<Float>(frictionMultiplier = 0.477f, absVelocityThreshold = 12f)
 

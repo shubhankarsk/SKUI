@@ -105,7 +105,8 @@ fun sizeName(size: Pair<Int, Int>): String = when (size) {
     else -> "${size.first} × ${size.second}"
 }
 
-data class HomeLayout(val home: List<Entry>, val dock: List<Entry>) {
+/** [away] are apps taken off the Home Screen, which stay in the App Library. */
+data class HomeLayout(val home: List<Entry>, val dock: List<Entry>, val away: Set<String> = emptySet()) {
 
     private fun find(id: String): Entry? = (home + dock).firstOrNull { it.id == id }
 
@@ -127,8 +128,26 @@ data class HomeLayout(val home: List<Entry>, val dock: List<Entry>) {
         } else {
             newHome.add(index.coerceIn(0, newHome.size), entry)
         }
-        return HomeLayout(newHome, newDock)
+        return copy(home = newHome, dock = newDock)
     }
+
+    /** Takes an app off the Home Screen but keeps it in the App Library. */
+    fun takeAway(key: String): HomeLayout {
+        fun apply(list: List<Entry>) = list.mapNotNull { entry ->
+            when {
+                entry is Entry.App && entry.key == key -> null
+                entry is Entry.Folder && key in entry.keys -> {
+                    val rest = entry.keys - key
+                    if (rest.size == 1) Entry.App(rest.first()) else entry.copy(keys = rest)
+                }
+                else -> entry
+            }
+        }
+        return HomeLayout(apply(home), apply(dock), away + key)
+    }
+
+    /** Puts an app from the App Library back at the end of the Home Screen. */
+    fun bringBack(key: String): HomeLayout = copy(home = home + Entry.App(key), away = away - key)
 
     /** Drops an app onto another app (new folder) or onto a folder (adds to it). */
     fun merge(dragId: String, targetId: String): HomeLayout {
@@ -143,14 +162,14 @@ data class HomeLayout(val home: List<Entry>, val dock: List<Entry>) {
             is Entry.Widget -> return this
         }
         fun apply(list: List<Entry>) = list.filter { it.id != dragId }.map { if (it.id == targetId) merged else it }
-        return HomeLayout(apply(home), apply(dock))
+        return copy(home = apply(home), dock = apply(dock))
     }
 
     fun rename(folderId: String, name: String): HomeLayout {
         fun apply(list: List<Entry>) = list.map {
             if (it is Entry.Folder && it.id == folderId) it.copy(name = name) else it
         }
-        return HomeLayout(apply(home), apply(dock))
+        return copy(home = apply(home), dock = apply(dock))
     }
 
     /** Takes an app out of a folder and puts it just after the folder on Home. */
@@ -166,7 +185,7 @@ data class HomeLayout(val home: List<Entry>, val dock: List<Entry>) {
         val newHome = apply(home).toMutableList()
         val at = home.indexOfFirst { it.id == folderId }
         newHome.add(if (at < 0) newHome.size else at + 1, Entry.App(key))
-        return HomeLayout(newHome, apply(dock))
+        return copy(home = newHome, dock = apply(dock))
     }
 
     /** Drops apps that are no longer [installed] and appends new ones. Widgets stay while their app is [present]. */
@@ -191,7 +210,9 @@ data class HomeLayout(val home: List<Entry>, val dock: List<Entry>) {
         }
         val newDock = clean(dock)
         val newHome = clean(home)
-        return HomeLayout(newHome + installed.filter { it !in seen }.map { Entry.App(it) }, newDock)
+        // An app that has gone from the phone is forgotten, so that it is new again if it returns.
+        val left = away.filter { it in here && it !in seen }.toSet()
+        return HomeLayout(newHome + installed.filter { it !in seen && it !in left }.map { Entry.App(it) }, newDock, left)
     }
 
     fun toJson(): String {
@@ -217,7 +238,7 @@ data class HomeLayout(val home: List<Entry>, val dock: List<Entry>) {
                 }
             }
         }
-        return JSONObject().put("home", array(home)).put("dock", array(dock)).toString()
+        return JSONObject().put("home", array(home)).put("dock", array(dock)).put("away", JSONArray(away.toList())).toString()
     }
 
     companion object {
@@ -241,7 +262,11 @@ data class HomeLayout(val home: List<Entry>, val dock: List<Entry>) {
                 }
             }
             val root = JSONObject(text)
-            HomeLayout(list(root.getJSONArray("home")), list(root.getJSONArray("dock")))
+            val away = root.optJSONArray("away")
+            HomeLayout(
+                list(root.getJSONArray("home")), list(root.getJSONArray("dock")),
+                if (away == null) emptySet() else (0 until away.length()).map { away.getString(it) }.toSet()
+            )
         }.getOrNull()
 
         /** First run: the phone's default apps go in the dock, the rest are alphabetical. */

@@ -30,6 +30,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
@@ -59,6 +61,8 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -78,15 +82,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -336,10 +344,13 @@ fun DynamicIsland(
     // Something swiped away comes back the next time it starts.
     LaunchedEffect(ids) { dismissed = dismissed intersect ids }
     val (first, second) = islandPair(lives, { it.id }, dismissed, swapped)
-    val active = first != null || pulse != null
+    // Only SKUI's own screens can keep Samsung's volume panel away, so only there does the island show it.
+    val volume = resting && VolumeKeys.showing
+    val active = first != null || pulse != null || volume
     val count = if (second != null && pulse == null) 2 else if (active) 1 else 0
     LaunchedEffect(count) { onActive(count) }
-    val crowded = pulse != null || count == 2 || first?.kind == LiveKind.Route || first?.kind == LiveKind.Siri
+    val crowded = volume || pulse != null || count == 2 || first?.kind == LiveKind.Route || first?.kind == LiveKind.Siri ||
+        (first?.notice?.live?.clockAt(System.currentTimeMillis())?.length ?: 0) > 5
     LaunchedEffect(crowded) { IslandRoom.crowded = crowded }
     LaunchedEffect(first == null) { if (first == null) expanded = false }
     LaunchedEffect(expanded, setting, IslandTimer.step, torch.level) {
@@ -354,7 +365,7 @@ fun DynamicIsland(
     val hasSecond by rememberUpdatedState(second != null)
     val openedUp = expanded && first != null && first.kind != LiveKind.Siri && (pulse == null || setting)
     val morph = if (openedUp) islandOpens else islandCloses
-    val corner by animateFloatAsState(if (openedUp) 42f else 18f, morph, label = "corner")
+    val corner by animateFloatAsState(if (openedUp) Ios.ISLAND_CORNER else 18f, morph, label = "corner")
     // The island swells a little under a finger, before anything opens.
     var held by remember { mutableStateOf(false) }
     val swell = animateFloatAsState(if (held && !openedUp) 1.04f else 1f, iosFloat(0.28f, 1f), label = "swell")
@@ -365,7 +376,7 @@ fun DynamicIsland(
     first?.let { seen[it.id] = it }
 
     Row(modifier) {
-        val split = second != null && !openedUp && pulse == null
+        val split = second != null && !openedUp && pulse == null && !volume
         // Balances the bubble, so the island itself stays centred on the camera.
         if (split) Spacer(Modifier.width(40.dp))
         IslandBody(
@@ -426,12 +437,15 @@ fun DynamicIsland(
                         total += amount
                     }
                 },
-            glow = first?.kind == LiveKind.Siri && pulse == null
+            glow = first?.kind == LiveKind.Siri && pulse == null,
+            // The flashlight has the whole of its panel black, to stand out against.
+            glassy = first?.kind != LiveKind.Torch
         ) {
             val state = when {
                 pulse != null && !setting -> pulse
                 openedUp -> "open " + first?.id
-                else -> first?.id ?: "rest"
+                volume -> VOLUME
+                else -> first?.id ?: if (locked) LOCK else "rest"
             }
             AnimatedContent(
                 state, contentAlignment = Alignment.TopCenter, label = "island",
@@ -457,6 +471,11 @@ fun DynamicIsland(
                         val name = now as String
                         val live = seen[name.removePrefix("open ")]
                         when {
+                            name == VOLUME -> VolumeRow()
+                            // A closed padlock beside the camera for as long as the phone is locked.
+                            name == LOCK -> Box(Modifier.width(pt(146f)).height(34.dp).padding(start = 12.dp), contentAlignment = Alignment.CenterStart) {
+                                Icon(Icons.Rounded.Lock, "Locked", Modifier.size(15.dp), Color.White)
+                            }
                             live == null -> Spacer(Modifier.width(116.dp).height(34.dp))
                             name.startsWith("open ") -> OpenIsland(live, audio, torch, locked) { intent ->
                                 // A timer's own buttons change the time in place, so the island stays open for them.
@@ -496,20 +515,26 @@ fun DynamicIsland(
 
 /** The body of the island: solid black. Opened up, its lower edge clears into Liquid Glass, if that is wanted. */
 @Composable
-private fun IslandBody(corner: Float, large: Boolean, modifier: Modifier, glow: Boolean = false, content: @Composable () -> Unit) {
+private fun IslandBody(
+    corner: Float, large: Boolean, modifier: Modifier, glow: Boolean = false, glassy: Boolean = true, content: @Composable () -> Unit
+) {
     val lit by animateFloatAsState(if (glow) 1f else 0f, tween(320), label = "glow")
-    val clear = animateFloatAsState(if (large && LauncherState.prefs.islandGlass) 1f else 0f, tween(260), label = "clear")
+    val clear = animateFloatAsState(if (large && glassy && LauncherState.prefs.islandGlass) 1f else 0f, tween(260), label = "clear")
     val shape = RoundedCornerShape(corner.dp)
-    // Other apps cannot be blurred behind the island, so there the edge clears less, to keep words readable.
-    val thin = if (LocalGlassPlain.current) 0.16f else 0.5f
-    val glassy by remember { derivedStateOf { clear.value > 0.01f } }
-    val skin = if (glassy) Modifier.glass(corner.dp) else Modifier.clip(shape)
+    val lens by remember { derivedStateOf { clear.value > 0.01f } }
+    val skin = if (lens) Modifier.glass(corner.dp, lucid = true) else Modifier.clip(shape)
     val smoke = Modifier.drawBehind {
+        // As on iOS 27: solid black, which over the last stretch dissolves into perfectly clear glass.
+        // An island only one row high keeps its words on black.
+        val fade = minOf(Ios.ISLAND_CLEAR.dp.toPx() / size.height.coerceAtLeast(1f), if (size.height < 120.dp.toPx()) 0.2f else 0.42f)
+        fun black(left: Float) = Color.Black.copy(alpha = 1f - (1f - left) * clear.value.coerceIn(0f, 1f))
         drawRect(
             Brush.verticalGradient(
-                0f to Color.Black, 0.58f to Color.Black, 1f to Color.Black.copy(alpha = 1f - thin * clear.value)
+                0f to Color.Black, 1f - fade to Color.Black, 1f - fade * 0.55f to black(0.84f),
+                1f - fade * 0.25f to black(0.42f), 1f to black(0.02f)
             )
         )
+        if (clear.value > 0.01f) spectrum(clear.value.coerceIn(0f, 1f))
     }
     Box(
         modifier
@@ -526,6 +551,126 @@ private fun Context.openLive(live: Live) {
         notice.open?.let { PhoneFeed.send(this, it) }
     } else {
         live.media?.let { packageManager.getLaunchIntentForPackage(it.packageName) }?.let { open(it) }
+    }
+}
+
+private const val VOLUME = "volume"
+private const val LOCK = "lock"
+
+/** The volume, across nearly the whole top of the screen, while its buttons are pressed. */
+@Composable
+private fun VolumeRow() {
+    val level = animateFloatAsState(VolumeKeys.level, iosFloat(0.24f, 1f), label = "volume")
+    Row(
+        Modifier.width(pt(Ios.ISLAND_WIDTH)).height(pt(37f)).padding(horizontal = pt(14f)),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            if (VolumeKeys.level > 0f) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff, null, Modifier.size(pt(18f)), Color.White
+        )
+        Spacer(Modifier.width(pt(7f)))
+        Text("Volume", color = Color.White, fontSize = ptText(15f), fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Spacer(Modifier.weight(1f))
+        Canvas(Modifier.width(pt(84f)).height(pt(6f)).semantics { contentDescription = "Volume ${(VolumeKeys.level * 100).roundToInt()} percent" }) {
+            val round = CornerRadius(size.height / 2f)
+            drawRoundRect(Color.White.copy(alpha = 0.28f), cornerRadius = round)
+            if (level.value > 0f) {
+                drawRoundRect(Color.White, size = Size(maxOf(size.height, size.width * level.value.coerceIn(0f, 1f)), size.height), cornerRadius = round)
+            }
+        }
+    }
+}
+
+/**
+ * The flashlight as iOS shows it: a torch throwing its beam up the island. Pulling up or down makes the
+ * light stronger or weaker, on phones that can, and a tap switches it off.
+ */
+@Composable
+private fun TorchPanel(torch: Torch) {
+    val now by rememberUpdatedState(torch)
+    val power = if (torch.levels > 1) (torch.level - 1f) / (torch.levels - 1) else 1f
+    val beam = animateFloatAsState(power.coerceIn(0f, 1f), iosFloat(0.24f, 1f), label = "beam")
+    Canvas(
+        Modifier
+            .width(pt(252f)).height(pt(290f))
+            .semantics { contentDescription = "Flashlight on. Tap to turn off, slide to change its brightness" }
+            .pointerInput(Unit) { detectTapGestures { now.toggle() } }
+            .pointerInput(Unit) {
+                var held = 1f
+                detectVerticalDragGestures(onDragStart = { held = now.level.toFloat() }) { change, amount ->
+                    change.consume()
+                    if (now.levels > 1) {
+                        held = (held - amount / size.height * 1.5f * now.levels).coerceIn(1f, now.levels.toFloat())
+                        if (held.roundToInt() != now.level) now.dim(held.roundToInt())
+                    }
+                }
+            }
+    ) {
+        val unit = size.width / 252f
+        val lens = Offset(size.width / 2f, 196f * unit)
+        // The cone begins inside the head, so that the light leaves the lens at its full width.
+        val source = lens + Offset(0f, 13f * unit)
+        val reach = (82f + 54f * beam.value) * unit
+        val area = Size(reach * 2f, reach * 2f)
+        val corner = source - Offset(reach, reach)
+        val power = 0.6f + 0.4f * beam.value
+        // A blue fringe, then white over it, fading before they meet the arc.
+        listOf(Triple(47f, 0.6f, Color(0xFF9DBEFF)), Triple(42f, 0.95f, Color.White)).forEach { (half, strength, color) ->
+            drawArc(
+                Brush.radialGradient(
+                    0f to color.copy(alpha = strength * power), 0.32f to color.copy(alpha = strength * power * 0.9f),
+                    0.6f to color.copy(alpha = strength * power * 0.35f), 0.94f to color.copy(alpha = 0f),
+                    center = source, radius = reach
+                ),
+                startAngle = -90f - half, sweepAngle = half * 2f, useCenter = true, topLeft = corner, size = area
+            )
+        }
+        drawArc(
+            Color.White.copy(alpha = 0.7f), startAngle = -138f, sweepAngle = 96f, useCenter = false, topLeft = corner, size = area,
+            style = Stroke(1.6f * unit, cap = StrokeCap.Round)
+        )
+        // The torch itself: a wide head, a neck, and a body with its switch.
+        val head = Path().apply {
+            moveTo(lens.x - 15f * unit, lens.y + 4f * unit)
+            lineTo(lens.x + 15f * unit, lens.y + 4f * unit)
+            lineTo(lens.x + 15f * unit, lens.y + 12f * unit)
+            lineTo(lens.x + 9.5f * unit, lens.y + 21f * unit)
+            lineTo(lens.x - 9.5f * unit, lens.y + 21f * unit)
+            lineTo(lens.x - 15f * unit, lens.y + 12f * unit)
+            close()
+        }
+        drawPath(head, Color.White)
+        drawRoundRect(
+            Color.White, Offset(lens.x - 9.5f * unit, lens.y + 19f * unit), Size(19f * unit, 45f * unit), CornerRadius(4f * unit)
+        )
+        drawRoundRect(
+            Color.Black.copy(alpha = 0.75f), Offset(lens.x - 2.5f * unit, lens.y + 28f * unit), Size(5f * unit, 10f * unit),
+            CornerRadius(2.5f * unit)
+        )
+    }
+}
+
+/** A running timer in one row, as iOS has it: round buttons on the left, the time large on the right. */
+@Composable
+private fun TimerRow(notice: Notice, info: LiveInfo?, now: Long, locked: Boolean, onSend: (PendingIntent) -> Unit) {
+    Row(
+        Modifier.width(pt(Ios.ISLAND_WIDTH)).height(pt(88f)).padding(start = pt(18f), end = pt(22f), top = pt(6f)),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (!locked) notice.actions.take(2).forEach { (label, intent) ->
+            TimerButton(label) { onSend(intent) }
+            Spacer(Modifier.width(pt(9f)))
+        }
+        val time = info?.clockAt(now) ?: "–:––"
+        Text(
+            if (info?.stopwatch == true) "Stopwatch" else "Timer", color = Orange, fontSize = ptText(15f),
+            fontWeight = FontWeight.Medium, maxLines = 1, textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f).align(Alignment.Bottom).padding(end = pt(7f), bottom = pt(27f))
+        )
+        Text(
+            time, color = Orange, fontSize = ptText(if (time.length > 5) 33f else 42f), fontWeight = FontWeight.Light,
+            maxLines = 1, style = evenDigits
+        )
     }
 }
 
@@ -634,8 +779,11 @@ private fun OpenIsland(live: Live, audio: AudioManager, torch: Torch, locked: Bo
     val notice = live.notice
     val info = notice?.live
     val now = rememberSecond(info)
+    if (live.kind == LiveKind.Torch) return TorchPanel(torch)
+    if (live.kind == LiveKind.Timer && notice != null) return TimerRow(notice, info, now, locked, onSend)
     Column(
-        Modifier.width(348.dp).padding(start = 20.dp, end = 20.dp, top = 40.dp, bottom = 18.dp),
+        // The bottom is left to the clear edge, so nothing there has to be read.
+        Modifier.width(pt(Ios.ISLAND_WIDTH)).padding(start = 22.dp, end = 22.dp, top = 42.dp, bottom = 36.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (live.kind == LiveKind.SetTimer) {
@@ -653,45 +801,6 @@ private fun OpenIsland(live: Live, audio: AudioManager, torch: Torch, locked: Bo
             }
             Scrubber(media)
             MediaControls(audio, media.playing, 38.dp)
-            return@Column
-        }
-        if (live.kind == LiveKind.Torch) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.FlashlightOn, null, Modifier.size(34.dp), Color.White)
-                Text(
-                    "Flashlight", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f).padding(start = 12.dp)
-                )
-                Chip("Turn Off", Color.White.copy(alpha = 0.2f)) { torch.toggle() }
-            }
-            // Brightness, on phones whose flashlight can be dimmed.
-            if (torch.levels > 1) {
-                val steps = torch.levels.coerceAtMost(30)
-                val step = ((torch.level - 1f) / (torch.levels - 1) * (steps - 1)).roundToInt()
-                StepSlider(steps, step, Color.White, "Flashlight brightness") {
-                    torch.dim(1 + (it.toFloat() / (steps - 1) * (torch.levels - 1)).roundToInt())
-                }
-            }
-            return@Column
-        }
-        if (live.kind == LiveKind.Timer && notice != null) {
-            // Laid out as iOS does it: round buttons on the left, the time large on the right.
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (!locked) notice.actions.take(2).forEach { (label, intent) ->
-                    TimerButton(label) { onSend(intent) }
-                    Spacer(Modifier.width(10.dp))
-                }
-                Text(
-                    if (info?.stopwatch == true) "Stopwatch" else "Timer", color = Orange, fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium, maxLines = 1, textAlign = TextAlign.End,
-                    modifier = Modifier.weight(1f).padding(end = 8.dp)
-                )
-                val time = info?.clockAt(now) ?: "–:––"
-                Text(
-                    time, color = Orange, fontSize = if (time.length > 5) 32.sp else 42.sp, fontWeight = FontWeight.Light,
-                    maxLines = 1, style = evenDigits
-                )
-            }
             return@Column
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -753,6 +862,24 @@ private fun Chip(label: String, color: Color, modifier: Modifier = Modifier, onC
         contentAlignment = Alignment.Center
     ) {
         Text(label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Light splitting into colours where the clear edge of the island bends it: blue, white, then orange. */
+private fun DrawScope.spectrum(strength: Float) {
+    val low = Offset(size.width / 2f, size.height)
+    val wide = size.width * 0.3f
+    // Round glows pressed flat against the edge.
+    scale(1f, 0.1f, low) {
+        listOf(
+            Triple(-0.2f, Color(0xFF6FC8FF), 0.55f), Triple(0.22f, Color(0xFFFFA766), 0.4f), Triple(0f, Color.White, 0.75f)
+        ).forEach { (aside, color, alpha) ->
+            val middle = low + Offset(size.width * aside, 0f)
+            drawCircle(
+                Brush.radialGradient(listOf(color.copy(alpha = alpha * strength), color.copy(alpha = 0f)), middle, wide),
+                wide, middle
+            )
+        }
     }
 }
 

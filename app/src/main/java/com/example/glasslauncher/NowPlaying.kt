@@ -233,14 +233,14 @@ fun MediaTile(columns: Int, rows: Int, audio: AudioManager, playing: Boolean, vi
             }
 
             columns == 2 -> Column(
-                Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.SpaceBetween
+                Modifier.fillMaxSize().padding(pt(13.5f)), verticalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Cover(media, 11.dp, Modifier.size(52.dp))
-                    OutputButton(20.dp)
+                    Cover(media, pt(10f), Modifier.size(pt(53.5f)))
+                    OutputButton(pt(40.5f))
                 }
-                SongName(media, playing, 14)
-                MediaControls(audio, playing, 28.dp)
+                SongName(media, playing, 15)
+                MediaControls(audio, playing, pt(25f), Arrangement.SpaceBetween)
             }
 
             else -> Column(
@@ -250,7 +250,7 @@ fun MediaTile(columns: Int, rows: Int, audio: AudioManager, playing: Boolean, vi
                     Cover(media, 12.dp, Modifier.size(56.dp))
                     Spacer(Modifier.width(12.dp))
                     SongName(media, playing, 16, Modifier.weight(1f))
-                    OutputButton(22.dp)
+                    OutputButton(pt(40.5f))
                 }
                 if (media != null) Scrubber(media, visible)
                 MediaControls(audio, playing, 32.dp)
@@ -298,7 +298,7 @@ fun FullPlayer(media: Media, audio: AudioManager, volume: Float, onVolume: (Floa
 fun SongCard(media: Media, audio: AudioManager, active: Boolean) {
     // The same glass and corners as the notifications below it.
     Box(Modifier.fillMaxWidth().glass(pt(Ios.CARD_CORNER), gel = false)) {
-        Box(Modifier.matchParentSize().background(Ios.cardShade))
+        Box(Modifier.matchParentSize().cardFilm())
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Cover(media, 12.dp, Modifier.size(58.dp))
@@ -317,10 +317,10 @@ fun SongCard(media: Media, audio: AudioManager, active: Boolean) {
 private fun OutputButton(size: Dp) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
     val context = LocalContext.current
-    Icon(
-        Icons.Rounded.Speaker, "Choose speaker or earbuds",
-        Modifier.clip(CircleShape).clickable { context.chooseOutput() }.padding(4.dp).size(size), Color.White.copy(alpha = 0.85f)
-    )
+    Box(
+        Modifier.size(size).clip(CircleShape).background(Ios.moduleButton).clickable { context.chooseOutput() },
+        contentAlignment = Alignment.Center
+    ) { Icon(Icons.Rounded.Speaker, "Choose speaker or earbuds", Modifier.size(size * 0.5f), Color.White) }
 }
 
 /** Android's own speaker and earbud picker. */

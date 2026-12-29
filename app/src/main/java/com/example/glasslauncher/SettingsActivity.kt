@@ -414,6 +414,10 @@ private fun SettingsScreen(onPickWallpaper: () -> Unit, onSetDefault: () -> Unit
                             LauncherState.update(prefs.copy(libraryInDock = it))
                         }
                         Line(colors)
+                        SwitchRow(colors, "iPad App Library Animation", prefs.libraryFlight) {
+                            LauncherState.update(prefs.copy(libraryFlight = it))
+                        }
+                        Line(colors)
                         SwitchRow(colors, "World Clock Widget", prefs.showClock) {
                             LauncherState.update(prefs.copy(showClock = it))
                         }
@@ -567,6 +571,12 @@ private fun SettingsScreen(onPickWallpaper: () -> Unit, onSetDefault: () -> Unit
                     if (prefs.unlockAnimation) {
                         Group(colors) { ActionRow("Preview Unlock Animation", colors.link, onReplay) }
                     }
+                    Footer(
+                        colors,
+                        "At 100% everything moves at the speed measured on an iPhone. Closing apps into their icons: " +
+                            if (LauncherState.store.aimsAtIcons) "this phone offers it to other Home apps." else
+                                "this phone has not offered it to SKUI so far, so Samsung's own closing animation plays."
+                    )
                 }
             }
             Spacer(Modifier.height(40.dp))

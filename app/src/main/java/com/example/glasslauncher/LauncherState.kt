@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -40,6 +41,8 @@ data class LauncherPreferencesState(
     val iconTint: Int = 0xFF64D2FF.toInt(),
     val showDockGlass: Boolean = true,
     val libraryInDock: Boolean = false,
+    /** Cards that fly out of the Dock, as on iPad, when the App Library is swiped to. Off, it is a page, as on iPhone. */
+    val libraryFlight: Boolean = false,
     val showClock: Boolean = true,
     val clockZoneA: String = "America/New_York",
     val clockZoneB: String = "Europe/Brussels",
@@ -82,6 +85,7 @@ class LauncherPrefsStore(context: Context) {
             iconTint = prefs.getInt("icon_tint", d.iconTint),
             showDockGlass = prefs.getBoolean("dock_glass", d.showDockGlass),
             libraryInDock = prefs.getBoolean("dock_library", d.libraryInDock),
+            libraryFlight = prefs.getBoolean("library_flight", d.libraryFlight),
             showClock = prefs.getBoolean("show_clock", d.showClock),
             clockZoneA = prefs.getString("clock_a", null) ?: d.clockZoneA,
             clockZoneB = prefs.getString("clock_b", null) ?: d.clockZoneB,
@@ -121,6 +125,7 @@ class LauncherPrefsStore(context: Context) {
             .putInt("icon_tint", state.iconTint)
             .putBoolean("dock_glass", state.showDockGlass)
             .putBoolean("dock_library", state.libraryInDock)
+            .putBoolean("library_flight", state.libraryFlight)
             .putBoolean("show_clock", state.showClock)
             .putString("clock_a", state.clockZoneA)
             .putString("clock_b", state.clockZoneB)
@@ -145,6 +150,11 @@ class LauncherPrefsStore(context: Context) {
     var layoutJson: String?
         get() = prefs.getString("layout_v1", null)
         set(value) = prefs.edit().putString("layout_v1", value).apply()
+
+    /** Whether Android has ever offered to shrink a closing app into its icon here. */
+    var aimsAtIcons: Boolean
+        get() = prefs.getBoolean("aims_at_icons", false)
+        set(value) = prefs.edit().putBoolean("aims_at_icons", value).apply()
 
     var controlsJson: String?
         get() = prefs.getString("controls_v2", null)
@@ -177,6 +187,10 @@ object LauncherState {
 
     /** Heavily blurred copy that fills the screen behind the App Library. */
     var frosted by mutableStateOf<Bitmap?>(null)
+        private set
+
+    /** How bright the wallpaper is overall, from 0 to 1, which decides how glass keeps text readable. */
+    var light by mutableFloatStateOf(0.35f)
         private set
 
     /** What Control Center shows, in order. */
@@ -298,6 +312,7 @@ object LauncherState {
         wallpaper = null
         backdrop = null
         frosted = null
+        light = 0.35f
     }
 
     private fun showWallpaper(path: String) {
@@ -307,7 +322,9 @@ object LauncherState {
         val clear = scaled(540)
         val glass = blurred(clear, prefs.glassBlur)
         val frost = blurred(scaled(120), 5)
+        val shine = brightness(frost)
         main.post {
+            light = shine
             blurRequest++
             clearWallpaper = clear
             wallpaper = full.asImageBitmap()
@@ -323,6 +340,19 @@ object LauncherState {
         val options = BitmapFactory.Options().apply { inSampleSize = (longest / 2400).coerceAtLeast(1) }
         BitmapFactory.decodeFile(path, options)
     }.getOrNull()
+}
+
+/** The average brightness of [picture] as the eye sees it, from 0 to 1. */
+private fun brightness(picture: Bitmap): Float {
+    val pixels = IntArray(picture.width * picture.height)
+    picture.getPixels(pixels, 0, picture.width, 0, 0, picture.width, picture.height)
+    return averageLight(pixels)
+}
+
+fun averageLight(pixels: IntArray): Float {
+    if (pixels.isEmpty()) return 0f
+    val sum = pixels.sumOf { ((it shr 16 and 0xFF) * 0.3 + (it shr 8 and 0xFF) * 0.59 + (it and 0xFF) * 0.11) / 255.0 }
+    return (sum / pixels.size).toFloat()
 }
 
 /** Three box-blur passes (close to a Gaussian) with the slight saturation boost iOS materials have. */

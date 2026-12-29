@@ -8,7 +8,7 @@ import android.provider.Settings
 import android.text.format.DateFormat
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -24,18 +24,23 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FlashlightOn
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -55,15 +60,21 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -74,6 +85,7 @@ import androidx.compose.ui.unit.sp
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -144,14 +156,21 @@ fun NoticeBoard(
     val groups = remember(all, locked) { groupNotices(if (locked) all.filter { !it.secret } else all) }
     val media = PhoneFeed.media
 
+    val nothing = locked && groups.isEmpty() && media == null && PhoneFeed.connected
+    // With nothing below it, the clock on the lock screen reaches down, and draws up as something arrives.
+    val tall = animateFloatAsState(if (nothing) 1f else 0f, iosFloat(0.5f, 0.9f), label = "clock_height")
+    val side = pt(Ios.CARD_SIDE)
+
     LazyColumn(
         state = state,
         flingBehavior = iosFling(),
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = topInset + 14.dp, bottom = bottomInset),
+        contentPadding = PaddingValues(
+            start = side, end = side, top = maxOf(pt(Ios.CLOCK_TOP - 13f), topInset + 10.dp), bottom = bottomInset
+        ),
         verticalArrangement = Arrangement.spacedBy(pt(Ios.CARD_GAP))
     ) {
-        item(key = "clock") { BigClock(minute) }
+        item(key = "clock") { BigClock(minute) { tall.value } }
         if (!PhoneFeed.connected) item(key = "access") { AccessCard() }
         if (media != null) item(key = "music") {
             // Set apart from the notifications, as its own thing.
@@ -160,10 +179,10 @@ fun NoticeBoard(
         if (!locked && groups.isNotEmpty()) {
             item(key = "title") {
                 Row(
-                    Modifier.fillMaxWidth().padding(start = 6.dp, top = 6.dp),
+                    Modifier.fillMaxWidth().padding(start = pt(10f)),
                     horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Notification Center", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                    Text("Notification Center", color = Color.White, fontSize = ptText(26f), fontWeight = FontWeight.Medium, maxLines = 1)
                     RoundButton("Clear all notifications") { PhoneFeed.clear(PhoneFeed.notices) }
                 }
             }
@@ -187,27 +206,72 @@ fun NoticeBoard(
     }
 }
 
+/** The day as iOS writes it, such as "Tue 29 Dec", in the phone's own order and language. */
+private fun shortDate(): String {
+    val today = LocalDate.now()
+    return runCatching {
+        today.format(DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(Locale.getDefault(), "EEEdMMM")))
+    }.getOrElse { today.format(DateTimeFormatter.ofPattern("EEE d MMM")) }.replace(",", "")
+}
+
 @Composable
-private fun BigClock(minute: Long) {
+private fun BigClock(minute: Long, tall: () -> Float) {
     val context = LocalContext.current
-    val soft = Shadow(Color.Black.copy(alpha = 0.35f), Offset(0f, 2f), 14f)
-    val date = remember(minute) { LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM")) }
+    val soft = Shadow(Color.Black.copy(alpha = 0.2f), Offset(0f, 1f), 10f)
+    val date = remember(minute) { shortDate() }
     val time = remember(minute) {
         LocalTime.now().format(DateTimeFormatter.ofPattern(if (DateFormat.is24HourFormat(context)) "H:mm" else "h:mm"))
     }
     Column(
-        Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 22.dp), horizontalAlignment = Alignment.CenterHorizontally
+        Modifier.fillMaxWidth().padding(bottom = pt(20f)), horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
-            date, color = Color.White.copy(alpha = 0.92f), fontSize = 21.sp, fontWeight = FontWeight.SemiBold,
+            date, color = Color.White, fontSize = ptText(21f), lineHeight = ptText(26f), fontWeight = FontWeight.SemiBold,
             style = TextStyle(shadow = soft)
         )
-        Text(
-            time, color = Color.White.copy(alpha = 0.92f), fontSize = 104.sp, lineHeight = 108.sp,
-            fontWeight = FontWeight.SemiBold, letterSpacing = (-2).sp, style = TextStyle(shadow = soft)
-        )
+        Spacer(Modifier.height(pt(10f)))
+        GlassClock(time, tall)
     }
 }
+
+/** The flashlight and camera in the bottom corners, on the lock screen and in Notification Center. */
+@Composable
+fun CornerButtons(modifier: Modifier = Modifier, onCamera: () -> Unit) {
+    val torch = rememberTorch()
+    val side = pt(Ios.CORNER_BUTTON)
+    Row(
+        modifier.fillMaxWidth().padding(
+            start = pt(Ios.CORNER_SIDE) - side / 2, end = pt(Ios.CORNER_SIDE) - side / 2, bottom = pt(Ios.CORNER_UP) - side / 2
+        ),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        CornerButton(Icons.Rounded.FlashlightOn, "Flashlight", torch.on) { torch.toggle() }
+        CornerButton(Icons.Rounded.PhotoCamera, "Camera", false, onCamera)
+    }
+}
+
+@Composable
+private fun CornerButton(icon: ImageVector, label: String, on: Boolean, onClick: () -> Unit) {
+    val side = pt(Ios.CORNER_BUTTON)
+    Box(Modifier.size(side).glass(side / 2), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.fillMaxSize().background(if (on) Color.White else Color.Black.copy(alpha = 0.3f * LauncherState.light))
+                .clickable(onClick = onClick).semantics { contentDescription = if (on) "$label, on" else label },
+            contentAlignment = Alignment.Center
+        ) { Icon(icon, null, Modifier.size(side * 0.46f), if (on) Color(0xFF5E5CE6) else Color.White) }
+    }
+}
+
+/** The line at the very bottom that the screen is swiped away by. */
+@Composable
+fun HomeBar(modifier: Modifier = Modifier) {
+    Box(modifier.padding(bottom = pt(8f)).width(pt(141f)).height(pt(5f)).background(Color.White, CircleShape))
+}
+
+/** Opens Android's page with everything one app may notify about. */
+private fun Context.openNoticeSettings(packageName: String) = open(
+    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+)
 
 /** Android guards notification access behind two screens when an app came from outside a store. */
 @Composable
@@ -238,10 +302,12 @@ private fun AccessCard() {
 
 @Composable
 private fun RoundButton(label: String, onClick: () -> Unit) {
-    Box(
-        Modifier.size(30.dp).background(Color.White.copy(alpha = 0.22f), CircleShape).clip(CircleShape).clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) { Icon(Icons.Rounded.Close, label, Modifier.size(18.dp), Color.White) }
+    val side = pt(34f)
+    Box(Modifier.size(side).glass(side / 2), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize().cardFilm().clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+            Icon(Icons.Rounded.Close, label, Modifier.size(side * 0.56f), Color.White)
+        }
+    }
 }
 
 @Composable
@@ -249,9 +315,10 @@ private fun NoticeGroup(
     group: List<Notice>, now: Long, previews: Boolean, locked: Boolean, spread: Boolean, modifier: Modifier,
     onSpread: () -> Unit, onOpen: (Notice) -> Unit, onAction: (() -> Unit) -> Unit
 ) {
+    val context = LocalContext.current
     val first = group.first()
     val stacked = group.size > 1 && !spread
-    Column(modifier.fillMaxWidth().animateContentSize(spring(dampingRatio = 0.86f, stiffness = 340f))) {
+    Column(modifier.fillMaxWidth().animateContentSize(iosSpring(0.36f, 0.9f))) {
         if (group.size > 1 && spread) {
             Row(
                 Modifier.fillMaxWidth().padding(start = 6.dp, bottom = 8.dp, top = 6.dp),
@@ -275,27 +342,31 @@ private fun NoticeGroup(
             key(notice.key) {
                 if (index > 0) Spacer(Modifier.height(pt(Ios.CARD_GAP)))
                 Swipeable(
-                    enabled = if (stacked) group.any { it.clearable } else notice.clearable,
+                    clearable = if (stacked) group.any { it.clearable } else notice.clearable,
+                    onOptions = { onAction { context.openNoticeSettings(notice.packageName) } },
                     onGone = { if (stacked) PhoneFeed.clear(group) else PhoneFeed.clear(notice) }
                 ) {
                     NoticeCard(
-                        notice, now, previews, more = if (stacked) group.size - 1 else 0, actions = !locked && previews,
+                        notice, now, previews, count = if (stacked) group.size else 1, actions = !locked && previews,
                         onTap = { if (stacked) onSpread() else onOpen(notice) }, onAction = onAction
                     )
                 }
             }
         }
         if (stacked) {
-            // The rest of the stack peeks out underneath.
+            // The rest of the stack peeks out underneath, each card as the lit edge of its glass.
             repeat(minOf(group.size - 1, 2)) { depth ->
                 val corner = pt(Ios.CARD_CORNER)
-                Canvas(Modifier.fillMaxWidth().padding(horizontal = pt(12f + depth * 12f)).height(pt(7f))) {
+                Canvas(Modifier.fillMaxWidth().padding(horizontal = pt(12f + depth * 13f)).height(pt(8.6f))) {
                     // The bottom edge of a whole card of the same corners, whose top is hidden.
                     val tall = corner.toPx() * 3f
+                    val at = Offset(0f, size.height - tall)
+                    val card = Size(size.width, tall)
                     clipRect {
+                        drawRoundRect(Color.White.copy(alpha = 0.1f - depth * 0.03f), at, card, CornerRadius(corner.toPx()))
                         drawRoundRect(
-                            Color.White.copy(alpha = 0.2f - depth * 0.08f), Offset(0f, size.height - tall),
-                            Size(size.width, tall), CornerRadius(corner.toPx())
+                            Color.White.copy(alpha = 0.34f - depth * 0.1f), at + Offset(0.5f, -1f), Size(card.width - 1f, card.height),
+                            CornerRadius(corner.toPx()), style = Stroke(1.dp.toPx())
                         )
                     }
                 }
@@ -304,64 +375,116 @@ private fun NoticeGroup(
     }
 }
 
-/** Swipe left to clear, with the card following the finger. */
+/**
+ * Pulling a card left uncovers Options and Clear beside it, as on iOS; pulling it all the way clears it.
+ * One that Android will not let anyone clear only has Options.
+ */
 @Composable
-private fun Swipeable(enabled: Boolean, onGone: () -> Unit, content: @Composable () -> Unit) {
+private fun Swipeable(clearable: Boolean, onOptions: () -> Unit, onGone: () -> Unit, content: @Composable () -> Unit) {
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val shift = remember { Animatable(0f) }
+    var uncovered by remember { mutableStateOf(false) }
     val latestGone by rememberUpdatedState(onGone)
-    val latestEnabled by rememberUpdatedState(enabled)
+    val latestClearable by rememberUpdatedState(clearable)
+    val gap = pt(Ios.CARD_GAP)
+    val button = pt(74f)
+    val room = with(LocalDensity.current) { ((button + gap) * (if (clearable) 2 else 1)).toPx() }
+    val latestRoom by rememberUpdatedState(room)
+
+    fun rest(open: Boolean, speed: Float = 0f) {
+        uncovered = open
+        scope.launch { shift.animateTo(if (open) -latestRoom else 0f, iosSpring(0.36f, 0.86f), speed) }
+    }
+
+    fun leave() {
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        uncovered = false
+        scope.launch {
+            shift.animateTo(shift.lowerBound ?: -2000f, tween(190))
+            latestGone()
+            // Also brings back a card that Android refused to clear.
+            delay(600L)
+            shift.animateTo(0f, iosSpring(0.36f, 0.9f))
+        }
+    }
     Box(
         Modifier
-            .graphicsLayer {
-                translationX = shift.value
-                alpha = (1f + shift.value / size.width.coerceAtLeast(1f)).coerceIn(0f, 1f)
-            }
+            .onSizeChanged { shift.updateBounds(-1.2f * it.width.coerceAtLeast(1), 60f) }
             .pointerInput(Unit) {
                 val tracker = VelocityTracker()
                 detectHorizontalDragGestures(
                     onDragStart = { tracker.resetTracking() },
                     onDragEnd = {
                         val speed = tracker.calculateVelocity().x
-                        val away = latestEnabled && shift.value + speed * 0.15f < -size.width * 0.4f
-                        scope.launch {
-                            if (away) {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                shift.animateTo(-size.width * 1.1f, tween(180))
-                                latestGone()
-                            }
-                            // Also brings back a card that Android refused to clear.
-                            if (away) delay(600L)
-                            shift.animateTo(0f, spring(dampingRatio = 0.75f, stiffness = 380f))
+                        val going = shift.value + speed * 0.15f
+                        when {
+                            latestClearable && going < -size.width * 0.72f -> leave()
+                            going < -latestRoom * 0.5f -> rest(true, speed)
+                            else -> rest(false, speed)
                         }
                     },
-                    onDragCancel = { scope.launch { shift.animateTo(0f, spring()) } }
+                    onDragCancel = { rest(false) }
                 ) { change, amount ->
                     tracker.addPosition(change.uptimeMillis, change.position)
                     change.consume()
                     // Pulls that lead nowhere meet resistance.
-                    val give = if (!latestEnabled || shift.value + amount > 0f) 0.25f else 1f
-                    scope.launch { shift.snapTo((shift.value + amount * give).coerceAtMost(40f)) }
+                    val past = shift.value + amount > 0f || (!latestClearable && shift.value < -latestRoom)
+                    scope.launch { shift.snapTo(shift.value + amount * (if (past) 0.25f else 1f)) }
                 }
             }
-    ) { content() }
+    ) {
+        Row(
+            Modifier.matchParentSize().graphicsLayer {
+                // Comes in behind the card's edge, and never lies under its glass.
+                translationX = (latestRoom + shift.value).coerceAtLeast(0f)
+                alpha = (-shift.value / latestRoom).coerceIn(0f, 1f) * (1f + (shift.value + latestRoom) / size.width.coerceAtLeast(1f)).coerceIn(0f, 1f)
+            },
+            horizontalArrangement = Arrangement.spacedBy(gap, Alignment.End)
+        ) {
+            SwipeButton("Options", Modifier.width(button).fillMaxHeight(), uncovered) {
+                rest(false)
+                onOptions()
+            }
+            if (clearable) SwipeButton("Clear", Modifier.width(button).fillMaxHeight(), uncovered) { leave() }
+        }
+        Box(
+            Modifier.graphicsLayer {
+                translationX = shift.value
+                // Only on its way out for good does the card fade.
+                alpha = (1f + (shift.value + latestRoom).coerceAtMost(0f) / size.width.coerceAtLeast(1f)).coerceIn(0f, 1f)
+            }
+        ) {
+            content()
+            if (uncovered) Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { rest(false) } })
+        }
+    }
+}
+
+@Composable
+private fun SwipeButton(label: String, modifier: Modifier, enabled: Boolean, onClick: () -> Unit) {
+    Box(modifier.glass(pt(Ios.CARD_CORNER), gel = false), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize().cardFilm().clickable(enabled = enabled, onClick = onClick), contentAlignment = Alignment.Center) {
+            Text(label, color = Color.White, fontSize = ptText(14f), fontWeight = FontWeight.Medium, maxLines = 1)
+        }
+    }
 }
 
 @Composable
 private fun NoticeCard(
-    notice: Notice, now: Long, previews: Boolean, more: Int, actions: Boolean,
+    notice: Notice, now: Long, previews: Boolean, count: Int, actions: Boolean,
     onTap: () -> Unit, onAction: (() -> Unit) -> Unit
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val latestTap by rememberUpdatedState(onTap)
-    val canOpenUp by rememberUpdatedState(actions && more == 0)
+    val canOpenUp by rememberUpdatedState(actions && count == 1)
     var large by remember { mutableStateOf(false) }
     val iconShape = ContinuousShape(pt(Ios.CARD_ICON * Ios.ICON_CORNER))
     val iconPlace = Modifier.size(pt(Ios.CARD_ICON)).clip(iconShape)
+    val shape = ContinuousShape(pt(Ios.CARD_CORNER))
     Box(
-        Modifier.fillMaxWidth().glass(pt(Ios.CARD_CORNER), gel = false).pointerInput(Unit) {
+        Modifier.fillMaxWidth().glass(pt(Ios.CARD_CORNER), gel = false).rim(shape).pointerInput(Unit) {
             detectTapGestures(
                 onLongPress = {
                     if (canOpenUp) {
@@ -373,44 +496,61 @@ private fun NoticeCard(
             )
         }
     ) {
-        // Text has to stay readable over any photo.
-        Box(Modifier.matchParentSize().background(Ios.cardShade))
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 13.dp)) {
+        Box(Modifier.matchParentSize().cardFilm())
+        Column(Modifier.padding(start = pt(Ios.CARD_INSET), end = pt(15f), top = pt(13.5f), bottom = pt(13.5f))) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                val icon = notice.icon
-                if (icon != null) {
-                    Image(icon, null, iconPlace, contentScale = ContentScale.Crop)
-                } else {
-                    Box(iconPlace.background(Color.White.copy(alpha = 0.2f)))
+                Box {
+                    val icon = notice.icon
+                    if (icon != null) {
+                        Image(icon, null, iconPlace, contentScale = ContentScale.Crop)
+                    } else {
+                        Box(iconPlace.background(Color.White.copy(alpha = 0.2f)))
+                    }
+                    if (count > 1) {
+                        // How many are stacked here, on the corner of the icon.
+                        Box(
+                            Modifier.align(Alignment.TopEnd).offset(x = pt(4.5f), y = -pt(4.5f)).height(pt(18f)).widthIn(min = pt(18f))
+                                .background(Color.White, CircleShape).padding(horizontal = pt(4f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                if (count > 99) "99+" else "$count", color = Color(0xFF6C6C70), fontSize = ptText(11.5f),
+                                lineHeight = ptText(14f), fontWeight = FontWeight.Medium, maxLines = 1
+                            )
+                        }
+                    }
                 }
-                Spacer(Modifier.width(11.dp))
+                Spacer(Modifier.width(pt(12f)))
+                val picture = notice.picture?.takeIf { previews }
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             if (previews) notice.title.ifBlank { notice.appName } else notice.appName,
-                            color = Color.White, fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold,
+                            color = Color.White, fontSize = ptText(15f), lineHeight = ptText(18f), fontWeight = FontWeight.SemiBold,
                             maxLines = if (large) 3 else 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
                         )
                         Spacer(Modifier.width(8.dp))
-                        Text(ago(now, notice.time), color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp)
-                    }
-                    val words = if (previews) notice.text else if (more > 0) "${more + 1} Notifications" else "Notification"
-                    if (words.isNotBlank()) {
                         Text(
-                            words, color = Color.White.copy(alpha = 0.92f), fontSize = 15.sp, lineHeight = 19.sp,
-                            maxLines = if (large) 14 else if (more > 0) 2 else 4, overflow = TextOverflow.Ellipsis
+                            ago(now, notice.time), color = Color.White.copy(alpha = 0.6f), fontSize = ptText(13f),
+                            lineHeight = ptText(18f), maxLines = 1
                         )
                     }
-                    if (more > 0 && previews) {
-                        Text("+$more more", color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp)
+                    Row {
+                        val words = if (previews) notice.text else if (count > 1) "$count Notifications" else "Notification"
+                        Text(
+                            words, color = Color.White.copy(alpha = 0.95f), fontSize = ptText(15f), lineHeight = ptText(18f),
+                            maxLines = if (large) 14 else if (count > 1) 2 else 4, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        // Under the time, in the bottom corner.
+                        if (picture != null) {
+                            Spacer(Modifier.width(pt(10f)))
+                            Image(
+                                picture, null, Modifier.align(Alignment.Bottom).padding(top = pt(2f)).size(pt(32f)).clip(ContinuousShape(pt(7f))),
+                                contentScale = ContentScale.Crop
+                            )
+                        }
                     }
-                }
-                val picture = notice.picture
-                if (picture != null && previews) {
-                    Spacer(Modifier.width(10.dp))
-                    Image(
-                        picture, null, iconPlace, contentScale = ContentScale.Crop
-                    )
                 }
             }
             if (large && actions) {

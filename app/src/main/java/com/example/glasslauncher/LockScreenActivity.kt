@@ -1,7 +1,5 @@
 package com.example.glasslauncher
 
-import android.os.SystemClock
-import androidx.compose.ui.layout.onSizeChanged
 import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -10,8 +8,10 @@ import android.content.IntentFilter
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.Settings
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -20,21 +20,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.FlashlightOn
-import androidx.compose.material.icons.rounded.PhotoCamera
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -49,11 +40,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -139,6 +129,8 @@ class LockScreenActivity : ComponentActivity() {
         wakes++
     }
 
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean = VolumeKeys.take(this, event) || super.dispatchKeyEvent(event)
+
     override fun onPause() {
         super.onPause()
         Front.set(this, false)
@@ -201,7 +193,6 @@ private fun LockFace(wakes: Int, onUnlock: (() -> Unit, () -> Unit) -> Unit, onC
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
-    val torch = rememberTorch()
     val topInset = rememberTopInset()
     // How far the screen has been lifted, as a share of its height.
     val lift = remember { Animatable(0f) }
@@ -243,44 +234,28 @@ private fun LockFace(wakes: Int, onUnlock: (() -> Unit, () -> Unit) -> Unit, onC
         LauncherState.wallpaper?.let {
             Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         }
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.14f)))
+        val shade = if (LauncherState.wallpaper == null) 0.3f else (0.5f * LauncherState.light - 0.08f).coerceIn(0f, 0.4f)
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = shade)))
         Box(
             Modifier.fillMaxSize().graphicsLayer {
-                translationY = -lift.value * size.height * 0.7f
-                alpha = (1f - 1.6f * lift.value).coerceIn(0f, 1f)
+                // The words leave with the finger, over a photo that stays where the Home Screen has it.
+                translationY = -lift.value * size.height
+                alpha = (1f - 1.2f * lift.value).coerceIn(0f, 1f)
             }
         ) {
             NoticeBoard(
-                topInset = topInset, bottomInset = 170.dp, locked = true, active = true, state = list,
+                topInset = topInset, bottomInset = pt(Ios.CORNER_UP + 60f), locked = true, active = true, state = list,
                 onOpen = { notice -> ask { PhoneFeed.open(context, notice) } }, onAction = { ask(it) }
             )
-            Column(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(bottom = 14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 46.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    CornerButton(Icons.Rounded.FlashlightOn, "Flashlight", torch.on) { torch.toggle() }
-                    CornerButton(Icons.Rounded.PhotoCamera, "Camera", false, onCamera)
-                }
-                Text(
-                    "Swipe up to open", color = Color.White.copy(alpha = 0.75f), fontSize = 14.sp,
-                    modifier = Modifier.padding(top = 14.dp)
-                )
+            CornerButtons(Modifier.align(Alignment.BottomCenter), onCamera)
+            Column(Modifier.align(Alignment.BottomCenter), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Swipe up to open", color = Color.White.copy(alpha = 0.8f), fontSize = ptText(14f), modifier = Modifier.padding(bottom = pt(9f)))
+                HomeBar()
             }
         }
-        IosStatusBar(topInset, onNotifications = { }, onControls = { }, showTime = false)
+        IosStatusBar(topInset, onNotifications = { }, onControls = { }, lead = StatusLead.Network, grabber = true)
         if (LauncherState.prefs.showIsland) {
             DynamicIsland(Modifier.align(Alignment.TopCenter).padding(top = ((topInset - 34.dp) / 2).coerceAtLeast(2.dp)), locked = true)
         }
-    }
-}
-
-@Composable
-private fun CornerButton(icon: ImageVector, label: String, on: Boolean, onClick: () -> Unit) {
-    GlassCard(27, Modifier.size(54.dp), Alignment.Center) {
-        Box(
-            Modifier.fillMaxSize().background(if (on) Color.White else Color.Black.copy(alpha = 0.18f)).clickable(onClick = onClick),
-            contentAlignment = Alignment.Center
-        ) { Icon(icon, label, Modifier.size(25.dp), if (on) Color.Black else Color.White) }
     }
 }

@@ -14,6 +14,7 @@ import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -45,7 +46,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.AndroidUiDispatcher
@@ -133,6 +133,7 @@ class EdgeService : AccessibilityService() {
     private var panel by mutableStateOf<EdgePanel?>(null)
     private var panelOpen by mutableStateOf(false)
     private val progress = Animatable(0f)
+    private val tug = Animatable(0f)
     private var blur = 0
 
     private var islandView: View? = null
@@ -299,8 +300,11 @@ class EdgeService : AccessibilityService() {
                         downY = event.rawY
                     }
                     if (pulling) {
-                        val shown = ((event.rawY - downY) / travel()).coerceIn(0f, 1.05f)
-                        scope.launch { progress.snapTo(shown) }
+                        val pulled = (event.rawY - downY) / travel()
+                        scope.launch {
+                            progress.snapTo(pulled.coerceIn(0f, 1f))
+                            tug.snapTo(tugFor(pulled))
+                        }
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (pulling) {
@@ -402,11 +406,15 @@ class EdgeService : AccessibilityService() {
             runCatching { windows.updateViewLayout(view, params) }
         }
         scope.launch {
-            val speed = LauncherState.prefs.animationSpeed
-            val move = if (open) iosFloat(0.42f, 0.84f, speed) else iosFloat(0.34f, 1f, speed)
-            progress.animateTo(if (open) 1f else 0f, move, velocity)
+            progress.animateTo(if (open) 1f else 0f, if (open) Motion.arrive() else Motion.leave(), velocity)
             if (!panelOpen) hide()
         }
+        scope.launch { tug.animateTo(0f, Motion.recoil()) }
+    }
+
+    /** Android's own power menu, which apps cannot open by themselves. */
+    fun showPowerMenu() {
+        runCatching { performGlobalAction(GLOBAL_ACTION_POWER_DIALOG) }
     }
 
     private fun hide() {
@@ -452,13 +460,7 @@ class EdgeService : AccessibilityService() {
                     LocalGlassPresence provides { progress.value }, LocalGlassModule provides true
                 ) {
                     Box(
-                        Modifier.fillMaxSize().graphicsLayer {
-                            val p = progress.value
-                            alpha = (p * 1.6f).coerceIn(0f, 1f)
-                            scaleX = 0.82f + 0.18f * p
-                            scaleY = 0.72f + 0.28f * p
-                            transformOrigin = TransformOrigin(0.85f, 0f)
-                        }
+                        Modifier.fillMaxSize().controlsArrival({ progress.value }, { tug.value })
                     ) {
                         ControlCenter(
                             apps = LauncherState.apps, topInset = topInset, visible = true,
@@ -468,9 +470,10 @@ class EdgeService : AccessibilityService() {
                             },
                             onClose = { close() },
                             onDrag = { amount ->
-                                scope.launch { progress.snapTo((progress.value + amount / pull).coerceIn(0f, 1.05f)) }
+                                scope.launch { progress.snapTo((progress.value + amount / pull).coerceIn(0f, 1f)) }
                             },
-                            onRelease = { speed -> settle(progress.value + speed / pull * 0.2f > 0.72f, speed / pull) }
+                            onRelease = { speed -> settle(progress.value + speed / pull * 0.2f > 0.72f, speed / pull) },
+                            tug = { tug.value }
                         )
                     }
                 }
@@ -487,19 +490,27 @@ class EdgeService : AccessibilityService() {
                         .background(Color.Black.copy(alpha = 0.18f))
                 ) {
                     NoticeBoard(
-                        topInset = topInset, bottomInset = 90.dp, locked = false, active = true, state = list,
+                        topInset = topInset, bottomInset = pt(Ios.CORNER_UP + 50f), locked = false, active = true, state = list,
                         onOpen = { notice ->
                             close()
                             PhoneFeed.open(this@EdgeService, notice)
                         },
                         onAction = { it() }
                     )
+                    CornerButtons(Modifier.align(Alignment.BottomCenter)) {
+                        close()
+                        open(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
+                    }
+                    HomeBar(Modifier.align(Alignment.BottomCenter))
                 }
                 null -> Unit
             }
-            if (panel != null) {
+            // Control Center has a status line of its own.
+            if (panel == EdgePanel.Notices) {
                 Box(Modifier.graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }) {
-                    IosStatusBar(topInset, onNotifications = { close() }, onControls = { close() })
+                    IosStatusBar(
+                        topInset, onNotifications = { close() }, onControls = { close() }, lead = StatusLead.Network, grabber = true
+                    )
                 }
             }
         }
@@ -557,8 +568,8 @@ class EdgeService : AccessibilityService() {
             snapshotFlow { islandOpen.value to islandCount.intValue }.collectLatest { (open, count) ->
                 // Shrinks only after the island has, and never cuts off the bubble beside it.
                 if (!open) delay(if (count == 2) 40L else 520L)
-                params.width = ((if (open) 380 else if (count == 2) 304 else 250) * density).toInt()
-                params.height = if (open) (300 * density).toInt() else barHeight() + (6 * density).toInt()
+                params.width = ((if (open) 404 else if (count == 2) 304 else 250) * density).toInt()
+                params.height = if (open) (330 * density).toInt() else barHeight() + (6 * density).toInt()
                 runCatching { windows.updateViewLayout(frame, params) }
             }
         }

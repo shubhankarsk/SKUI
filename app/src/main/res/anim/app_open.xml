@@ -1,9 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Waits while the icon grows, then fades the app in over it. -->
+<!-- Fades the app in over the icon that has already grown over most of the screen. -->
 <alpha xmlns:android="http://schemas.android.com/apk/res/android"
-    android:duration="160"
+    android:duration="120"
     android:fillBefore="true"
     android:fromAlpha="0"
     android:interpolator="@android:interpolator/linear"
-    android:startOffset="190"
     android:toAlpha="1" />

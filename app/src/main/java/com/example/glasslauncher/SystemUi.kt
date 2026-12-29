@@ -16,6 +16,11 @@ import android.os.Build
 import android.provider.Settings
 import android.telephony.TelephonyManager
 import android.text.format.DateFormat
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -29,6 +34,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
@@ -36,11 +42,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AirplanemodeActive
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.ScreenLockRotation
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -57,10 +64,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -166,14 +175,93 @@ internal fun rememberConnectivity(everyMillis: Long, active: Boolean = true): Co
     return state
 }
 
+/** What stands to the left of the island. The lock screen has the time in large type, so the network goes there. */
+enum class StatusLead { Time, Network }
+
+/** The mobile network's name, as the phone reports it, or nothing without a SIM. */
+@Composable
+internal fun rememberNetworkName(): String {
+    val context = LocalContext.current
+    return remember {
+        runCatching { context.getSystemService(TelephonyManager::class.java).networkOperatorName }.getOrNull().orEmpty().trim()
+    }
+}
+
+@Composable
+internal fun SignalBars(bars: Int) {
+    Canvas(Modifier.width(18.dp).height(12.dp).semantics { contentDescription = "Signal $bars of 4" }) {
+        val bar = size.width / 5.5f
+        repeat(4) { index ->
+            val tall = size.height * (0.4f + 0.2f * index)
+            drawRoundRect(
+                Color.White.copy(alpha = if (index < bars) 1f else 0.35f),
+                topLeft = Offset(index * bar * 1.5f, size.height - tall),
+                size = Size(bar, tall),
+                cornerRadius = CornerRadius(bar / 3f)
+            )
+        }
+    }
+}
+
+/** The line along the top of Control Center: network on the left, rotation lock and battery on the right. */
+@Composable
+internal fun ControlStatus(rotationLocked: Boolean, modifier: Modifier = Modifier) {
+    val battery = rememberBattery()
+    val connection = rememberConnectivity(2000L)
+    val network = rememberNetworkName()
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        if (connection.airplane) {
+            Icon(Icons.Rounded.AirplanemodeActive, "Airplane mode", Modifier.size(17.dp), Color.White)
+        } else {
+            SignalBars(connection.bars)
+            if (network.isNotEmpty()) {
+                Spacer(Modifier.width(5.dp))
+                Text(network, color = Color.White, fontSize = ptText(15f), fontWeight = FontWeight.SemiBold, maxLines = 1)
+            }
+        }
+        if (connection.wifi) {
+            Spacer(Modifier.width(5.dp))
+            Icon(Icons.Rounded.Wifi, "Wi-Fi", Modifier.size(18.dp), Color.White)
+        }
+        Spacer(Modifier.weight(1f))
+        if (rotationLocked) {
+            Icon(Icons.Rounded.ScreenLockRotation, "Rotation locked", Modifier.size(15.dp), Color.White)
+            Spacer(Modifier.width(5.dp))
+        }
+        Text("${battery.level}%", color = Color.White, fontSize = ptText(15f), fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Spacer(Modifier.width(5.dp))
+        Canvas(Modifier.width(28.dp).height(13.dp)) {
+            val body = size.width - 3.dp.toPx()
+            val line = 1.dp.toPx()
+            val inset = 2.dp.toPx()
+            drawRoundRect(
+                Color.White.copy(alpha = 0.45f), Offset(line / 2f, line / 2f), Size(body - line, size.height - line),
+                CornerRadius(4.dp.toPx()), style = Stroke(line)
+            )
+            drawRoundRect(
+                if (battery.charging) Green else if (battery.level <= 20) Color(0xFFFF453A) else Color.White,
+                Offset(inset, inset), Size((body - inset * 2f) * battery.level / 100f, size.height - inset * 2f),
+                CornerRadius(2.5.dp.toPx())
+            )
+            drawRoundRect(
+                Color.White.copy(alpha = 0.5f), Offset(body + 1.dp.toPx(), size.height * 0.33f),
+                Size(2.dp.toPx(), size.height * 0.34f), CornerRadius(1.dp.toPx())
+            )
+        }
+    }
+}
+
 /**
  * Clock on the left; signal, Wi-Fi and battery on the right, all from live system values. Tapping the
- * left side opens notifications and the right side opens Control Center.
+ * left side opens notifications and the right side opens Control Center. The [grabber] is the short line
+ * that marks where Control Center can be pulled from.
  */
 @Composable
 fun IosStatusBar(
-    height: Dp, onNotifications: () -> Unit, onControls: () -> Unit, modifier: Modifier = Modifier, showTime: Boolean = true
+    height: Dp, onNotifications: () -> Unit, onControls: () -> Unit, modifier: Modifier = Modifier,
+    lead: StatusLead = StatusLead.Time, grabber: Boolean = false
 ) {
+    val network = rememberNetworkName()
     val context = LocalContext.current
     val battery = rememberBattery()
     val connection = rememberConnectivity(4000L)
@@ -191,14 +279,26 @@ fun IosStatusBar(
             .pointerInput(Unit) {
                 detectTapGestures { if (it.x < size.width / 2) latestNotifications() else latestControls() }
             }
-            .padding(end = pt(26f)),
+            .drawBehind {
+                if (!grabber) return@drawBehind
+                val unit = size.width / Ios.SCREEN
+                val wide = 55f * unit
+                drawRoundRect(
+                    Color.White.copy(alpha = 0.5f), Offset(size.width - 46f * unit - wide, size.height + 1f * unit),
+                    Size(wide, 2.6f * unit), CornerRadius(1.3f * unit)
+                )
+            }
+            .padding(end = pt(35.7f)),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // The lock screen already shows the time in large type.
         // Centred between the edge and an island at rest, on the island's own middle line.
-        Box(Modifier.width(pt((Ios.SCREEN - 126f) / 2f)), contentAlignment = Alignment.Center) {
-            if (showTime) {
-                Text(time, color = Color.White, fontSize = ptText(17f), fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Box(Modifier.width(pt(147f)), contentAlignment = Alignment.Center) {
+            AnimatedContent(lead, transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(110)) }, label = "lead") { now ->
+                val shown = if (now == StatusLead.Time) time else network
+                Text(
+                    shown, color = Color.White, fontSize = ptText(if (now == StatusLead.Time) 17f else 15f),
+                    fontWeight = FontWeight.SemiBold, maxLines = 1
+                )
             }
         }
         Spacer(Modifier.weight(1f))
@@ -207,18 +307,7 @@ fun IosStatusBar(
         if (roomy && connection.airplane) {
             Icon(Icons.Rounded.AirplanemodeActive, "Airplane mode", Modifier.size(17.dp), Color.White)
         } else if (roomy) {
-            Canvas(Modifier.width(18.dp).height(12.dp).semantics { contentDescription = "Signal ${connection.bars} of 4" }) {
-                val bar = size.width / 5.5f
-                repeat(4) { index ->
-                    val tall = size.height * (0.4f + 0.2f * index)
-                    drawRoundRect(
-                        Color.White.copy(alpha = if (index < connection.bars) 1f else 0.35f),
-                        topLeft = Offset(index * bar * 1.5f, size.height - tall),
-                        size = Size(bar, tall),
-                        cornerRadius = CornerRadius(bar / 3f)
-                    )
-                }
-            }
+            SignalBars(connection.bars)
         }
         if (roomy && connection.wifi) {
             Spacer(Modifier.width(5.dp))
@@ -281,6 +370,11 @@ fun rememberMinute(): Long {
     }
     return minute
 }
+
+/** How far the Dock stays off the bottom: as on an iPhone, or above Android's own buttons. */
+@Composable
+fun rememberDockGap(): Dp =
+    maxOf(WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(), pt(Ios.DOCK_BOTTOM))
 
 /** The status bar's full height even while SKUI hides it, so nothing jumps when it comes and goes. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -351,15 +445,18 @@ fun rememberTorch(): Torch {
 }
 
 @Composable
-internal fun MediaControls(audio: AudioManager, playing: Boolean, iconSize: Dp) {
+internal fun MediaControls(
+    audio: AudioManager, playing: Boolean, iconSize: Dp, spread: Arrangement.Horizontal = Arrangement.SpaceEvenly
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceEvenly,
+        horizontalArrangement = spread,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        MediaButton(Icons.Rounded.SkipPrevious, "Previous", iconSize) { PhoneFeed.previous(audio) }
+        // iOS draws both as double triangles, a little smaller than the play button.
+        MediaButton(Icons.Rounded.FastRewind, "Previous", iconSize) { PhoneFeed.previous(audio) }
         PlayButton(audio, playing, iconSize)
-        MediaButton(Icons.Rounded.SkipNext, "Next", iconSize) { PhoneFeed.next(audio) }
+        MediaButton(Icons.Rounded.FastForward, "Next", iconSize) { PhoneFeed.next(audio) }
     }
 }
 
