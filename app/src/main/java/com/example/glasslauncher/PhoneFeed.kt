@@ -165,8 +165,7 @@ private val recorders = setOf("com.samsung.android.app.smartcapture", "com.samsu
 
 /** Kinds of permanent notification worth showing, much as iOS shows Live Activities. */
 private val liveKinds = setOf(
-    Notification.CATEGORY_CALL, Notification.CATEGORY_ALARM, Notification.CATEGORY_NAVIGATION,
-    Notification.CATEGORY_PROGRESS, Notification.CATEGORY_REMINDER
+    Notification.CATEGORY_CALL, Notification.CATEGORY_NAVIGATION, Notification.CATEGORY_PROGRESS
 )
 
 /** Android binds this while "Notification access" is on for SKUI, and that also keeps SKUI running. */
@@ -334,8 +333,9 @@ class SkuiNotificationService : NotificationListenerService() {
         val kind = when {
             note.category == Notification.CATEGORY_CALL -> LiveKind.Call
             note.category == Notification.CATEGORY_NAVIGATION -> LiveKind.Route
-            ticking || note.category == Notification.CATEGORY_ALARM -> LiveKind.Timer
-            known || note.category in liveKinds -> LiveKind.Progress
+            // Only a clock app's own timer counts as a timer, and those were read above. An upcoming alarm is not one.
+            packageName in clockApps || note.category == Notification.CATEGORY_ALARM -> return null
+            ticking || known || note.category in liveKinds -> LiveKind.Progress
             else -> return null
         }
         fun button(name: String): PendingIntent? = runCatching { extras.getParcelable<PendingIntent>(name) }.getOrNull()

@@ -1,17 +1,13 @@
 package com.example.glasslauncher
 
-import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import android.hardware.camera2.CameraManager
-import android.hardware.camera2.CameraCharacteristics
 import android.annotation.SuppressLint
 import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -26,12 +22,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -48,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -281,7 +282,11 @@ fun rememberTopInset(): Dp =
     maxOf(WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding(), 36.dp)
 
 /** The flashlight, which can also be switched from outside SKUI. */
-class Torch(val on: Boolean, val toggle: () -> Unit)
+class Torch(
+    val on: Boolean, val toggle: () -> Unit,
+    /** How many strengths the lamp has; 1 when it can only be on or off. */
+    val levels: Int = 1, val level: Int = 1, val dim: (Int) -> Unit = {}
+)
 
 @Composable
 fun rememberTorch(): Torch {
@@ -289,6 +294,8 @@ fun rememberTorch(): Torch {
     val cameras = remember { context.getSystemService(CameraManager::class.java) }
     var camera by remember { mutableStateOf<String?>(null) }
     var on by remember { mutableStateOf(false) }
+    var levels by remember { mutableIntStateOf(1) }
+    var level by remember { mutableIntStateOf(1) }
     // Asking the camera service is slow, so it happens in the background before it is needed.
     LaunchedEffect(Unit) {
         camera = withContext(Dispatchers.IO) {
@@ -300,6 +307,15 @@ fun rememberTorch(): Torch {
                 }
             }.getOrNull()
         }
+        val mine = camera
+        if (mine != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            levels = withContext(Dispatchers.IO) {
+                runCatching {
+                    cameras.getCameraCharacteristics(mine).get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL)
+                }.getOrNull() ?: 1
+            }
+            level = runCatching { cameras.getTorchStrengthLevel(mine) }.getOrDefault(1)
+        }
     }
     DisposableEffect(camera) {
         val mine = camera
@@ -307,11 +323,24 @@ fun rememberTorch(): Torch {
             override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
                 if (cameraId == mine) on = enabled
             }
+
+            override fun onTorchStrengthLevelChanged(cameraId: String, newStrengthLevel: Int) {
+                if (cameraId == mine) level = newStrengthLevel
+            }
         }
         if (mine != null) cameras.registerTorchCallback(callback, null)
         onDispose { if (mine != null) cameras.unregisterTorchCallback(callback) }
     }
-    return Torch(on) { camera?.let { runCatching { cameras.setTorchMode(it, !on) } } }
+    return Torch(
+        on, { camera?.let { runCatching { cameras.setTorchMode(it, !on) } } }, levels, level,
+        dim = { wanted ->
+            val mine = camera
+            if (mine != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                level = wanted
+                runCatching { cameras.turnOnTorchWithStrengthLevel(mine, wanted.coerceIn(1, levels)) }
+            }
+        }
+    )
 }
 
 @Composable

@@ -987,6 +987,13 @@ private fun rememberControls(visible: Boolean, onClose: () -> Unit): Controls {
                 "assistant" -> context.openSiri()
                 "feed" -> context.openSkuiSettings(SettingsPage.Notices)
                 "skui" -> context.openSkuiSettings()
+                // As on iOS 27, a timer is set in the island, not in the clock app.
+                "timer" -> if (IslandTimer.fits()) {
+                    onClose()
+                    IslandTimer.open()
+                } else {
+                    context.openControl(id)
+                }
                 else -> context.openControl(id)
             }
         }

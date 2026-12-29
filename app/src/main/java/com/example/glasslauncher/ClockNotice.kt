@@ -17,7 +17,7 @@ class ClockFace(val stopwatch: Boolean, val countsDown: Boolean, val base: Long,
 /** What was found inside a notification's own drawing. */
 private class Drawn(val base: Long?, val countsDown: Boolean, val shown: Long?)
 
-private val clockApps = setOf(
+internal val clockApps = setOf(
     "com.sec.android.app.clockpackage", "com.google.android.deskclock", "com.android.deskclock",
     "com.oneplus.deskclock", "com.coloros.alarmclock"
 )
@@ -44,14 +44,17 @@ fun faceOf(
 ): ClockFace? {
     if (base == null && shown == null) return null
     val down = !stopwatch || viewCountsDown || (base != null && base > elapsed + 1500L)
-    val told = if (base == null) null else (if (down) base - elapsed else elapsed - base).coerceAtLeast(0L)
+    // A clock left lying around at zero, or never started, is not a timer.
+    if (base != null && base <= 0L && (shown ?: 0L) == 0L) return null
+    val told = if (base == null || base <= 0L) null else (if (down) base - elapsed else elapsed - base).coerceAtLeast(0L)
     val paused = when {
         buttons.any { pausedWords.containsMatchIn(it) } -> true
         buttons.any { runningWords.containsMatchIn(it) } -> false
         else -> told != null && shown != null && abs(shown - told) > 2500L
     }
-    if (paused) return ClockFace(stopwatch, down, 0L, shown ?: told)
+    if (paused) return (shown ?: told)?.takeIf { it > 0L }?.let { ClockFace(stopwatch, down, 0L, it) }
     val value = told ?: shown ?: return null
+    if (value == 0L && down) return null
     return ClockFace(stopwatch, down, if (down) wall + value else wall - value, null)
 }
 

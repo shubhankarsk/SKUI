@@ -1,5 +1,6 @@
 package com.example.glasslauncher
 
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -42,10 +43,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BatteryAlert
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.Headphones
@@ -62,7 +65,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,6 +77,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlurEffect
@@ -96,12 +102,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
 private val Green = Color(0xFF30D158)
 private val Orange = Color(0xFFFF9F0A)
 private val Red = Color(0xFFFF453A)
 private val Blue = Color(0xFF0A84FF)
+
+/** How long a finished timer may keep ringing in the island. */
+private const val TIMER_LINGERS = 60000L
 
 /** Digits of one width, so a running time does not shiver. */
 private val evenDigits = TextStyle(fontFeatureSettings = "tnum")
@@ -123,6 +133,10 @@ class LiveInfo(
     val frozen: Long? = null,
     val stopwatch: Boolean = false
 ) {
+    /** Whether a countdown reached zero long enough ago to be forgotten. */
+    fun over(now: Long): Boolean =
+        kind == LiveKind.Timer && countsDown && frozen == null && base > 0L && now >= base + TIMER_LINGERS
+
     fun clockAt(now: Long): String? = when {
         frozen != null -> clock(frozen)
         base <= 0L -> null
@@ -131,7 +145,7 @@ class LiveInfo(
 }
 
 /** In the order the island prefers them. */
-enum class LiveKind { Siri, Call, Timer, Route, Music, Progress, Torch, Record }
+enum class LiveKind { SetTimer, Siri, Call, Timer, Route, Music, Progress, Torch, Record }
 
 /** Something in the island: a notification, the music, or the flashlight. */
 private class Live(val kind: LiveKind, val id: String, val notice: Notice? = null, val media: Media? = null)
@@ -160,6 +174,13 @@ private fun rememberPulse(battery: Battery): Pulse? {
         }
         wasCharging = battery.charging
     }
+    var wasLevel by remember { mutableIntStateOf(-1) }
+    LaunchedEffect(battery.level, battery.known) {
+        if (!battery.known) return@LaunchedEffect
+        val crossed = listOf(20, 10, 5).any { wasLevel > it && battery.level <= it }
+        if (crossed && !battery.charging) pulse = Pulse(Icons.Rounded.BatteryAlert, Red, "Battery", "${battery.level}%")
+        wasLevel = battery.level
+    }
     DisposableEffect(Unit) {
         val since = System.currentTimeMillis()
         val ringer = object : BroadcastReceiver() {
@@ -173,6 +194,17 @@ private fun rememberPulse(battery: Battery): Pulse? {
                 }
             }
         }
+        val manager = context.getSystemService(NotificationManager::class.java)
+        var quiet = manager.currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL
+        val focus = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: Intent) {
+                val on = manager.currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL
+                if (on == quiet) return
+                quiet = on
+                pulse = Pulse(Icons.Rounded.DarkMode, Color(0xFF8E8CFF), "Focus", if (on) "On" else "Off")
+            }
+        }
+        context.registerReceiver(focus, IntentFilter(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED))
         val wearable = setOf(
             AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
             AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET
@@ -188,6 +220,7 @@ private fun rememberPulse(battery: Battery): Pulse? {
         audio.registerAudioDeviceCallback(devices, null)
         onDispose {
             context.unregisterReceiver(ringer)
+            context.unregisterReceiver(focus)
             audio.unregisterAudioDeviceCallback(devices)
         }
     }
@@ -255,12 +288,36 @@ fun DynamicIsland(
             musicLingers = false
         }
     }
+    val setting = IslandTimer.setting && !locked
+    var wasSetting by remember { mutableStateOf(false) }
+    LaunchedEffect(setting) {
+        if (setting) expanded = true else if (wasSetting) expanded = false
+        wasSetting = setting
+    }
+    // However the island is folded away, setting a timer ends with it.
+    var wasOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(expanded) {
+        if (wasOpen && !expanded) IslandTimer.close()
+        wasOpen = expanded
+    }
     val siri = SiriState.on
     LaunchedEffect(siri) { if (siri) expanded = false }
+    // A timer that rang and was left alone does not stay at 0:00.
+    var checked by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val nextEnd = PhoneFeed.notices.mapNotNull { it.live }.filter { it.kind == LiveKind.Timer && it.countsDown && it.frozen == null }
+        .map { it.base + TIMER_LINGERS }.filter { it > checked }.minOrNull()
+    LaunchedEffect(nextEnd) {
+        checked = System.currentTimeMillis()
+        if (nextEnd != null) {
+            delay((nextEnd - System.currentTimeMillis()).coerceAtLeast(0L) + 20L)
+            checked = System.currentTimeMillis()
+        }
+    }
     val lives = buildList {
+        if (setting) add(LiveKind.SetTimer to Live(LiveKind.SetTimer, "set timer"))
         if (siri) add(LiveKind.Siri to Live(LiveKind.Siri, "siri"))
         PhoneFeed.notices.forEach { notice ->
-            notice.live?.let { add(it.kind to Live(it.kind, notice.key, notice = notice)) }
+            notice.live?.takeUnless { it.over(checked) }?.let { add(it.kind to Live(it.kind, notice.key, notice = notice)) }
         }
         if (media != null && (media.playing || musicLingers)) {
             add(LiveKind.Music to Live(LiveKind.Music, "music " + media.title, media = media))
@@ -275,9 +332,9 @@ fun DynamicIsland(
     val count = if (second != null && pulse == null) 2 else if (active) 1 else 0
     LaunchedEffect(count) { onActive(count) }
     LaunchedEffect(first == null) { if (first == null) expanded = false }
-    LaunchedEffect(expanded) {
+    LaunchedEffect(expanded, setting, IslandTimer.step, torch.level) {
         if (expanded) {
-            delay(8000L)
+            delay(if (setting) 20000L else 8000L)
             expanded = false
         }
     }
@@ -285,7 +342,7 @@ fun DynamicIsland(
 
     val shown by rememberUpdatedState(first)
     val hasSecond by rememberUpdatedState(second != null)
-    val openedUp = expanded && first != null && first.kind != LiveKind.Siri && pulse == null
+    val openedUp = expanded && first != null && first.kind != LiveKind.Siri && (pulse == null || setting)
     val morph = if (openedUp) islandOpens else islandCloses
     val corner by animateFloatAsState(if (openedUp) 42f else 18f, morph, label = "corner")
     // The island swells a little under a finger, before anything opens.
@@ -329,6 +386,7 @@ fun DynamicIsland(
                                 launchBixby(context)
                                 return@detectTapGestures
                             }
+                            if (now.kind == LiveKind.SetTimer) return@detectTapGestures
                             if (!expanded) {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 expanded = true
@@ -361,7 +419,7 @@ fun DynamicIsland(
             glow = first?.kind == LiveKind.Siri && pulse == null
         ) {
             val state = when {
-                pulse != null -> pulse
+                pulse != null && !setting -> pulse
                 openedUp -> "open " + first?.id
                 else -> first?.id ?: "rest"
             }
@@ -427,24 +485,20 @@ fun DynamicIsland(
     }
 }
 
-/** The body of the island: smoked Liquid Glass, darkest around the camera, or plain black. */
+/** The body of the island: solid black. Opened up, its lower edge clears into Liquid Glass, if that is wanted. */
 @Composable
 private fun IslandBody(corner: Float, large: Boolean, modifier: Modifier, glow: Boolean = false, content: @Composable () -> Unit) {
-    // Over other apps Samsung's own chips sit right behind the island, so there it is solid.
-    val glass = LauncherState.prefs.islandGlass && !LocalGlassPlain.current
     val lit by animateFloatAsState(if (glow) 1f else 0f, tween(320), label = "glow")
+    val clear = animateFloatAsState(if (large && LauncherState.prefs.islandGlass) 1f else 0f, tween(260), label = "clear")
     val shape = RoundedCornerShape(corner.dp)
-    val skin = if (glass) Modifier.glass(corner.dp) else Modifier.clip(shape).background(Color.Black)
-    val smoke = when {
-        !glass -> Modifier
-        large -> Modifier.background(
-            Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.78f), Color.Black.copy(alpha = 0.5f)))
-        )
-        else -> Modifier.background(
-            Brush.horizontalGradient(
-                listOf(
-                    Color.Black.copy(alpha = 0.42f), Color.Black.copy(alpha = 0.9f), Color.Black.copy(alpha = 0.42f)
-                )
+    // Other apps cannot be blurred behind the island, so there the edge clears less, to keep words readable.
+    val thin = if (LocalGlassPlain.current) 0.16f else 0.5f
+    val glassy by remember { derivedStateOf { clear.value > 0.01f } }
+    val skin = if (glassy) Modifier.glass(corner.dp) else Modifier.clip(shape)
+    val smoke = Modifier.drawBehind {
+        drawRect(
+            Brush.verticalGradient(
+                0f to Color.Black, 0.58f to Color.Black, 1f to Color.Black.copy(alpha = 1f - thin * clear.value)
             )
         )
     }
@@ -492,6 +546,7 @@ private fun Leading(live: Live) {
     val progress = notice?.live?.progress
     when (live.kind) {
         LiveKind.Siri -> TurningOrb(23.dp)
+        LiveKind.SetTimer -> Icon(Icons.Rounded.Timer, "Timer", Modifier.size(19.dp), Orange)
         LiveKind.Record -> Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
             Box(Modifier.size(11.dp).background(Red, CircleShape))
         }
@@ -518,6 +573,7 @@ private fun SmallIsland(live: Live, paired: Boolean) {
         LiveKind.Record -> info?.clockAt(now) ?: "Rec"
         LiveKind.Route -> live.notice?.title.orEmpty()
         LiveKind.Torch -> "On"
+        LiveKind.Progress -> info?.clockAt(now).orEmpty()
         else -> ""
     }
     // Longer times and street names need more room beside the camera.
@@ -534,7 +590,9 @@ private fun SmallIsland(live: Live, paired: Boolean) {
         Leading(live)
         when (live.kind) {
             LiveKind.Music -> SoundBars(live.media?.playing == true, Orange, Modifier.width(19.dp).height(15.dp))
-            LiveKind.Progress -> info?.progress?.let { ProgressRing(it) }
+            LiveKind.Progress -> if (info?.progress != null) ProgressRing(info.progress) else {
+                Text(words, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, style = evenDigits)
+            }
             else -> Text(
                 words, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = evenDigits,
@@ -571,6 +629,10 @@ private fun OpenIsland(live: Live, audio: AudioManager, torch: Torch, locked: Bo
         Modifier.width(348.dp).padding(start = 20.dp, end = 20.dp, top = 40.dp, bottom = 18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (live.kind == LiveKind.SetTimer) {
+            TimerSetter()
+            return@Column
+        }
         if (live.kind == LiveKind.Music) {
             val media = live.media ?: return@Column
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -592,6 +654,14 @@ private fun OpenIsland(live: Live, audio: AudioManager, torch: Torch, locked: Bo
                     modifier = Modifier.weight(1f).padding(start = 12.dp)
                 )
                 Chip("Turn Off", Color.White.copy(alpha = 0.2f)) { torch.toggle() }
+            }
+            // Brightness, on phones whose flashlight can be dimmed.
+            if (torch.levels > 1) {
+                val steps = torch.levels.coerceAtMost(30)
+                val step = ((torch.level - 1f) / (torch.levels - 1) * (steps - 1)).roundToInt()
+                StepSlider(steps, step, Color.White, "Flashlight brightness") {
+                    torch.dim(1 + (it.toFloat() / (steps - 1) * (torch.levels - 1)).roundToInt())
+                }
             }
             return@Column
         }

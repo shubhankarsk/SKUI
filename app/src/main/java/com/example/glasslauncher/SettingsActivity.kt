@@ -458,7 +458,7 @@ private fun SettingsScreen(onPickWallpaper: () -> Unit, onSetDefault: () -> Unit
                             LauncherState.update(prefs.copy(showIsland = it))
                         }
                         Line(colors)
-                        SwitchRow(colors, "Liquid Glass Island", prefs.islandGlass) {
+                        SwitchRow(colors, "Clear Lower Edge", prefs.islandGlass) {
                             LauncherState.update(prefs.copy(islandGlass = it))
                         }
                         Line(colors)
@@ -468,8 +468,9 @@ private fun SettingsScreen(onPickWallpaper: () -> Unit, onSetDefault: () -> Unit
                     }
                     Footer(
                         colors,
-                        "The island shows music, calls, timers, directions, downloads, the flashlight, charging, headphones and " +
-                            "the ring switch. Tap it to open it, tap again to go to the app, and swipe it sideways to put it away. " +
+                        "The island shows Siri, calls, timers, directions, music, downloads, the flashlight, recording, charging, " +
+                            "low battery, headphones, Focus and the ring switch. It is black, and when it opens its lower edge clears " +
+                            "into glass. Tap Timer in the quick panel to set one right in the island. Tap it to open it, tap again to go to the app, and swipe it sideways to put it away. " +
                             "In other apps it needs step 4 under Notifications & Lock Screen."
                     )
                 }
