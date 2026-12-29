@@ -1,0 +1,506 @@
+package com.example.glasslauncher
+
+import android.app.role.RoleManager
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.BlurOn
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.Wallpaper
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
+
+private enum class SettingsPage(val title: String) {
+    Root("Settings"),
+    Wallpaper("Wallpaper"),
+    Glass("Liquid Glass"),
+    Icons("App Icons"),
+    Home("Home Screen"),
+    Clock("World Clock"),
+    StatusBar("Status Bar & Island"),
+    Motion("Motion")
+}
+
+private val clockZones = listOf(
+    "Asia/Kolkata", "Asia/Dubai", "Asia/Singapore", "Asia/Tokyo", "Australia/Sydney", "Europe/London",
+    "Europe/Brussels", "Europe/Paris", "Europe/Moscow", "America/New_York", "America/Chicago",
+    "America/Los_Angeles"
+)
+
+private val tintChoices = listOf(
+    0xFF64D2FF, 0xFF00E5FF, 0xFF30D158, 0xFFFFD60A, 0xFFFF9F0A, 0xFFFF453A, 0xFFBF5AF2, 0xFFFFFFFF
+).map { it.toInt() }
+
+fun zoneCity(zone: String): String = when (zone) {
+    "Asia/Kolkata" -> "Mumbai"
+    else -> zone.substringAfterLast('/').replace('_', ' ')
+}
+
+class SettingsActivity : ComponentActivity() {
+
+    private val wallpaperPicker = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? -> if (uri != null) LauncherState.importWallpaper(this, uri) }
+
+    private val roleRequest = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        LauncherState.init(this)
+        setContent {
+            SettingsScreen(
+                onPickWallpaper = { wallpaperPicker.launch("image/*") },
+                onSetDefault = { requestHomeRole() },
+                onReplay = {
+                    LauncherState.replayPending = true
+                    startActivity(
+                        Intent(this, MainActivity::class.java)
+                            .setAction(Intent.ACTION_MAIN)
+                            .addCategory(Intent.CATEGORY_HOME)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }
+            )
+        }
+    }
+
+    private fun requestHomeRole() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val roles = getSystemService(RoleManager::class.java)
+            if (roles.isRoleAvailable(RoleManager.ROLE_HOME) && !roles.isRoleHeld(RoleManager.ROLE_HOME)) {
+                roleRequest.launch(roles.createRequestRoleIntent(RoleManager.ROLE_HOME))
+                return
+            }
+        }
+        runCatching { startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
+    }
+}
+
+/** iOS grouped-list colours for the phone's current light or dark mode. */
+private class Palette(dark: Boolean) {
+    val page = if (dark) Color.Black else Color(0xFFF2F2F7)
+    val group = if (dark) Color(0xFF1C1C1E) else Color.White
+    val text = if (dark) Color.White else Color.Black
+    val secondary = Color(0xFF8E8E93)
+    val line = if (dark) Color(0xFF38383A) else Color(0xFFD1D1D6)
+    val link = if (dark) Color(0xFF0A84FF) else Color(0xFF007AFF)
+    val danger = Color(0xFFFF453A)
+}
+
+@Composable
+private fun SettingsScreen(onPickWallpaper: () -> Unit, onSetDefault: () -> Unit, onReplay: () -> Unit) {
+    val colors = Palette(isSystemInDarkTheme())
+    val prefs = LauncherState.prefs
+    var page by remember { mutableStateOf(SettingsPage.Root) }
+
+    BackHandler(enabled = page != SettingsPage.Root) { page = SettingsPage.Root }
+
+    AnimatedContent(
+        targetState = page,
+        transitionSpec = {
+            if (targetState != SettingsPage.Root) {
+                slideInHorizontally(tween(320)) { it } togetherWith slideOutHorizontally(tween(320)) { -it / 3 }
+            } else {
+                slideInHorizontally(tween(320)) { -it / 3 } togetherWith slideOutHorizontally(tween(320)) { it }
+            }
+        },
+        label = "settings_page",
+        modifier = Modifier.fillMaxSize().background(colors.page)
+    ) { shown ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.page)
+                .statusBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp)
+        ) {
+            if (shown == SettingsPage.Root) {
+                Spacer(Modifier.height(44.dp))
+            } else {
+                Text(
+                    "‹  Settings",
+                    color = colors.link,
+                    fontSize = 17.sp,
+                    modifier = Modifier
+                        .clickable { page = SettingsPage.Root }
+                        .padding(vertical = 11.dp)
+                )
+            }
+            Text(shown.title, color = colors.text, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(12.dp))
+
+            when (shown) {
+                SettingsPage.Root -> {
+                    Group(colors) {
+                        NavRow(colors, "Wallpaper", Icons.Rounded.Wallpaper, Color(0xFF32ADE6)) { page = SettingsPage.Wallpaper }
+                        Line(colors)
+                        NavRow(colors, "Liquid Glass", Icons.Rounded.BlurOn, Color(0xFF5E5CE6)) { page = SettingsPage.Glass }
+                        Line(colors)
+                        NavRow(colors, "App Icons", Icons.Rounded.Apps, Color(0xFFFF9F0A)) { page = SettingsPage.Icons }
+                        Line(colors)
+                        NavRow(colors, "Home Screen", Icons.Rounded.GridView, Color(0xFF0A84FF)) { page = SettingsPage.Home }
+                    }
+                    Group(colors) {
+                        NavRow(colors, "World Clock", Icons.Rounded.Schedule, Color(0xFF48484A)) { page = SettingsPage.Clock }
+                        Line(colors)
+                        NavRow(colors, "Status Bar & Island", Icons.Rounded.Smartphone, Color(0xFF30B0C7)) { page = SettingsPage.StatusBar }
+                        Line(colors)
+                        NavRow(colors, "Motion", Icons.Rounded.PlayArrow, Color(0xFF34C759)) { page = SettingsPage.Motion }
+                    }
+                    Group(colors) {
+                        NavRow(colors, "Default Home App", Icons.Rounded.Home, Color(0xFF8E8E93), onSetDefault)
+                    }
+                }
+
+                SettingsPage.Wallpaper -> {
+                    val wallpaper = LauncherState.wallpaper
+                    if (wallpaper != null) {
+                        Image(
+                            bitmap = wallpaper,
+                            contentDescription = "Current wallpaper",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .width(150.dp)
+                                .height(320.dp)
+                                .clip(RoundedCornerShape(24.dp))
+                        )
+                        Spacer(Modifier.height(20.dp))
+                    }
+                    Group(colors) {
+                        ActionRow("Choose Photo", colors.link, onPickWallpaper)
+                        if (wallpaper != null) {
+                            Line(colors)
+                            ActionRow("Use Phone Wallpaper", colors.danger) { LauncherState.resetWallpaper() }
+                        }
+                    }
+                    Footer(
+                        colors,
+                        "Choose a photo here to get true frosted glass. Android does not let apps read the " +
+                            "phone's own wallpaper, so glass over it can only be translucent."
+                    )
+                    Group(colors) {
+                        SliderRow(colors, "Dim", "${(prefs.wallpaperDim * 100).roundToInt()}%", prefs.wallpaperDim / 0.6f) {
+                            LauncherState.update(prefs.copy(wallpaperDim = it * 0.6f))
+                        }
+                    }
+                }
+
+                SettingsPage.Glass -> {
+                    Box(
+                        Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(20.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        LauncherState.wallpaper?.let {
+                            Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        } ?: Box(Modifier.fillMaxSize().background(Color(0xFF3A5A78)))
+                        GlassCard(30, Modifier.width(230.dp).height(84.dp), Alignment.Center) {
+                            Text("Preview", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    Spacer(Modifier.height(20.dp))
+                    Group(colors) {
+                        SwitchRow(colors, "Dark Glass", prefs.darkGlassTint) {
+                            LauncherState.update(prefs.copy(darkGlassTint = it))
+                        }
+                        Line(colors)
+                        SliderRow(colors, "Tint", "${(prefs.glassTint * 100).roundToInt()}%", prefs.glassTint / 0.8f) {
+                            LauncherState.update(prefs.copy(glassTint = it * 0.8f))
+                        }
+                        Line(colors)
+                        SliderRow(colors, "Frost", "${prefs.glassBlur}", (prefs.glassBlur - 1) / 9f) {
+                            LauncherState.update(prefs.copy(glassBlur = 1 + (it * 9).roundToInt()))
+                        }
+                        Line(colors)
+                        SliderRow(colors, "Refraction", "${(prefs.refraction * 100).roundToInt()}%", prefs.refraction) {
+                            LauncherState.update(prefs.copy(refraction = it))
+                        }
+                    }
+                    Footer(colors, "Frost and Refraction need a photo chosen in Wallpaper.")
+                }
+
+                SettingsPage.Icons -> {
+                    Group(colors) {
+                        ChoiceRow(colors, "Default", prefs.iconStyle == ICON_STYLE_DEFAULT) {
+                            LauncherState.update(prefs.copy(iconStyle = ICON_STYLE_DEFAULT))
+                        }
+                        Line(colors)
+                        ChoiceRow(colors, "Dark", prefs.iconStyle == ICON_STYLE_DARK) {
+                            LauncherState.update(prefs.copy(iconStyle = ICON_STYLE_DARK))
+                        }
+                        Line(colors)
+                        ChoiceRow(colors, "Tinted", prefs.iconStyle == ICON_STYLE_TINTED) {
+                            LauncherState.update(prefs.copy(iconStyle = ICON_STYLE_TINTED))
+                        }
+                        if (prefs.iconStyle == ICON_STYLE_TINTED) {
+                            Line(colors)
+                            Row(
+                                Modifier.fillMaxWidth().padding(14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                tintChoices.forEachIndexed { index, tint ->
+                                    val selected = tint == prefs.iconTint
+                                    Box(
+                                        Modifier
+                                            .size(32.dp)
+                                            .border(2.dp, if (selected) colors.link else colors.line, CircleShape)
+                                            .padding(4.dp)
+                                            .background(Color(tint), CircleShape)
+                                            .clickable { LauncherState.update(prefs.copy(iconTint = tint)) }
+                                            .semantics { contentDescription = "Tint ${index + 1}" }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Group(colors) {
+                        SliderRow(colors, "Size", "${prefs.iconSize}", (prefs.iconSize - 48) / 20f) {
+                            LauncherState.update(prefs.copy(iconSize = 48 + (it * 20).roundToInt()))
+                        }
+                        Line(colors)
+                        SwitchRow(colors, "iOS Icon Shape", prefs.uniformIcons) {
+                            LauncherState.update(prefs.copy(uniformIcons = it))
+                        }
+                        Line(colors)
+                        SwitchRow(colors, "App Labels", prefs.showAppLabels) {
+                            LauncherState.update(prefs.copy(showAppLabels = it))
+                        }
+                    }
+                    Footer(colors, "iOS Icon Shape gives every app the same rounded shape. Turn it off to keep your theme's own icons.")
+                }
+
+                SettingsPage.Home -> {
+                    var confirmReset by remember { mutableStateOf(false) }
+                    Group(colors) {
+                        SwitchRow(colors, "Dock Background", prefs.showDockGlass) {
+                            LauncherState.update(prefs.copy(showDockGlass = it))
+                        }
+                        Line(colors)
+                        SwitchRow(colors, "World Clock Widget", prefs.showClock) {
+                            LauncherState.update(prefs.copy(showClock = it))
+                        }
+                    }
+                    Group(colors) {
+                        ActionRow(
+                            if (confirmReset) "Tap again to erase folders and order" else "Reset Home Screen Layout",
+                            colors.danger
+                        ) {
+                            if (confirmReset) LauncherState.resetLayout()
+                            confirmReset = !confirmReset
+                        }
+                    }
+                }
+
+                SettingsPage.Clock -> {
+                    GroupTitle(colors, "LEFT CLOCK")
+                    ZoneGroup(colors, prefs.clockZoneA) { LauncherState.update(prefs.copy(clockZoneA = it)) }
+                    GroupTitle(colors, "RIGHT CLOCK")
+                    ZoneGroup(colors, prefs.clockZoneB) { LauncherState.update(prefs.copy(clockZoneB = it)) }
+                }
+
+                SettingsPage.StatusBar -> {
+                    Group(colors) {
+                        SwitchRow(colors, "iOS Status Bar", prefs.iosStatusBar) {
+                            LauncherState.update(prefs.copy(iosStatusBar = it))
+                        }
+                        Line(colors)
+                        SwitchRow(colors, "Dynamic Island", prefs.showIsland) {
+                            LauncherState.update(prefs.copy(showIsland = it))
+                        }
+                    }
+                    Footer(
+                        colors,
+                        "The iOS status bar hides Samsung's bar on the Home Screen only. The island needs it to " +
+                            "respond to taps. Turn the island off if you use another island app."
+                    )
+                }
+
+                SettingsPage.Motion -> {
+                    Group(colors) {
+                        SwitchRow(colors, "Unlock Animation", prefs.unlockAnimation) {
+                            LauncherState.update(prefs.copy(unlockAnimation = it))
+                        }
+                        Line(colors)
+                        SliderRow(colors, "Speed", "${(prefs.animationSpeed * 100).roundToInt()}%", prefs.animationSpeed - 0.5f) {
+                            LauncherState.update(prefs.copy(animationSpeed = 0.5f + it))
+                        }
+                    }
+                    if (prefs.unlockAnimation) {
+                        Group(colors) { ActionRow("Preview Unlock Animation", colors.link, onReplay) }
+                    }
+                }
+            }
+            Spacer(Modifier.height(40.dp))
+        }
+    }
+}
+
+@Composable
+private fun Group(colors: Palette, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(colors.group),
+        content = content
+    )
+    Spacer(Modifier.height(24.dp))
+}
+
+@Composable
+private fun GroupTitle(colors: Palette, text: String) {
+    Text(text, color = colors.secondary, fontSize = 13.sp, modifier = Modifier.padding(start = 16.dp, bottom = 6.dp))
+}
+
+@Composable
+private fun Footer(colors: Palette, text: String) {
+    Text(
+        text,
+        color = colors.secondary,
+        fontSize = 13.sp,
+        lineHeight = 17.sp,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 24.dp)
+    )
+}
+
+@Composable
+private fun Line(colors: Palette) {
+    Box(Modifier.padding(start = 16.dp).fillMaxWidth().height(0.5.dp).background(colors.line))
+}
+
+@Composable
+private fun NavRow(colors: Palette, label: String, icon: ImageVector, tint: Color, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier.size(30.dp).background(tint, RoundedCornerShape(8.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+        }
+        Spacer(Modifier.width(14.dp))
+        Text(label, color = colors.text, fontSize = 17.sp, modifier = Modifier.weight(1f))
+        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.secondary, modifier = Modifier.size(22.dp))
+    }
+}
+
+@Composable
+private fun ActionRow(label: String, color: Color, onClick: () -> Unit) {
+    Text(
+        label,
+        color = color,
+        fontSize = 17.sp,
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp)
+    )
+}
+
+@Composable
+private fun ChoiceRow(colors: Palette, label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, color = colors.text, fontSize = 17.sp, modifier = Modifier.weight(1f))
+        if (selected) {
+            Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = colors.link, modifier = Modifier.size(22.dp))
+        } else {
+            Spacer(Modifier.size(22.dp))
+        }
+    }
+}
+
+@Composable
+private fun SwitchRow(colors: Palette, label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, color = colors.text, fontSize = 17.sp, modifier = Modifier.weight(1f))
+        IosSwitch(checked, label, onChange)
+    }
+}
+
+@Composable
+private fun SliderRow(colors: Palette, label: String, valueText: String, value: Float, onChange: (Float) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Row {
+            Text(label, color = colors.text, fontSize = 17.sp, modifier = Modifier.weight(1f))
+            Text(valueText, color = colors.secondary, fontSize = 17.sp)
+        }
+        IosSlider(value, label, onChange)
+    }
+}
+
+@Composable
+private fun ZoneGroup(colors: Palette, selected: String, onSelect: (String) -> Unit) {
+    Group(colors) {
+        clockZones.forEachIndexed { index, zone ->
+            if (index > 0) Line(colors)
+            ChoiceRow(colors, zoneCity(zone), zone == selected) { onSelect(zone) }
+        }
+    }
+}

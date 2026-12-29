@@ -2,84 +2,63 @@ package com.example.glasslauncher
 
 import android.app.ActivityOptions
 import android.app.KeyguardManager
-import android.app.role.RoleManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
 import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Rect
+import android.graphics.Shader
+import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.Drawable
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import java.io.File
-import java.io.FileOutputStream
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import kotlin.concurrent.thread
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sign
+import kotlin.math.sin
 
 data class InstalledApp(
     val packageName: String,
     val activityName: String,
     val label: String,
     val icon: ImageBitmap,
-    val category: Int = -1
+    val category: Int = -1,
+    val installedAt: Long = 0L
 ) {
     val key: String get() = "$packageName/$activityName"
 }
 
-data class LauncherPreferencesState(
-    val darkGlassTint: Boolean = true,
-    val showAppLabels: Boolean = true
-)
-
-class LauncherPrefsStore(context: Context) {
-    private val prefs = context.getSharedPreferences("skui_launcher_prefs", Context.MODE_PRIVATE)
-
-    fun load() = LauncherPreferencesState(
-        darkGlassTint = prefs.getBoolean("dark_glass_tint", true),
-        showAppLabels = prefs.getBoolean("show_app_labels", true)
-    )
-
-    fun save(state: LauncherPreferencesState) {
-        prefs.edit()
-            .putBoolean("dark_glass_tint", state.darkGlassTint)
-            .putBoolean("show_app_labels", state.showAppLabels)
-            .apply()
-    }
-
-    var layoutJson: String?
-        get() = prefs.getString("layout_v1", null)
-        set(value) = prefs.edit().putString("layout_v1", value).apply()
-
-    var wallpaperPath: String?
-        get() = prefs.getString("wallpaper_path", null)?.takeIf { File(it).exists() }
-        set(value) = prefs.edit().putString("wallpaper_path", value).apply()
-}
-
 class MainActivity : ComponentActivity() {
-
-    private lateinit var prefsStore: LauncherPrefsStore
 
     private var apps by mutableStateOf<List<InstalledApp>>(emptyList())
     private var defaultDock by mutableStateOf<List<String>>(emptyList())
-    private var wallpaper by mutableStateOf<ImageBitmap?>(null)
     private var screenWasOff by mutableStateOf(false)
     private var unlockCycle by mutableIntStateOf(0)
     private var homeSignal by mutableIntStateOf(0)
+    private var returnSignal by mutableIntStateOf(0)
+    private var wasStopped = false
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -91,26 +70,10 @@ class MainActivity : ComponentActivity() {
         override fun onReceive(context: Context, intent: Intent) = reloadApps()
     }
 
-    private val roleLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { }
-
-    private val wallpaperPicker = registerForActivityResult(
-        ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
-        if (uri == null) return@registerForActivityResult
-        val path = importWallpaper(uri) ?: return@registerForActivityResult
-        prefsStore.wallpaperPath = path
-        wallpaper = loadWallpaperBitmap(path)
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-
-        prefsStore = LauncherPrefsStore(this)
-        wallpaper = prefsStore.wallpaperPath?.let { loadWallpaperBitmap(it) }
-        reloadApps()
+        LauncherState.init(this)
 
         registerReceiver(screenReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
         registerReceiver(packageReceiver, IntentFilter().apply {
@@ -121,35 +84,43 @@ class MainActivity : ComponentActivity() {
         })
 
         setContent {
+            // Loads the apps at start, and again whenever the icon shape setting changes.
+            LaunchedEffect(LauncherState.prefs.uniformIcons) { reloadApps() }
             IosExactLauncherScreen(
                 installedApps = apps,
                 defaultDockPackages = defaultDock,
-                initialPrefs = prefsStore.load(),
-                wallpaper = wallpaper,
                 unlockCycle = unlockCycle,
                 screenWasOff = screenWasOff,
                 homeSignal = homeSignal,
-                onPickWallpaper = { wallpaperPicker.launch("image/*") },
-                onResetWallpaper = {
-                    prefsStore.wallpaperPath?.let { File(it).delete() }
-                    prefsStore.wallpaperPath = null
-                    wallpaper = null
-                },
-                onSavePrefs = { prefsStore.save(it) },
-                savedLayout = prefsStore.layoutJson,
-                onSaveLayout = { prefsStore.layoutJson = it },
-                onLaunchApp = { app, from -> launchApp(app, from) },
-                onLaunchAssistant = { launchBixbyOrAssistant(this) },
-                onRequestDefaultLauncher = { promptSetDefaultLauncher() },
-                onReplayUnlock = { unlockCycle++ }
+                returnSignal = returnSignal,
+                onLaunchApp = { app, from -> launchApp(app, from) }
             )
         }
     }
 
+    override fun onStop() {
+        super.onStop()
+        wasStopped = true
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyStatusBar()
+        if (LauncherState.replayPending) {
+            LauncherState.replayPending = false
+            unlockCycle++
+        } else if (wasStopped && !screenWasOff) {
+            returnSignal++
+        }
+        wasStopped = false
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) return
+        applyStatusBar()
         val keyguard = getSystemService(KeyguardManager::class.java)
-        if (hasFocus && screenWasOff && !keyguard.isKeyguardLocked) {
+        if (screenWasOff && !keyguard.isKeyguardLocked) {
             screenWasOff = false
             unlockCycle++
         }
@@ -157,7 +128,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.hasCategory(Intent.CATEGORY_HOME)) homeSignal++
+        // Coming back from an app keeps the page; pressing Home on the Home Screen goes to page one.
+        if (intent.hasCategory(Intent.CATEGORY_HOME) && !wasStopped) homeSignal++
     }
 
     override fun onDestroy() {
@@ -166,9 +138,21 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    private fun applyStatusBar() {
+        val bars = WindowCompat.getInsetsController(window, window.decorView)
+        bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        bars.isAppearanceLightStatusBars = false
+        if (LauncherState.prefs.iosStatusBar) {
+            bars.hide(WindowInsetsCompat.Type.statusBars())
+        } else {
+            bars.show(WindowInsetsCompat.Type.statusBars())
+        }
+    }
+
     private fun reloadApps() {
+        val uniform = LauncherState.prefs.uniformIcons
         thread {
-            val loaded = loadInstalledApps()
+            val loaded = loadInstalledApps(uniform)
             val dock = findDefaultDockPackages()
             runOnUiThread {
                 defaultDock = dock
@@ -186,19 +170,22 @@ class MainActivity : ComponentActivity() {
         packageManager.resolveActivity(it, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
     }
 
-    private fun loadInstalledApps(): List<InstalledApp> {
+    private fun loadInstalledApps(uniform: Boolean): List<InstalledApp> {
         val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         return packageManager.queryIntentActivities(query, 0)
-            .filter { it.activityInfo.packageName != packageName }
+            .filter { it.activityInfo.name != MainActivity::class.java.name }
             .mapNotNull { info ->
-                val icon = runCatching { info.loadIcon(packageManager) }.getOrNull()
+                val icon = runCatching { info.loadIcon(packageManager).toIcon(uniform) }.getOrNull()
                     ?: return@mapNotNull null
                 InstalledApp(
                     packageName = info.activityInfo.packageName,
                     activityName = info.activityInfo.name,
                     label = info.loadLabel(packageManager).toString(),
-                    icon = icon.toComposeBitmap(),
-                    category = info.activityInfo.applicationInfo.category
+                    icon = icon,
+                    category = info.activityInfo.applicationInfo.category,
+                    installedAt = runCatching {
+                        packageManager.getPackageInfo(info.activityInfo.packageName, 0).firstInstallTime
+                    }.getOrDefault(0L)
                 )
             }
             .sortedBy { it.label.lowercase() }
@@ -215,40 +202,42 @@ class MainActivity : ComponentActivity() {
         }
         runCatching { startActivity(intent, zoom) }
     }
+}
 
-    private fun importWallpaper(uri: Uri): String? {
-        return runCatching {
-            val dest = File(filesDir, "skui_wallpaper.jpg")
-            contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(dest).use { output -> input.copyTo(output) }
-            } ?: return null
-            dest.absolutePath
-        }.getOrNull()
-    }
+private const val ICON_PX = 192
 
-    private fun loadWallpaperBitmap(path: String): ImageBitmap? = runCatching {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(path, bounds)
-        val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
-        val options = BitmapFactory.Options().apply { inSampleSize = (maxDim / 1440).coerceAtLeast(1) }
-        BitmapFactory.decodeFile(path, options)?.asImageBitmap()
-    }.getOrNull()
-
-    private fun promptSetDefaultLauncher() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val roles = getSystemService(RoleManager::class.java)
-            if (roles.isRoleAvailable(RoleManager.ROLE_HOME) && !roles.isRoleHeld(RoleManager.ROLE_HOME)) {
-                roleLauncher.launch(roles.createRequestRoleIntent(RoleManager.ROLE_HOME))
-                return
-            }
+/** The continuous-corner "squircle" that iOS icons use. */
+private val squircle: Path by lazy {
+    Path().apply {
+        val r = ICON_PX / 2f
+        for (step in 0 until 360) {
+            val angle = step * PI / 180.0
+            val x = r + r * (sign(cos(angle)) * abs(cos(angle)).pow(0.4)).toFloat()
+            val y = r + r * (sign(sin(angle)) * abs(sin(angle)).pow(0.4)).toFloat()
+            if (step == 0) moveTo(x, y) else lineTo(x, y)
         }
-        runCatching { startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
+        close()
     }
 }
 
-private fun Drawable.toComposeBitmap(sizePx: Int = 192): ImageBitmap {
-    val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
-    setBounds(0, 0, sizePx, sizePx)
-    draw(Canvas(bitmap))
-    return bitmap.asImageBitmap()
+private fun Drawable.toIcon(uniform: Boolean): ImageBitmap {
+    val art = Bitmap.createBitmap(ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(art)
+    if (!uniform || this !is AdaptiveIconDrawable) {
+        setBounds(0, 0, ICON_PX, ICON_PX)
+        draw(canvas)
+        if (!uniform) return art.asImageBitmap()
+    } else {
+        // Adaptive layers are 108 units wide with the middle 72 visible.
+        val bleed = ICON_PX / 4
+        listOf(background, foreground).forEach { layer: Drawable? ->
+            layer?.setBounds(-bleed, -bleed, ICON_PX + bleed, ICON_PX + bleed)
+            layer?.draw(canvas)
+        }
+    }
+    val masked = Bitmap.createBitmap(ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    paint.shader = BitmapShader(art, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+    Canvas(masked).drawPath(squircle, paint)
+    return masked.asImageBitmap()
 }

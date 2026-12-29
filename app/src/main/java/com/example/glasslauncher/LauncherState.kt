@@ -1,0 +1,232 @@
+package com.example.glasslauncher
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import java.io.File
+import java.io.FileOutputStream
+import kotlin.concurrent.thread
+
+const val ICON_STYLE_DEFAULT = 0
+const val ICON_STYLE_DARK = 1
+const val ICON_STYLE_TINTED = 2
+
+data class LauncherPreferencesState(
+    val darkGlassTint: Boolean = true,
+    val showAppLabels: Boolean = true,
+    val glassTint: Float = 0.25f,
+    val glassBlur: Int = 3,
+    val refraction: Float = 0.6f,
+    val wallpaperDim: Float = 0.08f,
+    val iconSize: Int = 60,
+    val uniformIcons: Boolean = true,
+    val iconStyle: Int = ICON_STYLE_DEFAULT,
+    val iconTint: Int = 0xFF64D2FF.toInt(),
+    val showDockGlass: Boolean = true,
+    val showClock: Boolean = true,
+    val clockZoneA: String = "America/New_York",
+    val clockZoneB: String = "Europe/Brussels",
+    val showIsland: Boolean = true,
+    val iosStatusBar: Boolean = true,
+    val unlockAnimation: Boolean = true,
+    val animationSpeed: Float = 1f
+)
+
+class LauncherPrefsStore(context: Context) {
+    private val prefs = context.getSharedPreferences("skui_launcher_prefs", Context.MODE_PRIVATE)
+
+    fun load(): LauncherPreferencesState {
+        val d = LauncherPreferencesState()
+        return LauncherPreferencesState(
+            darkGlassTint = prefs.getBoolean("dark_glass_tint", d.darkGlassTint),
+            showAppLabels = prefs.getBoolean("show_app_labels", d.showAppLabels),
+            glassTint = prefs.getFloat("glass_tint", d.glassTint),
+            glassBlur = prefs.getInt("glass_blur", d.glassBlur),
+            refraction = prefs.getFloat("refraction", d.refraction),
+            wallpaperDim = prefs.getFloat("wallpaper_dim", d.wallpaperDim),
+            iconSize = prefs.getInt("icon_size", d.iconSize),
+            uniformIcons = prefs.getBoolean("uniform_icons", d.uniformIcons),
+            iconStyle = prefs.getInt("icon_style", d.iconStyle),
+            iconTint = prefs.getInt("icon_tint", d.iconTint),
+            showDockGlass = prefs.getBoolean("dock_glass", d.showDockGlass),
+            showClock = prefs.getBoolean("show_clock", d.showClock),
+            clockZoneA = prefs.getString("clock_a", null) ?: d.clockZoneA,
+            clockZoneB = prefs.getString("clock_b", null) ?: d.clockZoneB,
+            showIsland = prefs.getBoolean("show_island", d.showIsland),
+            iosStatusBar = prefs.getBoolean("ios_status_bar", d.iosStatusBar),
+            unlockAnimation = prefs.getBoolean("unlock_animation", d.unlockAnimation),
+            animationSpeed = prefs.getFloat("animation_speed", d.animationSpeed)
+        )
+    }
+
+    fun save(state: LauncherPreferencesState) {
+        prefs.edit()
+            .putBoolean("dark_glass_tint", state.darkGlassTint)
+            .putBoolean("show_app_labels", state.showAppLabels)
+            .putFloat("glass_tint", state.glassTint)
+            .putInt("glass_blur", state.glassBlur)
+            .putFloat("refraction", state.refraction)
+            .putFloat("wallpaper_dim", state.wallpaperDim)
+            .putInt("icon_size", state.iconSize)
+            .putBoolean("uniform_icons", state.uniformIcons)
+            .putInt("icon_style", state.iconStyle)
+            .putInt("icon_tint", state.iconTint)
+            .putBoolean("dock_glass", state.showDockGlass)
+            .putBoolean("show_clock", state.showClock)
+            .putString("clock_a", state.clockZoneA)
+            .putString("clock_b", state.clockZoneB)
+            .putBoolean("show_island", state.showIsland)
+            .putBoolean("ios_status_bar", state.iosStatusBar)
+            .putBoolean("unlock_animation", state.unlockAnimation)
+            .putFloat("animation_speed", state.animationSpeed)
+            .apply()
+    }
+
+    var layoutJson: String?
+        get() = prefs.getString("layout_v1", null)
+        set(value) = prefs.edit().putString("layout_v1", value).apply()
+
+    var wallpaperPath: String?
+        get() = prefs.getString("wallpaper_path", null)?.takeIf { File(it).exists() }
+        set(value) = prefs.edit().putString("wallpaper_path", value).apply()
+}
+
+/** Settings and wallpaper shared by the Home Screen and the SKUI Settings app, so edits apply live. */
+object LauncherState {
+    var prefs by mutableStateOf(LauncherPreferencesState())
+        private set
+    var wallpaper by mutableStateOf<ImageBitmap?>(null)
+        private set
+
+    /** Small blurred copy of the wallpaper that every glass surface samples. */
+    var backdrop by mutableStateOf<Bitmap?>(null)
+        private set
+    var layoutResets by mutableIntStateOf(0)
+        private set
+
+    /** Set by Settings; the Home Screen plays the unlock animation when it next appears. */
+    var replayPending = false
+
+    lateinit var store: LauncherPrefsStore
+        private set
+    private var smallWallpaper: Bitmap? = null
+    private val main = Handler(Looper.getMainLooper())
+
+    fun init(context: Context) {
+        if (::store.isInitialized) return
+        store = LauncherPrefsStore(context.applicationContext)
+        prefs = store.load()
+        store.wallpaperPath?.let { path -> thread { showWallpaper(path) } }
+    }
+
+    fun update(next: LauncherPreferencesState) {
+        val blurChanged = next.glassBlur != prefs.glassBlur
+        prefs = next
+        store.save(next)
+        if (blurChanged) backdrop = smallWallpaper?.let { blurred(it, next.glassBlur) }
+    }
+
+    fun resetLayout() {
+        layoutResets++
+    }
+
+    fun importWallpaper(context: Context, uri: Uri) {
+        val app = context.applicationContext
+        thread {
+            val dest = File(app.filesDir, "skui_wallpaper.jpg")
+            val copied = runCatching {
+                app.contentResolver.openInputStream(uri)!!.use { input ->
+                    FileOutputStream(dest).use { output -> input.copyTo(output) }
+                }
+            }.isSuccess
+            if (copied) {
+                store.wallpaperPath = dest.absolutePath
+                showWallpaper(dest.absolutePath)
+            }
+        }
+    }
+
+    fun resetWallpaper() {
+        store.wallpaperPath?.let { File(it).delete() }
+        store.wallpaperPath = null
+        smallWallpaper = null
+        wallpaper = null
+        backdrop = null
+    }
+
+    private fun showWallpaper(path: String) {
+        val full = decode(path) ?: return
+        val small = Bitmap.createScaledBitmap(full, 160, (160 * full.height / full.width).coerceAtLeast(1), true)
+        val glass = blurred(small, prefs.glassBlur)
+        main.post {
+            smallWallpaper = small
+            wallpaper = full.asImageBitmap()
+            backdrop = glass
+        }
+    }
+
+    private fun decode(path: String): Bitmap? = runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        val longest = maxOf(bounds.outWidth, bounds.outHeight)
+        val options = BitmapFactory.Options().apply { inSampleSize = (longest / 2400).coerceAtLeast(1) }
+        BitmapFactory.decodeFile(path, options)
+    }.getOrNull()
+}
+
+/** Three box-blur passes (close to a Gaussian) with the slight saturation boost iOS materials have. */
+fun blurred(source: Bitmap, radius: Int): Bitmap {
+    val w = source.width
+    val h = source.height
+    var pixels = IntArray(w * h)
+    source.getPixels(pixels, 0, w, 0, 0, w, h)
+    repeat(3) {
+        pixels = boxBlurTransposed(pixels, w, h, radius)
+        pixels = boxBlurTransposed(pixels, h, w, radius)
+    }
+    for (i in pixels.indices) {
+        val c = pixels[i]
+        val r = c shr 16 and 0xFF
+        val g = c shr 8 and 0xFF
+        val b = c and 0xFF
+        val luma = 0.3f * r + 0.59f * g + 0.11f * b
+        fun boost(v: Int) = (luma + (v - luma) * 1.35f).toInt().coerceIn(0, 255)
+        pixels[i] = (0xFF shl 24) or (boost(r) shl 16) or (boost(g) shl 8) or boost(b)
+    }
+    return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+}
+
+/** Blurs rows and writes the result transposed, so running it twice blurs both directions. */
+fun boxBlurTransposed(input: IntArray, w: Int, h: Int, radius: Int): IntArray {
+    val output = IntArray(input.size)
+    val window = radius * 2 + 1
+    for (y in 0 until h) {
+        var r = 0
+        var g = 0
+        var b = 0
+        for (k in -radius..radius) {
+            val c = input[y * w + k.coerceIn(0, w - 1)]
+            r += c shr 16 and 0xFF
+            g += c shr 8 and 0xFF
+            b += c and 0xFF
+        }
+        for (x in 0 until w) {
+            output[x * h + y] = (0xFF shl 24) or (r / window shl 16) or (g / window shl 8) or (b / window)
+            val add = input[y * w + (x + radius + 1).coerceAtMost(w - 1)]
+            val drop = input[y * w + (x - radius).coerceAtLeast(0)]
+            r += (add shr 16 and 0xFF) - (drop shr 16 and 0xFF)
+            g += (add shr 8 and 0xFF) - (drop shr 8 and 0xFF)
+            b += (add and 0xFF) - (drop and 0xFF)
+        }
+    }
+    return output
+}
