@@ -23,6 +23,9 @@ sealed interface Entry {
     data class Widget(
         override val id: String, val widgetId: Int, val key: String, val label: String, val w: Int, val h: Int
     ) : Entry
+
+    /** Nothing to see: whatever comes after it starts on a new page. */
+    data class Break(override val id: String) : Entry
 }
 
 /** An entry and the cell of its top left corner. */
@@ -30,7 +33,7 @@ data class Spot(val entry: Entry, val page: Int, val x: Int, val y: Int)
 
 /**
  * Seats entries in reading order, each in the first free cells that hold it, so apps flow around widgets
- * and fill any gap one leaves. [reserved] rows at the top of page one stay clear for the clock.
+ * and fill any gap one leaves, up to the next [Entry.Break]. [reserved] rows at the top of page one stay clear for the clock.
  */
 fun packHome(home: List<Entry>, reserved: Int): List<List<Spot>> {
     val taken = ArrayList<BooleanArray>()
@@ -43,6 +46,11 @@ fun packHome(home: List<Entry>, reserved: Int): List<List<Spot>> {
     }
     addPage()
     for (entry in home) {
+        if (entry is Entry.Break) {
+            // Pages before this one keep their gaps.
+            firstOpen = maxOf(firstOpen, pages.indexOfLast { it.isNotEmpty() } + 1)
+            continue
+        }
         val w = if (entry is Entry.Widget) entry.w.coerceIn(1, GRID_COLUMNS) else 1
         val h = if (entry is Entry.Widget) entry.h.coerceIn(1, GRID_ROWS) else 1
         while (firstOpen < pages.size && taken[firstOpen].all { it }) firstOpen++
@@ -131,6 +139,22 @@ data class HomeLayout(val home: List<Entry>, val dock: List<Entry>, val away: Se
         return copy(home = newHome, dock = newDock)
     }
 
+    /** Puts an entry at the start of a new last page. */
+    fun toNewPage(id: String): HomeLayout {
+        val entry = find(id) ?: return this
+        return copy(
+            home = home.filter { it.id != id } + Entry.Break("break:" + UUID.randomUUID()) + entry, dock = dock.filter { it.id != id }
+        ).tidy()
+    }
+
+    /** Forgets page breaks that no longer part anything. */
+    fun tidy(): HomeLayout {
+        val out = ArrayList<Entry>()
+        home.forEach { if (it !is Entry.Break || (out.isNotEmpty() && out.last() !is Entry.Break)) out.add(it) }
+        while (out.lastOrNull() is Entry.Break) out.removeAt(out.lastIndex)
+        return if (out.size == home.size) this else copy(home = out)
+    }
+
     /** Takes an app off the Home Screen but keeps it in the App Library. */
     fun takeAway(key: String): HomeLayout {
         fun apply(list: List<Entry>) = list.mapNotNull { entry ->
@@ -159,7 +183,7 @@ data class HomeLayout(val home: List<Entry>, val dock: List<Entry>, val away: Se
                 "folder:" + UUID.randomUUID(), "Folder", listOf(target.key, dragged.key)
             )
             is Entry.Folder -> target.copy(keys = target.keys + dragged.key)
-            is Entry.Widget -> return this
+            is Entry.Widget, is Entry.Break -> return this
         }
         fun apply(list: List<Entry>) = list.filter { it.id != dragId }.map { if (it.id == targetId) merged else it }
         return copy(home = apply(home), dock = apply(dock))
@@ -195,6 +219,7 @@ data class HomeLayout(val home: List<Entry>, val dock: List<Entry>, val away: Se
         val seen = mutableSetOf<String>()
         fun clean(list: List<Entry>): List<Entry> = list.mapNotNull { entry ->
             when (entry) {
+                is Entry.Break -> entry
                 is Entry.App -> entry.takeIf { it.key in available && seen.add(it.key) }
                 // Some widgets come from packages with no app to open; their key names no screen.
                 is Entry.Widget -> entry.takeIf { it.key in here || it.key.substringBefore('#').endsWith("/") }
@@ -212,7 +237,7 @@ data class HomeLayout(val home: List<Entry>, val dock: List<Entry>, val away: Se
         val newHome = clean(home)
         // An app that has gone from the phone is forgotten, so that it is new again if it returns.
         val left = away.filter { it in here && it !in seen }.toSet()
-        return HomeLayout(newHome + installed.filter { it !in seen && it !in left }.map { Entry.App(it) }, newDock, left)
+        return HomeLayout(newHome + installed.filter { it !in seen && it !in left }.map { Entry.App(it) }, newDock, left).tidy()
     }
 
     fun toJson(): String {
@@ -220,6 +245,7 @@ data class HomeLayout(val home: List<Entry>, val dock: List<Entry>, val away: Se
             list.forEach { entry ->
                 when (entry) {
                     is Entry.App -> out.put(entry.key)
+                    is Entry.Break -> out.put(JSONObject().put("break", entry.id))
                     is Entry.Widget -> out.put(
                         JSONObject()
                             .put("id", entry.id)
@@ -245,7 +271,9 @@ data class HomeLayout(val home: List<Entry>, val dock: List<Entry>, val away: Se
         fun fromJson(text: String): HomeLayout? = runCatching {
             fun list(array: JSONArray): List<Entry> = (0 until array.length()).map { i ->
                 val item = array.get(i)
-                if (item is JSONObject && item.has("widget")) {
+                if (item is JSONObject && item.has("break")) {
+                    Entry.Break(item.getString("break"))
+                } else if (item is JSONObject && item.has("widget")) {
                     Entry.Widget(
                         item.getString("id"), item.getInt("widget"), item.getString("app"),
                         item.getString("name"), item.getInt("w"), item.getInt("h")

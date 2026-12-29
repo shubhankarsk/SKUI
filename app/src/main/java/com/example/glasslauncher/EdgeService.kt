@@ -4,12 +4,10 @@ import android.accessibilityservice.AccessibilityService
 import android.annotation.SuppressLint
 import android.app.KeyguardManager
 import android.content.BroadcastReceiver
-import android.content.ComponentName
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.LauncherApps
 import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.os.Build
@@ -74,6 +72,9 @@ object Front {
     private val screens = HashSet<Any>()
     var changed: (() -> Unit)? = null
     val any: Boolean get() = screens.isNotEmpty()
+
+    /** Takes over touches at the top of the screen while SKUI's Home Screen is in front. */
+    var touches: ((MotionEvent) -> Unit)? = null
 
     fun set(screen: Any, inFront: Boolean) {
         if (inFront) screens.add(screen) else screens.remove(screen)
@@ -166,7 +167,15 @@ class EdgeService : AccessibilityService() {
 
     /** Only Bixby's windows are reported here, so the island can show Siri when a voice or the side key wakes it. */
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && LauncherState.prefs.siriButton) SiriState.heard(this)
+        if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || !LauncherState.prefs.siriButton) return
+        val came = SiriState.heard(this)
+        if (!came || !LauncherState.prefs.siriTakesOver || SiriHost.atHome?.shown == true) return
+        // Bixby gives way when another window opens, and needs a moment to let go of the microphone.
+        scope.launch {
+            delay(450L)
+            SiriState.end()
+            openSiri()
+        }
     }
 
     override fun onInterrupt() = Unit
@@ -254,7 +263,9 @@ class EdgeService : AccessibilityService() {
         val upright = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
         val locked = getSystemService(KeyguardManager::class.java).isKeyguardLocked
         val clear = barVisible && upright && !locked && !Front.any
-        touchable(strip, stripParams, clear && LauncherState.prefs.edgePanels)
+        // Over SKUI's own Home the strip only passes touches on, which keeps a second pull from reaching Samsung's panel.
+        val onHome = Front.touches != null && upright && !locked && LauncherState.prefs.iosStatusBar
+        touchable(strip, stripParams, onHome || (clear && LauncherState.prefs.edgePanels))
         val showIsland = clear && LauncherState.prefs.islandEverywhere && LauncherState.prefs.showIsland
         islandView?.let {
             it.visibility = if (showIsland) View.VISIBLE else View.GONE
@@ -280,8 +291,18 @@ class EdgeService : AccessibilityService() {
         var downX = 0f
         var downY = 0f
         var pulling = false
+        var forSiri = false
         var tracker: VelocityTracker? = null
+        var passOn: ((MotionEvent) -> Unit)? = null
         view.setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) passOn = Front.touches
+            passOn?.let { home ->
+                // The strip lies along the top left corner, so positions are the same in both windows.
+                val copy = MotionEvent.obtain(event)
+                home(copy)
+                copy.recycle()
+                return@setOnTouchListener true
+            }
             val wide = resources.displayMetrics.widthPixels
             fun travel() = if (panel == EdgePanel.Notices) resources.displayMetrics.heightPixels.toFloat() else 300 * density
             when (event.actionMasked) {
@@ -289,12 +310,18 @@ class EdgeService : AccessibilityService() {
                     downX = event.rawX
                     downY = event.rawY
                     pulling = false
+                    forSiri = LauncherState.prefs.siriPull && abs(downX - wide / 2f) < 58 * density
                     tracker?.recycle()
                     tracker = VelocityTracker.obtain()
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dy = event.rawY - downY
-                    if (!pulling && dy > slop && dy > abs(event.rawX - downX)) {
+                    if (forSiri && dy > slop && dy > abs(event.rawX - downX)) {
+                        // One pull calls Siri once.
+                        forSiri = false
+                        downY = Float.MAX_VALUE
+                        openSiri(typed = true)
+                    } else if (!pulling && dy > slop && dy > abs(event.rawX - downX)) {
                         pulling = true
                         arrive(if (downX > wide / 2) EdgePanel.Controls else EdgePanel.Notices)
                         downY = event.rawY
@@ -417,6 +444,14 @@ class EdgeService : AccessibilityService() {
         runCatching { performGlobalAction(GLOBAL_ACTION_POWER_DIALOG) }
     }
 
+    /** One of Android's own actions, once whatever is on the screen has had [wait] to leave. */
+    fun actAfter(action: Int, wait: Long) {
+        scope.launch {
+            delay(wait)
+            runCatching { performGlobalAction(action) }
+        }
+    }
+
     private fun hide() {
         panel = null
         panelView?.visibility = View.GONE
@@ -466,7 +501,7 @@ class EdgeService : AccessibilityService() {
                             apps = LauncherState.apps, topInset = topInset, visible = true,
                             onLaunchApp = {
                                 close()
-                                launchPlain(it)
+                                startApp(it)
                             },
                             onClose = { close() },
                             onDrag = { amount ->
@@ -514,21 +549,6 @@ class EdgeService : AccessibilityService() {
                 }
             }
         }
-    }
-
-    private fun launchPlain(app: InstalledApp) {
-        LauncherState.noteLaunch(app.key)
-        if (app.user != null) {
-            runCatching {
-                getSystemService(LauncherApps::class.java)
-                    .startMainActivity(ComponentName(app.packageName, app.activityName), app.user, null, null)
-            }
-            return
-        }
-        open(
-            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClassName(app.packageName, app.activityName)
-                .addFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-        )
     }
 
     // ---- The island ----

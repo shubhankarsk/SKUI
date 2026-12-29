@@ -86,6 +86,7 @@ class MainActivity : ComponentActivity() {
     private var wasStopped = false
     private var resumed = false
     private var unlockedAt = 0L
+    private lateinit var siri: SiriHost
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -132,6 +133,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         LauncherState.init(this)
         Widgets.init(this)
+        siri = SiriHost(this)
         // Asks for the smoothest rate; the phone still decides, and lowers it to save power.
         window.attributes = window.attributes.apply { preferredRefreshRate = 120f }
 
@@ -156,6 +158,7 @@ class MainActivity : ComponentActivity() {
                 screenWasOff = screenWasOff,
                 homeSignal = homeSignal,
                 returnSignal = returnSignal,
+                siri = siri,
                 onLaunchApp = { app, from -> launchApp(app, from) },
                 onAddWidget = { offer, done -> addWidget(offer, done) },
                 onConfigureWidget = { id -> runCatching { Widgets.configure(this, id, RECONFIGURE_WIDGET) } },
@@ -231,6 +234,8 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         resumed = false
+        SiriHost.atHome = null
+        Front.touches = null
         Front.set(this, false)
         getSystemService(SensorManager::class.java).unregisterListener(tiltListener)
     }
@@ -243,12 +248,16 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         Widgets.listen(false)
+        siri.stop()
         wasStopped = true
     }
 
     override fun onResume() {
         super.onResume()
         resumed = true
+        SiriHost.atHome = siri
+        // With SKUI Panels on, touches along the top come through its strip, so that they never reach Samsung's bar.
+        Front.touches = { event -> window.decorView.dispatchTouchEvent(event) }
         Front.set(this, true)
         SiriState.end()
         applyStatusBar()
@@ -278,14 +287,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        // Some phones ask the Home app where to aim a closing window. Settings shows whether this one does.
-        if (intent.hasExtra("gesture_nav_contract_v1")) LauncherState.store.aimsAtIcons = true
+        if (Homecoming.answer(intent)) LauncherState.store.aimsAtIcons = true
         // Coming back from an app keeps the page; pressing Home on the Home Screen goes to page one.
-        if (intent.hasCategory(Intent.CATEGORY_HOME) && !wasStopped) homeSignal++
+        if (intent.hasCategory(Intent.CATEGORY_HOME) && !wasStopped) {
+            if (siri.shown) siri.end() else homeSignal++
+        }
     }
 
     override fun onDestroy() {
         Widgets.forgetViews()
+        siri.destroy()
         Front.set(this, false)
         unregisterReceiver(screenReceiver)
         getSystemService(LauncherApps::class.java).unregisterCallback(appsChanged)

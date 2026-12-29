@@ -1167,7 +1167,10 @@ private fun rememberControls(visible: Boolean, onClose: () -> Unit): Controls {
                     ContentResolver.setMasterSyncAutomatically(!syncing)
                     syncing = !syncing
                 }
-                "assistant" -> context.openSiri()
+                "assistant" -> {
+                    onClose()
+                    context.openSiri()
+                }
                 "feed" -> context.openSkuiSettings(SettingsPage.Notices)
                 "skui" -> context.openSkuiSettings()
                 // As on iOS 27, a timer is set in the island, not in the clock app.

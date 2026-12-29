@@ -3,9 +3,11 @@ package com.example.glasslauncher
 import android.annotation.SuppressLint
 import android.app.NotificationManager
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.LauncherApps
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
@@ -89,6 +91,22 @@ private val Green = Color(0xFF30D158)
 
 fun Context.open(intent: Intent) {
     runCatching { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+}
+
+/** Opens an app from anywhere, in whichever profile it lives. */
+internal fun Context.startApp(app: InstalledApp) {
+    LauncherState.noteLaunch(app.key)
+    if (app.user != null) {
+        runCatching {
+            getSystemService(LauncherApps::class.java)
+                .startMainActivity(ComponentName(app.packageName, app.activityName), app.user, null, null)
+        }
+        return
+    }
+    open(
+        Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClassName(app.packageName, app.activityName)
+            .addFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+    )
 }
 
 internal fun Context.openSkuiSettings(page: SettingsPage = SettingsPage.Root) {

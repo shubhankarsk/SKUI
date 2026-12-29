@@ -56,6 +56,22 @@ data class LauncherPreferencesState(
     /** Work apps, second copies and repeats on the Home pages too, not only in the App Library. */
     val showCopies: Boolean = false,
     val siriButton: Boolean = true,
+    /** Says its answers aloud when it was spoken to. */
+    val siriSpeaks: Boolean = true,
+    /** Keeps quiet while the phone is on silent or vibrate, as iOS does after its button is pressed. */
+    val siriHush: Boolean = true,
+    /** A pull down that starts on the island opens Search or Ask. */
+    val siriPull: Boolean = true,
+    /** Shows on the card what was asked. */
+    val siriRequest: Boolean = true,
+    /** Whether Siri may use the internet for weather, exchange rates and general knowledge. */
+    val siriWeb: Boolean = true,
+    /** Where the weather is asked about when no place is named. */
+    val siriCity: String = "",
+    /** Opens in place of Bixby when Bixby is woken by voice or by its key. */
+    val siriTakesOver: Boolean = false,
+    /** The assistant app that questions were last passed on to. */
+    val siriHelper: String = "",
     val homeTipDismissed: Boolean = false,
     val matchTipDismissed: Boolean = false,
     val islandGlass: Boolean = true,
@@ -99,6 +115,14 @@ class LauncherPrefsStore(context: Context) {
             badges = prefs.getBoolean("icon_badges", d.badges),
             showCopies = prefs.getBoolean("show_copies", d.showCopies),
             siriButton = prefs.getBoolean("siri_button", d.siriButton),
+            siriSpeaks = prefs.getBoolean("siri_speaks", d.siriSpeaks),
+            siriHush = prefs.getBoolean("siri_hush", d.siriHush),
+            siriPull = prefs.getBoolean("siri_pull", d.siriPull),
+            siriRequest = prefs.getBoolean("siri_request", d.siriRequest),
+            siriWeb = prefs.getBoolean("siri_web", d.siriWeb),
+            siriCity = prefs.getString("siri_city", null) ?: d.siriCity,
+            siriTakesOver = prefs.getBoolean("siri_takes_over", d.siriTakesOver),
+            siriHelper = prefs.getString("siri_helper", null) ?: d.siriHelper,
             homeTipDismissed = prefs.getBoolean("home_tip_dismissed", d.homeTipDismissed),
             matchTipDismissed = prefs.getBoolean("match_tip_dismissed", d.matchTipDismissed),
             islandGlass = prefs.getBoolean("island_glass", d.islandGlass),
@@ -138,6 +162,14 @@ class LauncherPrefsStore(context: Context) {
             .putBoolean("icon_badges", state.badges)
             .putBoolean("show_copies", state.showCopies)
             .putBoolean("siri_button", state.siriButton)
+            .putBoolean("siri_speaks", state.siriSpeaks)
+            .putBoolean("siri_hush", state.siriHush)
+            .putBoolean("siri_pull", state.siriPull)
+            .putBoolean("siri_request", state.siriRequest)
+            .putBoolean("siri_web", state.siriWeb)
+            .putString("siri_city", state.siriCity)
+            .putBoolean("siri_takes_over", state.siriTakesOver)
+            .putString("siri_helper", state.siriHelper)
             .putBoolean("home_tip_dismissed", state.homeTipDismissed)
             .putBoolean("match_tip_dismissed", state.matchTipDismissed)
             .putBoolean("island_glass", state.islandGlass)

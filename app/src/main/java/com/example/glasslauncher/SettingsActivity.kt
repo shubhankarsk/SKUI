@@ -1,15 +1,9 @@
 package com.example.glasslauncher
 
-import kotlinx.coroutines.delay
-import androidx.compose.runtime.produceState
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.Mic
-import android.content.pm.PackageManager
-import android.content.Context
-import androidx.compose.material.icons.rounded.Tune
 import android.app.role.RoleManager
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -46,6 +40,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
@@ -54,30 +51,41 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 internal enum class SettingsPage(val title: String) {
     Root("Settings"),
@@ -532,19 +540,15 @@ private fun SettingsScreen(onPickWallpaper: () -> Unit, onSetDefault: () -> Unit
                 }
 
                 SettingsPage.Siri -> {
-                    GroupTitle(colors, "HEY SIRI")
-                    Group(colors) { ActionRow("Open Bixby Settings", colors.link) { context.openBixbySettings() } }
-                    Footer(
-                        colors,
-                        "Bixby can learn a wake phrase of your own. In Samsung's Settings go to Advanced features, Bixby, Labs and turn " +
-                            "on Create wake-up phrase. Then open Voice wake-up, tap Create wake-up phrase and say Hey Siri. " +
-                            "Not every Bixby version has it."
-                    )
                     Group(colors) {
                         ActionRow("Try Siri", colors.link) { context.openSiri() }
                         Line(colors)
                         SwitchRow(colors, "Button on Home Screen", prefs.siriButton) {
                             LauncherState.update(prefs.copy(siriButton = it))
+                        }
+                        Line(colors)
+                        SwitchRow(colors, "Pull Down on the Island", prefs.siriPull) {
+                            LauncherState.update(prefs.copy(siriPull = it))
                         }
                         Line(colors)
                         ActionRow("Choose Digital Assistant", colors.link) {
@@ -553,8 +557,46 @@ private fun SettingsScreen(onPickWallpaper: () -> Unit, onSetDefault: () -> Unit
                     }
                     Footer(
                         colors,
-                        "The glow is SKUI's. Bixby does the listening and answering. To use it from any app, choose SKUI as the " +
-                            "digital assistant, then set the side button's long press to Digital assistant in Samsung's settings."
+                        "Siri lives in the island. It hears you through this phone's own speech recognition (" + remember { recognizers(context) } +
+                            "), which may use the internet, and works out what you mean on the phone. A pull that starts on the island opens Search or Ask. " +
+                            "For the side button, choose SKUI as the digital assistant, then set the button's long press to Digital assistant in " +
+                            "Samsung's Settings, Advanced features, Side button."
+                    )
+                    Group(colors) {
+                        SwitchRow(colors, "Speak Answers", prefs.siriSpeaks) { LauncherState.update(prefs.copy(siriSpeaks = it)) }
+                        if (prefs.siriSpeaks) {
+                            Line(colors)
+                            SwitchRow(colors, "Quiet on Silent and Vibrate", prefs.siriHush) { LauncherState.update(prefs.copy(siriHush = it)) }
+                        }
+                        Line(colors)
+                        SwitchRow(colors, "Show What I Asked", prefs.siriRequest) { LauncherState.update(prefs.copy(siriRequest = it)) }
+                    }
+                    Footer(colors, "Typed requests are always answered without a voice.")
+                    Group(colors) {
+                        SwitchRow(colors, "Answers from the Web", prefs.siriWeb) { LauncherState.update(prefs.copy(siriWeb = it)) }
+                        if (prefs.siriWeb) {
+                            Line(colors)
+                            FieldRow(colors, "Weather City", prefs.siriCity, "Asked once") { LauncherState.update(prefs.copy(siriCity = it)) }
+                        }
+                    }
+                    Footer(
+                        colors,
+                        "Weather comes from Open-Meteo, facts from Wikipedia and exchange rates from ExchangeRate-API. They receive only the place, " +
+                            "topic or currency you ask about, with no account and no location. SKUI uses the internet for nothing else."
+                    )
+                    GroupTitle(colors, "HEY SIRI")
+                    Group(colors) {
+                        ActionRow("Open Bixby Settings", colors.link) { context.openBixbySettings() }
+                        Line(colors)
+                        SwitchRow(colors, "Open Siri Instead of Bixby", prefs.siriTakesOver) {
+                            LauncherState.update(prefs.copy(siriTakesOver = it))
+                        }
+                    }
+                    Footer(
+                        colors,
+                        "Only Samsung's assistant may listen for a phrase all day. Bixby can learn one of your own: in Samsung's Settings go to " +
+                            "Advanced features, Bixby, Labs and turn on Create wake-up phrase, then under Voice wake-up record Hey Siri. Not every " +
+                            "Bixby version has it. With the switch above on, SKUI's Siri opens as soon as Bixby does. That is an experiment, and needs SKUI Panels."
                     )
                 }
 
@@ -668,6 +710,41 @@ private fun SwitchRow(colors: Palette, label: String, checked: Boolean, onChange
         IosSwitch(checked, label, onChange)
     }
 }
+
+/** A name on the left and a field to write in on the right. */
+@Composable
+private fun FieldRow(colors: Palette, label: String, value: String, hint: String, onChange: (String) -> Unit) {
+    var text by remember { mutableStateOf(value) }
+    val keyboard = LocalFocusManager.current
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+        horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, color = colors.text, fontSize = 17.sp)
+        BasicTextField(
+            value = text, onValueChange = {
+                text = it
+                onChange(it.trim())
+            },
+            singleLine = true, textStyle = TextStyle(color = colors.secondary, fontSize = 17.sp, textAlign = TextAlign.End), cursorBrush = SolidColor(colors.link),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { keyboard.clearFocus() }),
+            modifier = Modifier.weight(1f).padding(start = 16.dp).semantics { contentDescription = label },
+            decorationBox = { field ->
+                Box(contentAlignment = Alignment.CenterEnd) {
+                    if (text.isEmpty()) Text(hint, color = colors.secondary.copy(alpha = 0.6f), fontSize = 17.sp, maxLines = 1)
+                    field()
+                }
+            }
+        )
+    }
+}
+
+/** The names of the speech recognition this phone offers to apps. */
+private fun recognizers(context: Context): String = runCatching {
+    val manager = context.packageManager
+    manager.queryIntentServices(Intent("android.speech.RecognitionService"), 0)
+        .map { it.serviceInfo.applicationInfo.loadLabel(manager).toString() }.distinct().joinToString(", ")
+}.getOrDefault("").ifEmpty { "none found" }
 
 @Composable
 private fun SliderRow(colors: Palette, label: String, valueText: String, value: Float, onChange: (Float) -> Unit) {

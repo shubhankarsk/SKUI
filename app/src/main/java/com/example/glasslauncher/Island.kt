@@ -275,7 +275,7 @@ private fun rememberSecond(info: LiveInfo?): Long {
  * The Dynamic Island. It hugs the camera at rest, shows what is going on in the phone, and splits in two
  * when two things are. Tap or hold to open it, tap it open to go to the app, swipe it sideways to put it away.
  *
- * [resting] draws the empty island too. [onActive] is told how many things show: 0, 1 or 2. [locked] keeps private words and other apps out of reach.
+ * [resting] draws the empty island too, and [quiet] keeps it empty. [onActive] is told how many things show: 0, 1 or 2. [locked] keeps private words and other apps out of reach.
  */
 @Composable
 fun DynamicIsland(
@@ -283,6 +283,7 @@ fun DynamicIsland(
     open: MutableState<Boolean> = remember { mutableStateOf(false) },
     resting: Boolean = true,
     locked: Boolean = false,
+    quiet: Boolean = false,
     onActive: (Int) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -329,7 +330,7 @@ fun DynamicIsland(
             checked = System.currentTimeMillis()
         }
     }
-    val lives = buildList {
+    val lives = if (quiet) emptyList() else buildList {
         if (setting) add(LiveKind.SetTimer to Live(LiveKind.SetTimer, "set timer"))
         if (siri) add(LiveKind.Siri to Live(LiveKind.Siri, "siri"))
         PhoneFeed.notices.forEach { notice ->
@@ -674,6 +675,29 @@ private fun TimerRow(notice: Notice, info: LiveInfo?, now: Long, locked: Boolean
     }
 }
 
+/** A screen recording, with the red button that ends it. Samsung's notice stops the recording when it is opened. */
+@Composable
+private fun RecordRow(notice: Notice, time: String?, locked: Boolean, onSend: (PendingIntent) -> Unit) {
+    val stop = notice.actions.firstOrNull { (label, _) -> "stop" in label.lowercase() }?.second
+        ?: notice.open?.takeIf { "stop" in (notice.title + notice.text).lowercase() }
+    Row(
+        Modifier.width(pt(Ios.ISLAND_WIDTH)).height(pt(88f)).padding(start = pt(22f), end = pt(18f), top = pt(6f)),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Screen Recording", color = Color.White, fontSize = ptText(17f), fontWeight = FontWeight.SemiBold, maxLines = 1)
+            if (time != null) Text(time, color = Red, fontSize = ptText(17f), fontWeight = FontWeight.Medium, maxLines = 1, style = evenDigits)
+        }
+        if (stop != null && !locked) {
+            Box(
+                Modifier.size(pt(50f)).border(pt(3f), Color.White.copy(alpha = 0.9f), CircleShape).clip(CircleShape).clickable { onSend(stop) }
+                    .semantics { contentDescription = "Stop recording" },
+                contentAlignment = Alignment.Center
+            ) { Box(Modifier.size(pt(19f)).background(Red, RoundedCornerShape(pt(5f)))) }
+        }
+    }
+}
+
 @Composable
 private fun PulseRow(pulse: Pulse) {
     Row(
@@ -780,6 +804,7 @@ private fun OpenIsland(live: Live, audio: AudioManager, torch: Torch, locked: Bo
     val info = notice?.live
     val now = rememberSecond(info)
     if (live.kind == LiveKind.Torch) return TorchPanel(torch)
+    if (live.kind == LiveKind.Record && notice != null) return RecordRow(notice, info?.clockAt(now), locked, onSend)
     if (live.kind == LiveKind.Timer && notice != null) return TimerRow(notice, info, now, locked, onSend)
     Column(
         // The bottom is left to the clear edge, so nothing there has to be read.

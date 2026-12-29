@@ -8,7 +8,13 @@ import android.content.pm.ShortcutInfo
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -35,6 +41,7 @@ import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -236,6 +243,31 @@ internal fun QuickActions(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/** What the Edit button opens: the same glass and rows as an icon's menu, growing out of the button. */
+@Composable
+internal fun EditMenu(shown: Boolean, onWidgets: () -> Unit, onCustomize: () -> Unit, onClose: () -> Unit, modifier: Modifier) {
+    val dark = isSystemInDarkTheme()
+    val ink = if (dark) Color.White else Color(0xFF1C1C1E)
+    val origin = TransformOrigin(0.16f, 0f)
+    AnimatedVisibility(
+        visible = shown, enter = fadeIn(tween(90)) + scaleIn(iosFloat(0.27f, 0.8f), 0.22f, origin),
+        exit = fadeOut(tween(100)) + scaleOut(tween(110), 0.6f, origin)
+    ) {
+        // A touch anywhere else puts it away.
+        Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { onClose() } }) {
+            Box(modifier.width(pt(Ios.MENU_WIDTH)).glass(pt(Ios.MENU_CORNER), gel = false)) {
+                Column(
+                    Modifier.background(if (dark) Color(0xFF1E1E22).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.8f))
+                        .padding(vertical = pt(9f))
+                ) {
+                    MenuRow("Add Widget", Icons.Rounded.Widgets, ink, onWidgets)
+                    MenuRow("Customize", Icons.Rounded.Tune, ink, onCustomize)
                 }
             }
         }

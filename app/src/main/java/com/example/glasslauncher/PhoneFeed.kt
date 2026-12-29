@@ -449,7 +449,7 @@ class SkuiNotificationService : NotificationListenerService() {
         return Bitmap.createScaledBitmap(plain, plain.width * 640 / longest, plain.height * 640 / longest, true)
     }
 
-    /** Only covers already on the phone; SKUI has no internet permission. */
+    /** Only covers already on the phone. Nothing is fetched for them. */
     private fun linked(link: String?): Bitmap? {
         if (link == null || !link.startsWith("content:")) return null
         return contentResolver.openInputStream(Uri.parse(link))?.use { BitmapFactory.decodeStream(it) }?.fitted()
