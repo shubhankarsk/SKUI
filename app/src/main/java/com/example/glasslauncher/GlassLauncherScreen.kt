@@ -1,5 +1,6 @@
 package com.example.glasslauncher
 
+import android.content.ComponentName
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -266,6 +267,8 @@ fun IosExactLauncherScreen(
     val drawer = remember { Panel() }
     val notices = remember { Panel() }
     val noticeList = rememberLazyListState()
+    val island = remember { mutableStateOf(false) }
+    LaunchedEffect(returnSignal, wallpaper) { LauncherState.checkPhoneWallpaper(context) }
     val keyboardOwner = LocalFocusManager.current
     // True while Android is showing its own status bar after a pull from the very top.
     var systemBarUp by remember { mutableStateOf(false) }
@@ -569,6 +572,8 @@ fun IosExactLauncherScreen(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     val top = down.position.y < topStrip
+                    // Touching anything else folds an open island away.
+                    if (island.value && down.position.y > 230.dp.toPx()) island.value = false
                     if (editing || controls.open || search.open || notices.open || openFolderId != null || menuId != null ||
                         ((drawer.open || pagerState.currentPage == latestLibraryPage) && !top)
                     ) return@awaitEachGesture
@@ -930,6 +935,15 @@ fun IosExactLauncherScreen(
                 onDismiss = { LauncherState.update(prefs.copy(homeTipDismissed = true)) },
                 modifier = tipPlace
             )
+        } else if (tipFits && layout != null && !LauncherState.phoneMatches && !prefs.matchTipDismissed) {
+            TipCard(
+                "Match your phone's wallpaper",
+                "Your phone's own wallpaper still flashes when you leave an app. Use the SKUI photo there and on the lock screen too?",
+                "Use Same Photo",
+                onChoose = { LauncherState.applyToPhone(context) { } },
+                onDismiss = { LauncherState.update(prefs.copy(matchTipDismissed = true)) },
+                modifier = tipPlace
+            )
         } else if (wallpaper == null && !prefs.glassTipDismissed && tipFits && layout != null) {
             TipCard(
                 "Turn on Liquid Glass",
@@ -1148,7 +1162,8 @@ fun IosExactLauncherScreen(
         }
         if (prefs.showIsland) {
             DynamicIsland(
-                Modifier.align(Alignment.TopCenter).padding(top = ((topInset - 34.dp) / 2).coerceAtLeast(2.dp))
+                Modifier.align(Alignment.TopCenter).padding(top = ((topInset - 34.dp) / 2).coerceAtLeast(2.dp)),
+                island
             )
         }
     }
@@ -1353,7 +1368,7 @@ private fun Badge(entry: Entry, modifier: Modifier) {
         is Entry.Folder -> entry.keys
     }
     val counts = PhoneFeed.counts
-    val total = keys.map { it.substringBefore('/') }.distinct().sumOf { counts[it] ?: 0 }
+    val total = keys.map { ownerOf(it) }.distinct().sumOf { counts[it] ?: 0 }
     if (total == 0) return
     Box(
         modifier.offset(x = 8.dp, y = (-8).dp).height(23.dp).widthIn(min = 23.dp)
@@ -1379,15 +1394,15 @@ private fun IconLabel(label: String) {
 }
 
 /** Up to four of the app's own shortcuts. Android only shares them with the default Home app. */
-private fun shortcutsFor(context: Context, packageName: String): List<ShortcutInfo> = runCatching {
+private fun shortcutsFor(context: Context, app: InstalledApp): List<ShortcutInfo> = runCatching {
     val launcher = context.getSystemService(LauncherApps::class.java)
     if (!launcher.hasShortcutHostPermission()) return emptyList()
     val query = LauncherApps.ShortcutQuery()
-        .setPackage(packageName)
+        .setPackage(app.packageName)
         .setQueryFlags(
             LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST
         )
-    launcher.getShortcuts(query, Process.myUserHandle()).orEmpty()
+    launcher.getShortcuts(query, app.user ?: Process.myUserHandle()).orEmpty()
         .filter { it.isEnabled }
         .sortedBy { it.rank }
         .take(4)
@@ -1405,7 +1420,7 @@ private fun QuickActions(
 ) {
     val context = LocalContext.current
     val app = (entry as? Entry.App)?.let { appsByKey[it.key] }
-    val shortcuts = remember(entry.id) { app?.let { shortcutsFor(context, it.packageName) }.orEmpty() }
+    val shortcuts = remember(entry.id) { app?.let { shortcutsFor(context, it) }.orEmpty() }
     val shown = remember { Animatable(0f) }
     LaunchedEffect(Unit) { shown.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 420f)) }
     val below = anchor.center.y < rootSize.height * 0.5f
@@ -1472,11 +1487,22 @@ private fun QuickActions(
                     val target = Uri.parse("package:${app.packageName}")
                     MenuRow("App Info") {
                         onClose()
-                        context.open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, target))
+                        if (app.user == null) {
+                            context.open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, target))
+                        } else {
+                            runCatching {
+                                context.getSystemService(LauncherApps::class.java).startAppDetailsActivity(
+                                    ComponentName(app.packageName, app.activityName), app.user, null, null
+                                )
+                            }
+                        }
                     }
-                    MenuRow("Delete App", Color(0xFFFF6961)) {
-                        onClose()
-                        context.open(Intent(Intent.ACTION_DELETE, target))
+                    // Work apps belong to the company, which decides what can be removed.
+                    if (app.user == null) {
+                        MenuRow("Delete App", Color(0xFFFF6961)) {
+                            onClose()
+                            context.open(Intent(Intent.ACTION_DELETE, target))
+                        }
                     }
                 }
             }
@@ -1574,8 +1600,11 @@ private fun SearchOverlay(
     val context = LocalContext.current
     var query by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
-    val matches = remember(apps, query) {
+    val recent = LauncherState.recent
+    val matches = remember(apps, query, recent) {
         val wanted = query.trim()
+        // Like Spotlight: a few likely apps until something is typed.
+        if (wanted.isEmpty()) return@remember LauncherState.suggested(apps, 2 * COLUMNS)
         apps.filter { it.label.contains(wanted, ignoreCase = true) }
             .sortedBy { !it.label.startsWith(wanted, ignoreCase = true) }
     }
@@ -1600,6 +1629,10 @@ private fun SearchOverlay(
             .padding(start = 16.dp, end = 16.dp, top = topInset + 14.dp, bottom = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        Text(
+            if (query.isBlank()) "Suggestions" else "Apps", color = Color.White.copy(alpha = 0.75f), fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 8.dp, top = 6.dp)
+        )
         LazyVerticalGrid(
             columns = GridCells.Fixed(COLUMNS),
             verticalArrangement = Arrangement.spacedBy(20.dp),
@@ -1849,9 +1882,14 @@ private fun AppLibraryPage(apps: List<InstalledApp>, flight: Flight, onLaunchApp
     var openCategory by remember { mutableStateOf<String?>(null) }
     var origin by remember { mutableStateOf(TransformOrigin.Center) }
     val focusManager = LocalFocusManager.current
-    val groups = remember(apps) {
-        val recent = "Recently Added" to apps.sortedByDescending { it.installedAt }.take(16)
-        listOf(recent) + apps.groupBy { categoryName(it.category) }.toList()
+    val opened = LauncherState.recent
+    val groups = remember(apps, opened) {
+        val first = listOf(
+            "Suggestions" to LauncherState.suggested(apps, 4),
+            "Recently Added" to apps.sortedByDescending { it.installedAt }.take(16),
+            "Work" to apps.filter { it.user != null }
+        ).filter { it.second.isNotEmpty() }
+        first + apps.filter { it.user == null }.groupBy { categoryName(it.category) }.toList()
             .sortedBy { if (it.first == "Other") "~" else it.first }
     }
     val leaveSearch = {

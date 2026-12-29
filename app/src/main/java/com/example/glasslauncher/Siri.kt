@@ -1,5 +1,7 @@
 package com.example.glasslauncher
 
+import android.os.Process
+import android.content.pm.LauncherApps
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -55,11 +57,37 @@ private fun turned(phase: Float): List<Color> = List(13) { step ->
 fun Context.openSiri() =
     open(Intent(this, SiriActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION))
 
+/** Bixby's icon offers "speak" and "type" shortcuts. This finds the speaking one by name, or by elimination. */
+fun voiceShortcut(names: List<String>): Int {
+    val typing = Regex("typ(e|ing)|text|keyboard|chat", RegexOption.IGNORE_CASE)
+    val speaking = Regex("voice|speak|talk|say|listen|mic", RegexOption.IGNORE_CASE)
+    val clear = names.indexOfFirst { speaking.containsMatchIn(it) && !typing.containsMatchIn(it) }
+    if (clear >= 0) return clear
+    val rest = names.indices.filter { !typing.containsMatchIn(names[it]) }
+    return if (names.size == 2 && rest.size == 1) rest.first() else -1
+}
+
+/** Android shares another app's shortcuts only with the default Home app. */
+private fun startBixbyVoice(context: Context): Boolean = runCatching {
+    val launcher = context.getSystemService(LauncherApps::class.java)
+    if (!launcher.hasShortcutHostPermission()) return false
+    val query = LauncherApps.ShortcutQuery().setPackage(BIXBY).setQueryFlags(
+        LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST
+    )
+    val all = launcher.getShortcuts(query, Process.myUserHandle()).orEmpty().filter { it.isEnabled }
+    // The app's own id says more than a label that changes with the phone's language.
+    val at = voiceShortcut(all.map { it.id }).takeIf { it >= 0 } ?: voiceShortcut(all.map { it.shortLabel?.toString().orEmpty() })
+    if (at < 0) return false
+    launcher.startShortcut(all[at], null, null)
+    true
+}.getOrDefault(false)
+
 /**
  * Hands over to Bixby, which does all the listening and answering. Samsung publishes no way to start
- * it, so this tries its voice entry first and its own app last.
+ * it, so this uses its speaking shortcut first and its own app last.
  */
 fun launchBixby(context: Context): Boolean {
+    if (startBixbyVoice(context)) return true
     val manager = context.packageManager
     val tries = listOf(
         Intent(Intent.ACTION_VOICE_COMMAND).setPackage(BIXBY),

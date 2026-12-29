@@ -1,5 +1,12 @@
 package com.example.glasslauncher
 
+import android.util.DisplayMetrics
+import android.os.UserManager
+import android.os.UserHandle
+import android.os.Process
+import android.content.pm.LauncherApps
+import android.content.pm.ApplicationInfo
+import android.content.ComponentName
 import android.os.SystemClock
 import android.app.ActivityOptions
 import android.app.KeyguardManager
@@ -41,8 +48,6 @@ import kotlin.concurrent.thread
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.pow
-import kotlin.math.sign
 import kotlin.math.sin
 
 data class InstalledApp(
@@ -53,9 +58,18 @@ data class InstalledApp(
     val category: Int = -1,
     val installedAt: Long = 0L,
     /** White symbol on transparency, made only for the Clear icon style. */
-    val glyph: ImageBitmap? = null
+    val glyph: ImageBitmap? = null,
+    /** The work (or second) profile this copy lives in, or null for the owner's own apps. */
+    val user: UserHandle? = null,
+    val profile: Long = 0L
 ) {
-    val key: String get() = "$packageName/$activityName"
+    val key: String get() = "$packageName/$activityName" + if (user == null) "" else "#$profile"
+}
+
+/** Tells an app's notifications apart from those of its copy in the work profile. */
+fun ownerOf(key: String): String {
+    val profile = key.substringAfter('#', "")
+    return key.substringBefore('/') + if (profile.isEmpty()) "" else "#$profile"
 }
 
 class MainActivity : ComponentActivity() {
@@ -84,7 +98,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private val packageReceiver = object : BroadcastReceiver() {
+    /** Hears about apps in every profile, where a broadcast would only cover the owner's. */
+    private val appsChanged = object : LauncherApps.Callback() {
+        override fun onPackageAdded(packageName: String, user: UserHandle) = reloadApps()
+        override fun onPackageRemoved(packageName: String, user: UserHandle) = reloadApps()
+        override fun onPackageChanged(packageName: String, user: UserHandle) = reloadApps()
+        override fun onPackagesAvailable(names: Array<out String>, user: UserHandle, replacing: Boolean) = reloadApps()
+        override fun onPackagesUnavailable(names: Array<out String>, user: UserHandle, replacing: Boolean) = reloadApps()
+    }
+
+    private val profileReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = reloadApps()
     }
 
@@ -111,11 +134,10 @@ class MainActivity : ComponentActivity() {
         registerReceiver(screenReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF).apply {
             addAction(Intent.ACTION_USER_PRESENT)
         })
-        registerReceiver(packageReceiver, IntentFilter().apply {
-            addAction(Intent.ACTION_PACKAGE_ADDED)
-            addAction(Intent.ACTION_PACKAGE_REMOVED)
-            addAction(Intent.ACTION_PACKAGE_CHANGED)
-            addDataScheme("package")
+        getSystemService(LauncherApps::class.java).registerCallback(appsChanged)
+        registerReceiver(profileReceiver, IntentFilter(Intent.ACTION_MANAGED_PROFILE_ADDED).apply {
+            addAction(Intent.ACTION_MANAGED_PROFILE_REMOVED)
+            addAction(Intent.ACTION_MANAGED_PROFILE_UNLOCKED)
         })
 
         setContent {
@@ -201,7 +223,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         unregisterReceiver(screenReceiver)
-        unregisterReceiver(packageReceiver)
+        getSystemService(LauncherApps::class.java).unregisterCallback(appsChanged)
+        unregisterReceiver(profileReceiver)
         super.onDestroy()
     }
 
@@ -243,7 +266,7 @@ class MainActivity : ComponentActivity() {
         return packageManager.queryIntentActivities(query, 0)
             .filter { it.activityInfo.name != MainActivity::class.java.name }
             .mapNotNull { info ->
-                val icon = runCatching { info.loadIcon(packageManager).toIcon(uniform) }.getOrNull()
+                val icon = runCatching { info.loadIcon(packageManager).undimmed(info.activityInfo.applicationInfo, info.iconResource).toIcon(uniform) }.getOrNull()
                     ?: return@mapNotNull null
                 InstalledApp(
                     packageName = info.activityInfo.packageName,
@@ -257,10 +280,54 @@ class MainActivity : ComponentActivity() {
                     }.getOrDefault(0L)
                 )
             }
+            .plus(loadProfileApps(uniform, clear))
             .sortedBy { it.label.lowercase() }
     }
 
+    /** Apps in the work profile, or in a second copy such as Dual Messenger, marked with a small badge. */
+    private fun loadProfileApps(uniform: Boolean, clear: Boolean): List<InstalledApp> {
+        val launcher = getSystemService(LauncherApps::class.java)
+        val users = getSystemService(UserManager::class.java)
+        val profiles = runCatching { launcher.profiles }.getOrDefault(emptyList()).filter { it != Process.myUserHandle() }
+        return profiles.flatMap { user ->
+            val serial = users.getSerialNumberForUser(user)
+            runCatching { launcher.getActivityList(null, user) }.getOrDefault(emptyList())
+                // Android invents this entry for apps that have no screen to open.
+                .filter { it.componentName.className != "android.app.AppDetailsActivity" }
+                .mapNotNull { info ->
+                    val plain = runCatching {
+                        info.getIcon(0).undimmed(info.applicationInfo, info.applicationInfo.icon).toIcon(uniform)
+                    }.getOrNull() ?: return@mapNotNull null
+                    InstalledApp(
+                        packageName = info.componentName.packageName,
+                        activityName = info.componentName.className,
+                        label = info.label.toString(),
+                        icon = plain.withWorkBadge().asImageBitmap(),
+                        glyph = if (clear) clearGlyph(plain).withWorkBadge().asImageBitmap() else null,
+                        category = info.applicationInfo.category,
+                        installedAt = info.firstInstallTime,
+                        user = user,
+                        profile = serial
+                    )
+                }
+        }
+    }
+
+    /**
+     * Samsung darkens icons its theme does not cover while dark mode is on. For those, this reads the
+     * app's own artwork; icons that come from a theme are left as the theme drew them.
+     */
+    private fun Drawable.undimmed(app: ApplicationInfo, resource: Int): Drawable {
+        if (this !is AdaptiveIconDrawable || resource == 0) return this
+        val own = runCatching {
+            packageManager.getResourcesForApplication(app)
+                .getDrawableForDensity(resource, DisplayMetrics.DENSITY_XXXHIGH, null)
+        }.getOrNull()
+        return own as? AdaptiveIconDrawable ?: this
+    }
+
     private fun launchApp(app: InstalledApp, from: Rect?) {
+        LauncherState.noteLaunch(app.key)
         val intent = Intent(Intent.ACTION_MAIN)
             .addCategory(Intent.CATEGORY_LAUNCHER)
             .setClassName(app.packageName, app.activityName)
@@ -269,24 +336,69 @@ class MainActivity : ComponentActivity() {
             ActivityOptions.makeScaleUpAnimation(window.decorView, it.left, it.top, it.width(), it.height())
                 .toBundle()
         }
+        if (app.user != null) {
+            // Android itself offers to switch work apps back on if they are paused.
+            runCatching {
+                getSystemService(LauncherApps::class.java)
+                    .startMainActivity(ComponentName(app.packageName, app.activityName), app.user, from, zoom)
+            }
+            return
+        }
         runCatching { startActivity(intent, zoom) }
     }
 }
 
 private const val ICON_PX = 192
 
-/** The continuous-corner "squircle" that iOS icons use. */
+/** The iOS icon outline: a rounded square whose corners ease into its sides, with no visible join. */
 private val squircle: Path by lazy {
+    val size = ICON_PX.toFloat()
+    val r = size * 0.225f
     Path().apply {
-        val r = ICON_PX / 2f
-        for (step in 0 until 360) {
-            val angle = step * PI / 180.0
-            val x = r + r * (sign(cos(angle)) * abs(cos(angle)).pow(0.4)).toFloat()
-            val y = r + r * (sign(sin(angle)) * abs(sin(angle)).pow(0.4)).toFloat()
-            if (step == 0) moveTo(x, y) else lineTo(x, y)
+        // Draws one corner four times, turning the square a quarter each time.
+        fun point(turn: Int, x: Float, y: Float): FloatArray = when (turn) {
+            0 -> floatArrayOf(size - x, y)
+            1 -> floatArrayOf(size - y, size - x)
+            2 -> floatArrayOf(x, size - y)
+            else -> floatArrayOf(y, x)
+        }
+        repeat(4) { turn ->
+            val p = iconCorner.map { (x, y) -> point(turn, x * r, y * r) }
+            if (turn == 0) moveTo(p[0][0], p[0][1]) else lineTo(p[0][0], p[0][1])
+            for (i in 1 until p.size step 3) {
+                cubicTo(p[i][0], p[i][1], p[i + 1][0], p[i + 1][1], p[i + 2][0], p[i + 2][1])
+            }
         }
         close()
     }
+}
+
+/** One corner as three curves, measured from that corner in units of the radius. */
+private val iconCorner = listOf(
+    1.528665f to 0f, 1.088493f to 0f, 0.868407f to 0f, 0.631494f to 0.074911f,
+    0.372824f to 0.16906f, 0.16906f to 0.372824f, 0.074911f to 0.631494f,
+    0f to 0.868407f, 0f to 1.088493f, 0f to 1.528665f
+)
+
+/** A small blue briefcase in the corner, so a work app is never mistaken for the personal one. */
+internal fun Bitmap.withWorkBadge(): Bitmap {
+    val out = Bitmap.createBitmap(ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(out)
+    canvas.drawBitmap(this, 0f, 0f, null)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    val x = 156f
+    val y = 156f
+    paint.color = 0xFFFFFFFF.toInt()
+    canvas.drawCircle(x, y, 35f, paint)
+    paint.color = 0xFF0A84FF.toInt()
+    canvas.drawCircle(x, y, 31f, paint)
+    paint.color = 0xFFFFFFFF.toInt()
+    canvas.drawRoundRect(x - 17f, y - 9f, x + 17f, y + 15f, 5f, 5f, paint)
+    canvas.drawRoundRect(x - 8f, y - 16f, x + 8f, y - 6f, 4f, 4f, paint)
+    paint.color = 0xFF0A84FF.toInt()
+    canvas.drawRect(x - 4f, y - 12f, x + 4f, y - 9f, paint)
+    canvas.drawRect(x - 17f, y + 1f, x + 17f, y + 3.5f, paint)
+    return out
 }
 
 private fun clearGlyph(icon: Bitmap): Bitmap {

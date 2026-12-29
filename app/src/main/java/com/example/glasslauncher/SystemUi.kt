@@ -1,5 +1,6 @@
 package com.example.glasslauncher
 
+import androidx.compose.runtime.MutableState
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.WindowInsets
@@ -259,11 +260,11 @@ fun IosStatusBar(
 
 /** Hugs the camera at rest, widens for charging or music, and opens into media controls. */
 @Composable
-fun DynamicIsland(modifier: Modifier = Modifier) {
+fun DynamicIsland(modifier: Modifier = Modifier, open: MutableState<Boolean> = remember { mutableStateOf(false) }) {
     val context = LocalContext.current
     val audio = remember { context.getSystemService(AudioManager::class.java) }
     val battery = rememberBattery()
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by open
     val media = PhoneFeed.media
     var sounding by remember { mutableStateOf(false) }
     val playing = media?.playing ?: sounding

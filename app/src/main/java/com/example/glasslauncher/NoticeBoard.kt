@@ -161,8 +161,8 @@ fun NoticeBoard(
                 }
             }
         }
-        items(groups, key = { it.first().packageName }) { group ->
-            val name = group.first().packageName
+        items(groups, key = { it.first().owner }) { group ->
+            val name = group.first().owner
             NoticeGroup(
                 group, minute * 60000L, previews, locked, name in spread, Modifier.animateItem(),
                 onSpread = { spread = if (name in spread) spread - name else spread + name },

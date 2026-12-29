@@ -1,5 +1,8 @@
 package com.example.glasslauncher
 
+import android.os.UserManager
+import android.os.UserHandle
+import android.os.Process
 import android.app.ActivityOptions
 import android.app.Notification
 import android.app.PendingIntent
@@ -8,7 +11,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.PackageManager
+import android.content.pm.LauncherApps
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.Drawable
@@ -47,7 +50,9 @@ class Notice(
     val clearable: Boolean,
     val closesOnOpen: Boolean,
     /** The app asked for this never to appear on a lock screen. */
-    val secret: Boolean
+    val secret: Boolean,
+    /** The package, plus its profile for a work app; see [ownerOf]. */
+    val owner: String = packageName
 )
 
 /** What the phone is playing. [position] was true at [measuredAt], on the time-since-boot clock. */
@@ -74,7 +79,7 @@ data class Media(
 
 /** Notifications grouped by app, newest group first and newest notice first within it. */
 fun groupNotices(notices: List<Notice>): List<List<Notice>> =
-    notices.sortedByDescending { it.time }.groupBy { it.packageName }.values.toList()
+    notices.sortedByDescending { it.time }.groupBy { it.owner }.values.toList()
 
 /** "now", "5m ago", "3h ago", "2d ago", as iOS writes it. */
 fun ago(now: Long, then: Long): String {
@@ -259,7 +264,7 @@ class SkuiNotificationService : NotificationListenerService() {
         main.post {
             if (PhoneFeed.connected) {
                 PhoneFeed.notices = shown.sortedByDescending { it.time }
-                PhoneFeed.counts = shown.filter { it.clearable }.groupingBy { it.packageName }.eachCount()
+                PhoneFeed.counts = shown.filter { it.clearable }.groupingBy { it.owner }.eachCount()
             }
         }
     }
@@ -267,7 +272,8 @@ class SkuiNotificationService : NotificationListenerService() {
     private fun build(sbn: StatusBarNotification, hidden: Boolean): Notice {
         val note = sbn.notification
         val extras = note.extras
-        val (name, icon) = appArt(sbn.packageName)
+        val user = sbn.user.takeIf { it != Process.myUserHandle() }
+        val (name, icon) = appArt(sbn.packageName, user)
         val body = extras.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: extras.getCharSequence(Notification.EXTRA_TEXT)
         return Notice(
             key = sbn.key,
@@ -284,17 +290,26 @@ class SkuiNotificationService : NotificationListenerService() {
                 .take(3).map { it.title.toString() to it.actionIntent },
             clearable = sbn.isClearable,
             closesOnOpen = note.flags and Notification.FLAG_AUTO_CANCEL != 0,
-            secret = hidden || note.visibility == Notification.VISIBILITY_SECRET
+            secret = hidden || note.visibility == Notification.VISIBILITY_SECRET,
+            owner = ownerName(sbn.packageName, user)
         )
     }
 
-    private fun appArt(name: String): Pair<String, ImageBitmap?> = synchronized(icons) {
-        icons.getOrPut(name) {
+    private fun ownerName(name: String, user: UserHandle?): String =
+        if (user == null) name else name + "#" + getSystemService(UserManager::class.java).getSerialNumberForUser(user)
+
+    private fun appArt(name: String, user: UserHandle? = null): Pair<String, ImageBitmap?> = synchronized(icons) {
+        icons.getOrPut(ownerName(name, user)) {
             runCatching {
-                val info = packageManager.getApplicationInfo(name, 0)
+                val info = if (user == null) {
+                    packageManager.getApplicationInfo(name, 0)
+                } else {
+                    getSystemService(LauncherApps::class.java).getApplicationInfo(name, 0, user)
+                }
+                val icon = packageManager.getApplicationIcon(info).toIcon(LauncherState.prefs.uniformIcons)
                 packageManager.getApplicationLabel(info).toString() to
-                    packageManager.getApplicationIcon(info).toIcon(LauncherState.prefs.uniformIcons).asImageBitmap()
-            }.getOrElse { if (it is PackageManager.NameNotFoundException) name.substringAfterLast('.') to null else name to null }
+                    (if (user == null) icon else icon.withWorkBadge()).asImageBitmap()
+            }.getOrElse { name.substringAfterLast('.') to null }
         }
     }
 

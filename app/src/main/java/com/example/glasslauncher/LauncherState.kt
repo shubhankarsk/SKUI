@@ -51,7 +51,8 @@ data class LauncherPreferencesState(
     val lockPreviews: Boolean = false,
     val badges: Boolean = true,
     val siriButton: Boolean = true,
-    val homeTipDismissed: Boolean = false
+    val homeTipDismissed: Boolean = false,
+    val matchTipDismissed: Boolean = false
 )
 
 class LauncherPrefsStore(context: Context) {
@@ -86,7 +87,8 @@ class LauncherPrefsStore(context: Context) {
             lockPreviews = prefs.getBoolean("lock_previews", d.lockPreviews),
             badges = prefs.getBoolean("badges", d.badges),
             siriButton = prefs.getBoolean("siri_button", d.siriButton),
-            homeTipDismissed = prefs.getBoolean("home_tip_dismissed", d.homeTipDismissed)
+            homeTipDismissed = prefs.getBoolean("home_tip_dismissed", d.homeTipDismissed),
+            matchTipDismissed = prefs.getBoolean("match_tip_dismissed", d.matchTipDismissed)
         )
     }
 
@@ -119,6 +121,7 @@ class LauncherPrefsStore(context: Context) {
             .putBoolean("badges", state.badges)
             .putBoolean("siri_button", state.siriButton)
             .putBoolean("home_tip_dismissed", state.homeTipDismissed)
+            .putBoolean("match_tip_dismissed", state.matchTipDismissed)
             .apply()
     }
 
@@ -129,6 +132,15 @@ class LauncherPrefsStore(context: Context) {
     var controlsJson: String?
         get() = prefs.getString("controls_v2", null)
         set(value) = prefs.edit().putString("controls_v2", value).apply()
+
+    var recent: List<String>
+        get() = prefs.getString("recent_apps", null).orEmpty().split('\n').filter { it.isNotEmpty() }
+        set(value) = prefs.edit().putString("recent_apps", value.joinToString("\n")).apply()
+
+    /** The phone wallpaper's number just after SKUI set it. Any later change gives it a new number. */
+    var matchedWallpaper: Int
+        get() = prefs.getInt("matched_wallpaper", -1)
+        set(value) = prefs.edit().putInt("matched_wallpaper", value).apply()
 
     var wallpaperPath: String?
         get() = prefs.getString("wallpaper_path", null)?.takeIf { File(it).exists() }
@@ -153,6 +165,13 @@ object LauncherState {
     /** What Control Center shows, in order. */
     var controls by mutableStateOf(defaultControls)
         private set
+    /** Apps opened from SKUI, latest first, for the suggestions in Search and the App Library. */
+    var recent by mutableStateOf<List<String>>(emptyList())
+        private set
+
+    /** False while the phone's own wallpaper differs from the SKUI photo, which shows as a flash between them. */
+    var phoneMatches by mutableStateOf(true)
+        private set
     var layoutResets by mutableIntStateOf(0)
         private set
 
@@ -170,6 +189,7 @@ object LauncherState {
         store = LauncherPrefsStore(context.applicationContext)
         prefs = store.load()
         controls = store.controlsJson?.let { controlsFromJson(it) } ?: defaultControls
+        recent = store.recent
         store.wallpaperPath?.let { path -> thread { showWallpaper(path) } }
     }
 
@@ -194,6 +214,22 @@ object LauncherState {
         store.controlsJson = controlsToJson(next)
     }
 
+    fun noteLaunch(key: String) {
+        recent = (listOf(key) + recent.filter { it != key }).take(24)
+        store.recent = recent
+    }
+
+    /** What was opened lately, topped up with the newest apps. */
+    fun suggested(apps: List<InstalledApp>, count: Int): List<InstalledApp> {
+        val byKey = apps.associateBy { it.key }
+        return (recent.mapNotNull { byKey[it] } + apps.sortedByDescending { it.installedAt }).distinctBy { it.key }.take(count)
+    }
+
+    fun checkPhoneWallpaper(context: Context) {
+        val now = runCatching { WallpaperManager.getInstance(context).getWallpaperId(WallpaperManager.FLAG_SYSTEM) }.getOrDefault(-1)
+        phoneMatches = store.wallpaperPath == null || (now > 0 && now == store.matchedWallpaper)
+    }
+
     fun resetLayout() {
         layoutResets++
     }
@@ -209,6 +245,8 @@ object LauncherState {
             }.isSuccess
             if (copied) {
                 store.wallpaperPath = dest.absolutePath
+                store.matchedWallpaper = -1
+                main.post { checkPhoneWallpaper(app) }
                 showWallpaper(dest.absolutePath)
             }
         }
@@ -220,9 +258,14 @@ object LauncherState {
         val path = store.wallpaperPath ?: return onDone(false)
         thread {
             val worked = runCatching {
-                File(path).inputStream().use { WallpaperManager.getInstance(app).setStream(it) }
+                val manager = WallpaperManager.getInstance(app)
+                File(path).inputStream().use { manager.setStream(it) }
+                store.matchedWallpaper = manager.getWallpaperId(WallpaperManager.FLAG_SYSTEM)
             }.isSuccess
-            main.post { onDone(worked) }
+            main.post {
+                checkPhoneWallpaper(app)
+                onDone(worked)
+            }
         }
     }
 
