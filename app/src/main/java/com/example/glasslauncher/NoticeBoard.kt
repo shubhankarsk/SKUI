@@ -10,6 +10,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,7 +34,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
@@ -50,9 +50,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -146,11 +149,14 @@ fun NoticeBoard(
         flingBehavior = iosFling(),
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = topInset + 14.dp, bottom = bottomInset),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(pt(Ios.CARD_GAP))
     ) {
         item(key = "clock") { BigClock(minute) }
         if (!PhoneFeed.connected) item(key = "access") { AccessCard() }
-        if (media != null) item(key = "music") { SongCard(media, audio, active) }
+        if (media != null) item(key = "music") {
+            // Set apart from the notifications, as its own thing.
+            Box(Modifier.padding(bottom = pt(Ios.CARD_GAP))) { SongCard(media, audio, active) }
+        }
         if (!locked && groups.isNotEmpty()) {
             item(key = "title") {
                 Row(
@@ -208,7 +214,7 @@ private fun BigClock(minute: Long) {
 private fun AccessCard() {
     val context = LocalContext.current
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Color(0xE61C1C1E)).padding(18.dp),
+        Modifier.fillMaxWidth().clip(ContinuousShape(pt(Ios.CARD_CORNER))).background(Color(0xE61C1C1E)).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text("Show your notifications here", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
@@ -267,7 +273,7 @@ private fun NoticeGroup(
         val shown = if (stacked) listOf(first) else group
         shown.forEachIndexed { index, notice ->
             key(notice.key) {
-                if (index > 0) Spacer(Modifier.height(8.dp))
+                if (index > 0) Spacer(Modifier.height(pt(Ios.CARD_GAP)))
                 Swipeable(
                     enabled = if (stacked) group.any { it.clearable } else notice.clearable,
                     onGone = { if (stacked) PhoneFeed.clear(group) else PhoneFeed.clear(notice) }
@@ -282,14 +288,17 @@ private fun NoticeGroup(
         if (stacked) {
             // The rest of the stack peeks out underneath.
             repeat(minOf(group.size - 1, 2)) { depth ->
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = (14 + depth * 14).dp)
-                        .height(7.dp)
-                        .clip(RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp))
-                        .background(Color.White.copy(alpha = 0.2f - depth * 0.08f))
-                )
+                val corner = pt(Ios.CARD_CORNER)
+                Canvas(Modifier.fillMaxWidth().padding(horizontal = pt(12f + depth * 12f)).height(pt(7f))) {
+                    // The bottom edge of a whole card of the same corners, whose top is hidden.
+                    val tall = corner.toPx() * 3f
+                    clipRect {
+                        drawRoundRect(
+                            Color.White.copy(alpha = 0.2f - depth * 0.08f), Offset(0f, size.height - tall),
+                            Size(size.width, tall), CornerRadius(corner.toPx())
+                        )
+                    }
+                }
             }
         }
     }
@@ -349,9 +358,10 @@ private fun NoticeCard(
     val latestTap by rememberUpdatedState(onTap)
     val canOpenUp by rememberUpdatedState(actions && more == 0)
     var large by remember { mutableStateOf(false) }
-    GlassCard(
-        24,
-        Modifier.fillMaxWidth().pointerInput(Unit) {
+    val iconShape = ContinuousShape(pt(Ios.CARD_ICON * Ios.ICON_CORNER))
+    val iconPlace = Modifier.size(pt(Ios.CARD_ICON)).clip(iconShape)
+    Box(
+        Modifier.fillMaxWidth().glass(pt(Ios.CARD_CORNER), gel = false).pointerInput(Unit) {
             detectTapGestures(
                 onLongPress = {
                     if (canOpenUp) {
@@ -361,18 +371,17 @@ private fun NoticeCard(
                 },
                 onTap = { latestTap() }
             )
-        },
-        gel = false
+        }
     ) {
         // Text has to stay readable over any photo.
-        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.3f)))
+        Box(Modifier.matchParentSize().background(Ios.cardShade))
         Column(Modifier.padding(horizontal = 14.dp, vertical = 13.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val icon = notice.icon
                 if (icon != null) {
-                    Image(icon, null, Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)))
+                    Image(icon, null, iconPlace, contentScale = ContentScale.Crop)
                 } else {
-                    Box(Modifier.size(40.dp).background(Color.White.copy(alpha = 0.2f), RoundedCornerShape(10.dp)))
+                    Box(iconPlace.background(Color.White.copy(alpha = 0.2f)))
                 }
                 Spacer(Modifier.width(11.dp))
                 Column(Modifier.weight(1f)) {
@@ -400,7 +409,7 @@ private fun NoticeCard(
                 if (picture != null && previews) {
                     Spacer(Modifier.width(10.dp))
                     Image(
-                        picture, null, Modifier.size(38.dp).clip(RoundedCornerShape(9.dp)), contentScale = ContentScale.Crop
+                        picture, null, iconPlace, contentScale = ContentScale.Crop
                     )
                 }
             }
@@ -409,7 +418,7 @@ private fun NoticeCard(
                     Text(
                         label, color = Color.White, fontSize = 16.sp, textAlign = TextAlign.Center,
                         modifier = Modifier
-                            .fillMaxWidth().padding(top = 9.dp).clip(RoundedCornerShape(14.dp))
+                            .fillMaxWidth().padding(top = 9.dp).clip(ContinuousShape(14.dp))
                             .background(Color.White.copy(alpha = 0.18f))
                             .clickable { onAction { PhoneFeed.send(context, intent) } }
                             .padding(vertical = 10.dp)

@@ -15,7 +15,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +44,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -74,6 +74,7 @@ uniform float radius;
 uniform float rim;
 uniform float bend;
 uniform float pixel;
+uniform float hair;
 uniform float4 tint;
 uniform float2 light;
 uniform float2 touch;
@@ -116,7 +117,7 @@ half4 main(float2 position) {
 
     float facing = dot(normal, light);
     color.rgb *= 1.0 - curve * 0.22 * max(-facing, 0.0);
-    float hairline = smoothstep(-1.5 * pixel, -0.4 * pixel, d);
+    float hairline = smoothstep(-1.6 * hair, -0.6 * hair, d);
     float sides = pow(abs(facing), 1.6) * (facing > 0.0 ? 1.0 : 0.7);
     float shine = hairline * (0.16 + 0.74 * sides)
         + curve * max(facing, 0.0) * 0.12
@@ -168,6 +169,12 @@ val LocalGlassOnFrost = staticCompositionLocalOf { false }
 /** Glass over another app, whose picture Android keeps to itself: clear, with only the light on its rim. */
 val LocalGlassPlain = staticCompositionLocalOf { false }
 
+/**
+ * True inside Control Center, where every piece shares one flat material: a film and a hairline over the
+ * already blurred screen. A lens there would magnify the icons behind it inside the sliders.
+ */
+val LocalGlassModule = staticCompositionLocalOf { false }
+
 private class LensShape(
     val width: Float, val height: Float, val radius: Float, val rim: Float, val bend: Float,
     val pixel: Float, val tint: Color, val light: Offset, val touch: Offset, val glow: Float
@@ -189,6 +196,8 @@ private class Lens {
         shader.setFloatUniform("rim", shape.rim)
         shader.setFloatUniform("bend", shape.bend)
         shader.setFloatUniform("pixel", shape.pixel)
+        // The lit edge is one pixel of the screen, however dense the screen is.
+        shader.setFloatUniform("hair", 1f)
         shader.setFloatUniform("tint", shape.tint.red, shape.tint.green, shape.tint.blue, shape.tint.alpha)
         shader.setFloatUniform("light", shape.light.x, shape.light.y)
         shader.setFloatUniform("touch", shape.touch.x, shape.touch.y)
@@ -238,7 +247,8 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true): Modifier {
     val backdrop = if (LocalGlassPlain.current) null else if (onFrost) LauncherState.frosted else LauncherState.backdrop
     val live = LocalGlassSource.current
     val presence = LocalGlassPresence.current
-    val shape = RoundedCornerShape(radius)
+    val shape = ContinuousShape(radius)
+    val module = LocalGlassModule.current
     var origin by remember { mutableStateOf(Offset.Zero) }
     var root by remember { mutableStateOf(IntSize.Zero) }
     // Falls back to plain glass if the phone is too old for shaders or rejects this one.
@@ -299,9 +309,14 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true): Modifier {
             translationX = leanX * 7.dp.toPx()
             translationY = leanY * 7.dp.toPx()
         }
-        .then(if (backdrop != null) Modifier.shadow(10.dp, shape, clip = false) else Modifier)
+        .then(if (backdrop != null && !module) Modifier.shadow(10.dp, shape, clip = false) else Modifier)
         .clip(shape)
         .drawBehind {
+            if (module) {
+                drawRect(Ios.module)
+                drawRect(Color.White.copy(alpha = 0.1f * press.value.coerceIn(0f, 1f)))
+                return@drawBehind
+            }
             if (lens == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || root.width == 0) {
                 if (backdrop != null && root.width > 0) {
                     val scale = coverScale(root, backdrop)
@@ -340,11 +355,13 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true): Modifier {
         }
         .then(
             // The lens draws its own lit rim; plain glass needs an outline.
-            if (lens != null) {
+            if (module) {
+                Modifier.hairline(shape)
+            } else if (lens != null) {
                 Modifier
             } else {
                 Modifier.border(
-                    0.8.dp,
+                    with(LocalDensity.current) { 1f.toDp() },
                     Brush.linearGradient(
                         listOf(
                             Color.White.copy(alpha = 0.55f),

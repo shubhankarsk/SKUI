@@ -180,7 +180,6 @@ import kotlinx.coroutines.launch
 private const val COLUMNS = GRID_COLUMNS
 private const val ROWS = GRID_ROWS
 private const val WIDGET_ROWS = 2
-private const val BOTTOM_AREA = 162
 private const val UNLOCK_DONE = 10f
 
 /** Rows at the top of page one that belong to the clock widget when it is on. */
@@ -316,6 +315,9 @@ fun IosExactLauncherScreen(
     var folderOrigin by remember { mutableStateOf(TransformOrigin.Center) }
 
     val appsByKey = remember(installedApps) { installedApps.associateBy { it.key } }
+    val iconPx = with(LocalDensity.current) { iconSide().toPx() }
+    val latestIconPx by rememberUpdatedState(iconPx)
+    val onHomePages = remember(installedApps, prefs.showCopies) { homeApps(installedApps, prefs.showCopies) }
 
     fun commit(next: HomeLayout) {
         fun widgets(of: HomeLayout?) = of?.home.orEmpty().filterIsInstance<Entry.Widget>().map { it.widgetId }.toSet()
@@ -325,10 +327,10 @@ fun IosExactLauncherScreen(
     }
 
     // Never reconcile against the empty list shown while apps are still loading.
-    LaunchedEffect(installedApps) {
+    LaunchedEffect(onHomePages) {
         if (installedApps.isNotEmpty()) {
-            val current = layout ?: HomeLayout.initial(installedApps, defaultDockPackages)
-            commit(current.reconcile(installedApps.map { it.key }))
+            val current = layout ?: HomeLayout.initial(onHomePages, defaultDockPackages)
+            commit(current.reconcile(onHomePages.map { it.key }, installedApps.map { it.key }))
             if (!widgetsTidied) {
                 widgetsTidied = true
                 Widgets.keepOnly(layout?.home.orEmpty().filterIsInstance<Entry.Widget>().map { it.widgetId }.toSet())
@@ -338,7 +340,7 @@ fun IosExactLauncherScreen(
     val resetsAtStart = remember { LauncherState.layoutResets }
     LaunchedEffect(LauncherState.layoutResets) {
         if (LauncherState.layoutResets != resetsAtStart && installedApps.isNotEmpty()) {
-            commit(HomeLayout.initial(installedApps, defaultDockPackages))
+            commit(HomeLayout.initial(onHomePages, defaultDockPackages))
         }
     }
 
@@ -446,7 +448,7 @@ fun IosExactLauncherScreen(
     /** Where the icon itself is, without its label, if it can be seen. */
     fun iconRect(id: String): Rect? {
         val place = boundsOf(id) ?: return null
-        val side = LauncherState.prefs.iconSize * density
+        val side = latestIconPx
         val left = place.center.x - side / 2f
         val seen = place.center.x > 0f && place.center.x < rootSize.width
         return if (seen && place.width > 0f) Rect(left, place.top, left + side, place.top + side) else null
@@ -499,7 +501,7 @@ fun IosExactLauncherScreen(
         val onHome = !drawer.open && !search.open && !controls.open && !notices.open && openFolderId == null &&
             pagerState.currentPage < latestLibraryPage
         val seat = if (onHome && !underFinger) iconRect(app.key) else null
-        val half = LauncherState.prefs.iconSize * density / 2f
+        val half = latestIconPx / 2f
         // Opened from a list or a folder, it grows from under the finger.
         val from = seat ?: Rect(lastTouch[0].x - half, lastTouch[0].y - half, lastTouch[0].x + half, lastTouch[0].y + half)
         if (search.open) show(search, false)
@@ -958,9 +960,9 @@ fun IosExactLauncherScreen(
                     }
                     val pagePadding = Modifier
                         .fillMaxSize()
-                        .padding(top = topInset + 26.dp)
+                        .padding(top = topInset + pt(Ios.HOME_TOP))
                         .navigationBarsPadding()
-                        .padding(start = 14.dp, end = 14.dp, bottom = BOTTOM_AREA.dp)
+                        .padding(start = pt(Ios.HOME_SIDE), end = pt(Ios.HOME_SIDE), bottom = pt(Ios.HOME_BOTTOM))
                     when (page) {
                         libraryPage -> Box(
                             Modifier
@@ -1038,10 +1040,10 @@ fun IosExactLauncherScreen(
                     )
                     val dockModifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .padding(horizontal = pt(Ios.DOCK_SIDE), vertical = 8.dp)
                         .onGloballyPositioned { dockPlace = it }
                     val dockIcons: @Composable () -> Unit = {
-                        Row(Modifier.fillMaxWidth().height(94.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().height(pt(Ios.DOCK_HEIGHT)), verticalAlignment = Alignment.CenterVertically) {
                             dock.forEach { entry ->
                                 key(entry.id) {
                                     Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
@@ -1072,7 +1074,7 @@ fun IosExactLauncherScreen(
                         }
                     }
                     if (prefs.showDockGlass) {
-                        GlassCard(38, dockModifier) { dockIcons() }
+                        Box(dockModifier.glass(pt(Ios.DOCK_CORNER))) { dockIcons() }
                     } else {
                         Box(dockModifier) { dockIcons() }
                     }
@@ -1092,7 +1094,8 @@ fun IosExactLauncherScreen(
                     blurLayer.record(small) {
                         scale(0.25f, 0.25f, Offset.Zero) { drawLayer(homeLayer) }
                     }
-                    val radius = 6.dp.toPx()
+                    // At a quarter of the size this is four times as much, enough to melt icons into colour.
+                    val radius = 18.dp.toPx()
                     blurLayer.renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
                     scale(4f, 4f, Offset.Zero) { drawLayer(blurLayer) }
                 }
@@ -1101,7 +1104,7 @@ fun IosExactLauncherScreen(
         val tipPlace = Modifier
             .align(Alignment.BottomCenter)
             .navigationBarsPadding()
-            .padding(start = 18.dp, end = 18.dp, bottom = BOTTOM_AREA.dp)
+            .padding(start = 18.dp, end = 18.dp, bottom = pt(Ios.HOME_BOTTOM))
         val isHome = remember(returnSignal) { context.isDefaultHome() }
         if (tipFits && layout != null && !isHome && !prefs.homeTipDismissed) {
             TipCard(
@@ -1295,10 +1298,12 @@ fun IosExactLauncherScreen(
         Box(
             Modifier.fillMaxSize().placedWhen { controls.showing }.graphicsLayer {
                 alpha = controls.progress.value.coerceIn(0f, 1f)
-            }.background(Color.Black.copy(alpha = if (LauncherState.backdrop == null) 0.5f else 0.18f))
+            }.background(Color.Black.copy(alpha = if (LauncherState.backdrop == null) 0.5f else 0.3f))
         )
         if (panelsReady || controls.showing) {
-            CompositionLocalProvider(LocalGlassPresence provides { controls.progress.value }) {
+            CompositionLocalProvider(
+                LocalGlassPresence provides { controls.progress.value }, LocalGlassModule provides true
+            ) {
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -1475,9 +1480,9 @@ internal fun AppArt(app: InstalledApp, size: Dp, modifier: Modifier = Modifier) 
     if (style == ICON_STYLE_CLEAR && glyph != null) {
         // Tiny icons inside folders sit on glass already, so they only need a faint tile.
         val tile = if (size < 32.dp) {
-            modifier.size(size).clip(RoundedCornerShape(size * 0.26f)).background(Color.White.copy(alpha = 0.16f))
+            modifier.size(size).clip(ContinuousShape(size * Ios.ICON_CORNER)).background(Color.White.copy(alpha = 0.16f))
         } else {
-            modifier.size(size).glass(size * 0.26f)
+            modifier.size(size).glass(size * Ios.ICON_CORNER)
         }
         Box(tile) {
             Image(
@@ -1514,11 +1519,11 @@ private fun iconFilter(style: Int, tint: Int): ColorFilter? = when (style) {
 
 @Composable
 private fun EntryArt(entry: Entry, appsByKey: Map<String, InstalledApp>) {
-    val size = LauncherState.prefs.iconSize.dp
+    val size = iconSide()
     when (entry) {
         is Entry.App -> appsByKey[entry.key]?.let { AppArt(it, size) }
         is Entry.Widget -> Unit
-        is Entry.Folder -> GlassCard((size.value * 0.26f).roundToInt(), Modifier.size(size)) {
+        is Entry.Folder -> Box(Modifier.size(size).glass(size * Ios.ICON_CORNER)) {
             val small = size * 0.23f
             Column(Modifier.padding(size * 0.1f), verticalArrangement = Arrangement.spacedBy(size * 0.05f)) {
                 entry.keys.take(9).chunked(3).forEach { row ->
@@ -1588,7 +1593,7 @@ private fun EntryIcon(
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
-                .width(82.dp)
+                .width(pt(Ios.LABEL_WIDTH))
                 .graphicsLayer {
                     rotationZ = wiggle?.value ?: 0f
                     translationX = slide.shift.x
@@ -1638,7 +1643,7 @@ private fun IconLabel(label: String) {
     Text(
         text = label,
         color = Color.White,
-        fontSize = 12.sp,
+        fontSize = ptText(Ios.LABEL),
         fontWeight = FontWeight.Medium,
         style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.55f), Offset(0f, 1f), 6f)),
         maxLines = 1,
@@ -1694,7 +1699,7 @@ private fun QuickActions(
                 onClick = onClose
             )
     ) {
-        val iconSize = LauncherState.prefs.iconSize.dp
+        val iconSize = iconSide()
         Box(
             Modifier
                 .offset {
@@ -1883,9 +1888,10 @@ private fun SearchOverlay(
     val matches = remember(apps, query, recent) {
         val wanted = query.trim()
         // Like Spotlight: a few likely apps until something is typed.
-        if (wanted.isEmpty()) return@remember LauncherState.suggested(apps, 2 * COLUMNS)
+        if (wanted.isEmpty()) return@remember LauncherState.suggested(homeApps(apps, LauncherState.prefs.showCopies), 2 * COLUMNS)
         apps.filter { it.label.contains(wanted, ignoreCase = true) }
-            .sortedBy { !it.label.startsWith(wanted, ignoreCase = true) }
+            // Personal apps before the work copies of the same name.
+            .sortedWith(compareBy({ !it.label.startsWith(wanted, ignoreCase = true) }, { it.user != null }))
     }
     fun searchWeb() {
         onClose()
@@ -2033,9 +2039,10 @@ private fun WidgetSeat(
     val slide = remember(entry.id) { reflow.slide(entry.id) }
     val picture = rememberGraphicsLayer()
     val label = LauncherState.prefs.showAppLabels
-    val shape = RoundedCornerShape(26.dp)
-    // Lines the widget and its name up with the icons and names beside it.
-    val innerWidth = width - 18.dp
+    val shape = ContinuousShape(pt(Ios.WIDGET_CORNER))
+    // Ends where the icons above and below it end.
+    val side = pt(Ios.ICON_GAP / 2f)
+    val innerWidth = width - side * 2
     val innerHeight = height - if (label) 34.dp else 14.dp
     DisposableEffect(entry.id) {
         layers[entry.id] = picture
@@ -2068,7 +2075,7 @@ private fun WidgetSeat(
                     rotationZ = sway?.value ?: 0f
                     alpha = if (hidden) 0f else 1f
                 }
-                .padding(horizontal = 9.dp, vertical = 7.dp)
+                .padding(horizontal = side, vertical = 7.dp)
         ) {
             Box(
                 Modifier.size(innerWidth, innerHeight).drawWithContent {
@@ -2151,7 +2158,7 @@ private fun AppIcon(app: InstalledApp, showLabel: Boolean, onClick: () -> Unit) 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .width(78.dp)
+            .width(pt(Ios.LABEL_WIDTH))
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -2159,7 +2166,7 @@ private fun AppIcon(app: InstalledApp, showLabel: Boolean, onClick: () -> Unit) 
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .semantics { contentDescription = app.label }
     ) {
-        AppArt(app, 60.dp)
+        AppArt(app, iconSide())
         if (showLabel) {
             Spacer(Modifier.height(5.dp))
             IconLabel(app.label)
@@ -2281,13 +2288,15 @@ private fun AppLibraryPage(apps: List<InstalledApp>, flight: Flight, onLaunchApp
     var origin by remember { mutableStateOf(TransformOrigin.Center) }
     val focusManager = LocalFocusManager.current
     val opened = LauncherState.recent
-    val groups = remember(apps, opened) {
+    val copies = LauncherState.prefs.showCopies
+    val groups = remember(apps, opened, copies) {
+        val shown = homeApps(apps, copies)
         val first = listOf(
-            "Suggestions" to LauncherState.suggested(apps, 4),
-            "Recently Added" to apps.sortedByDescending { it.installedAt }.take(16),
+            "Suggestions" to LauncherState.suggested(shown, 4),
+            "Recently Added" to shown.sortedByDescending { it.installedAt }.take(16),
             "Work" to apps.filter { it.user != null }
         ).filter { it.second.isNotEmpty() }
-        first + apps.filter { it.user == null }.groupBy { categoryName(it.category) }.toList()
+        first + shown.filter { it.user == null }.groupBy { categoryName(it.category) }.toList()
             .sortedBy { if (it.first == "Other") "~" else it.first }
     }
     val leaveSearch = {
@@ -2356,9 +2365,11 @@ private fun AppLibraryPage(apps: List<InstalledApp>, flight: Flight, onLaunchApp
             when (shown) {
                 "" -> Bouncy(Modifier.fillMaxSize()) { LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
-                    horizontalArrangement = Arrangement.spacedBy(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                    contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 16.dp, bottom = 60.dp),
+                    horizontalArrangement = Arrangement.spacedBy(pt(Ios.LIBRARY_GAP)),
+                    verticalArrangement = Arrangement.spacedBy(pt(14f)),
+                    contentPadding = PaddingValues(
+                        start = pt(Ios.LIBRARY_SIDE), end = pt(Ios.LIBRARY_SIDE), top = 16.dp, bottom = 60.dp
+                    ),
                     flingBehavior = iosFling(),
                     modifier = Modifier.fillMaxSize().fadeTop()
                 ) {
@@ -2433,9 +2444,10 @@ private fun Modifier.fadeTop(): Modifier = this
 /** The App Library's place in the Dock, as on iPad, showing the newest apps. */
 @Composable
 private fun LibraryButton(apps: List<InstalledApp>, modifier: Modifier, onClick: () -> Unit) {
-    val size = LauncherState.prefs.iconSize.dp
-    val newest = remember(apps) { apps.sortedByDescending { it.installedAt }.take(4) }
-    GlassCard((size.value * 0.26f).roundToInt(), modifier.size(size)) {
+    val size = iconSide()
+    val copies = LauncherState.prefs.showCopies
+    val newest = remember(apps, copies) { homeApps(apps, copies).sortedByDescending { it.installedAt }.take(4) }
+    Box(modifier.size(size).glass(size * Ios.ICON_CORNER)) {
         Column(
             Modifier
                 .fillMaxSize()
@@ -2499,22 +2511,30 @@ private fun CategoryCard(
             }
         }
     ) {
-        GlassCard(
-            30,
-            Modifier.fillMaxWidth().aspectRatio(1f).onGloballyPositioned { place = it },
-            gel = false
+        val big = pt(Ios.LIBRARY_ICON)
+        val mini = pt(Ios.LIBRARY_MINI)
+        BoxWithConstraints(
+            Modifier.fillMaxWidth().aspectRatio(1f).onGloballyPositioned { place = it }
+                .glass(pt(Ios.CARD_CORNER + 4f), gel = false)
         ) {
-            Column(Modifier.fillMaxSize().clickable(onClick = ::openFromHere).padding(12.dp)) {
+            // The same space around the four icons as between them.
+            val inset = ((maxWidth - big * 2) / 3).coerceAtLeast(4.dp)
+            Column(
+                Modifier.fillMaxSize().clickable(onClick = ::openFromHere).padding(inset),
+                verticalArrangement = Arrangement.spacedBy(inset)
+            ) {
                 repeat(2) { row ->
-                    Row(Modifier.weight(1f).fillMaxWidth()) {
+                    Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(inset)) {
                         repeat(2) { column ->
                             val index = row * 2 + column
                             Box(Modifier.weight(1f).fillMaxSize(), contentAlignment = Alignment.Center) {
                                 if (index == 3 && apps.size > 4) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    // Four small icons fill exactly the place of one large one.
+                                    val space = big - mini * 2
+                                    Column(verticalArrangement = Arrangement.spacedBy(space)) {
                                         apps.drop(3).take(4).chunked(2).forEach { pair ->
-                                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                                pair.forEach { AppArt(it, 26.dp) }
+                                            Row(horizontalArrangement = Arrangement.spacedBy(space)) {
+                                                pair.forEach { AppArt(it, mini) }
                                             }
                                         }
                                     }
@@ -2522,7 +2542,7 @@ private fun CategoryCard(
                                     apps.getOrNull(index)?.let { app ->
                                         AppArt(
                                             app,
-                                            58.dp,
+                                            big,
                                             Modifier
                                                 .clickable { onLaunchApp(app) }
                                                 .semantics { contentDescription = app.label }
@@ -2556,7 +2576,11 @@ private fun ClockWidget(onClick: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        GlassCard(26, Modifier.fillMaxWidth().padding(horizontal = 8.dp).weight(1f, fill = false).aspectRatio(2.14f)) {
+        // A medium iOS widget: as wide as the four icons under it, 338 by 158 points.
+        Box(
+            Modifier.fillMaxWidth().padding(horizontal = pt(Ios.ICON_GAP / 2f)).weight(1f, fill = false).aspectRatio(2.14f)
+                .glass(pt(Ios.WIDGET_CORNER))
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxSize()

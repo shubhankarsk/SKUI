@@ -75,7 +75,7 @@ fun clock(millis: Long): String {
 /** The album cover, or a music note until there is one. */
 @Composable
 fun Cover(media: Media?, corner: Dp, modifier: Modifier) {
-    val shape = RoundedCornerShape(corner)
+    val shape = ContinuousShape(corner)
     val art = media?.art
     if (art != null) {
         Image(art, "Album cover", modifier.clip(shape), contentScale = ContentScale.Crop)
@@ -213,7 +213,6 @@ fun MediaTile(columns: Int, rows: Int, audio: AudioManager, playing: Boolean, vi
             detectTapGestures(onLongPress = { latestOpen() }, onTap = { latestOpen() })
         }
     ) {
-        Haze(media, Modifier.fillMaxSize())
         when {
             rows == 1 && columns == 2 -> Row(
                 Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically
@@ -238,7 +237,7 @@ fun MediaTile(columns: Int, rows: Int, audio: AudioManager, playing: Boolean, vi
             ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Cover(media, 11.dp, Modifier.size(52.dp))
-                    SoundBars(playing && visible, Color.White.copy(alpha = 0.85f), Modifier.width(20.dp).height(18.dp))
+                    OutputButton(20.dp)
                 }
                 SongName(media, playing, 14)
                 MediaControls(audio, playing, 28.dp)
@@ -251,7 +250,7 @@ fun MediaTile(columns: Int, rows: Int, audio: AudioManager, playing: Boolean, vi
                     Cover(media, 12.dp, Modifier.size(56.dp))
                     Spacer(Modifier.width(12.dp))
                     SongName(media, playing, 16, Modifier.weight(1f))
-                    SoundBars(playing && visible, Color.White.copy(alpha = 0.85f), Modifier.width(22.dp).height(20.dp))
+                    OutputButton(22.dp)
                 }
                 if (media != null) Scrubber(media, visible)
                 MediaControls(audio, playing, 32.dp)
@@ -297,8 +296,9 @@ fun FullPlayer(media: Media, audio: AudioManager, volume: Float, onVolume: (Floa
 /** The player card on the lock screen and in Notification Center. */
 @Composable
 fun SongCard(media: Media, audio: AudioManager, active: Boolean) {
-    GlassCard(30, Modifier.fillMaxWidth(), gel = false) {
-        Haze(media, Modifier.matchParentSize())
+    // The same glass and corners as the notifications below it.
+    Box(Modifier.fillMaxWidth().glass(pt(Ios.CARD_CORNER), gel = false)) {
+        Box(Modifier.matchParentSize().background(Ios.cardShade))
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Cover(media, 12.dp, Modifier.size(58.dp))
@@ -310,6 +310,17 @@ fun SongCard(media: Media, audio: AudioManager, active: Boolean) {
             MediaControls(audio, media.playing, 36.dp)
         }
     }
+}
+
+/** Where iOS has AirPlay. */
+@Composable
+private fun OutputButton(size: Dp) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+    val context = LocalContext.current
+    Icon(
+        Icons.Rounded.Speaker, "Choose speaker or earbuds",
+        Modifier.clip(CircleShape).clickable { context.chooseOutput() }.padding(4.dp).size(size), Color.White.copy(alpha = 0.85f)
+    )
 }
 
 /** Android's own speaker and earbud picker. */

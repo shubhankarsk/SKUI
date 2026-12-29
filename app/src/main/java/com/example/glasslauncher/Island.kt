@@ -113,11 +113,19 @@ private val Blue = Color(0xFF0A84FF)
 /** How long a finished timer may keep ringing in the island. */
 private const val TIMER_LINGERS = 60000L
 
+/** Whether the island is so wide that the status bar has to leave out signal and Wi-Fi, as iOS does. */
+object IslandRoom {
+    var crowded by mutableStateOf(false)
+}
+
 /** Digits of one width, so a running time does not shiver. */
 private val evenDigits = TextStyle(fontFeatureSettings = "tnum")
 
-private val islandOpens = iosFloat(0.48f, 0.72f)
-private val islandCloses = iosFloat(0.4f, 0.8f)
+/** Fully damped, both ways: the island reaches its new shape and stops, without a bounce. */
+private const val OPENS = 0.42f
+private const val CLOSES = 0.34f
+private val islandOpens = iosFloat(OPENS, 1f)
+private val islandCloses = iosFloat(CLOSES, 1f)
 
 /** The parts of an ongoing notification that the island can show live. */
 class LiveInfo(
@@ -331,6 +339,8 @@ fun DynamicIsland(
     val active = first != null || pulse != null
     val count = if (second != null && pulse == null) 2 else if (active) 1 else 0
     LaunchedEffect(count) { onActive(count) }
+    val crowded = pulse != null || count == 2 || first?.kind == LiveKind.Route || first?.kind == LiveKind.Siri
+    LaunchedEffect(crowded) { IslandRoom.crowded = crowded }
     LaunchedEffect(first == null) { if (first == null) expanded = false }
     LaunchedEffect(expanded, setting, IslandTimer.step, torch.level) {
         if (expanded) {
@@ -347,7 +357,7 @@ fun DynamicIsland(
     val corner by animateFloatAsState(if (openedUp) 42f else 18f, morph, label = "corner")
     // The island swells a little under a finger, before anything opens.
     var held by remember { mutableStateOf(false) }
-    val swell = animateFloatAsState(if (held && !openedUp) 1.06f else 1f, iosFloat(0.3f, 0.62f), label = "swell")
+    val swell = animateFloatAsState(if (held && !openedUp) 1.04f else 1f, iosFloat(0.28f, 1f), label = "swell")
 
     // Content on its way out keeps showing what it was, not what replaces it.
     val seen = remember { HashMap<String, Live>() }
@@ -426,12 +436,11 @@ fun DynamicIsland(
             AnimatedContent(
                 state, contentAlignment = Alignment.TopCenter, label = "island",
                 transitionSpec = {
-                    val change = (fadeIn(tween(220, 60)) + scaleIn(iosFloat(0.42f, 0.78f), 0.82f)) togetherWith
+                    val change = (fadeIn(tween(220, 60)) + scaleIn(iosFloat(OPENS, 1f), 0.88f)) togetherWith
                         (fadeOut(tween(130)) + scaleOut(tween(180), 0.88f))
-                    // Opening overshoots, as on an iPhone; closing hardly does.
                     val opens = targetState.let { it is String && it.startsWith("open ") }
                     change using SizeTransform(clip = false) { _, _ ->
-                        iosSpring(if (opens) 0.48f else 0.4f, if (opens) 0.72f else 0.8f)
+                        iosSpring(if (opens) OPENS else CLOSES, 1f)
                     }
                 }
             ) { now ->
@@ -463,8 +472,8 @@ fun DynamicIsland(
         AnimatedVisibility(
             visible = split,
             // The bubble pulls away from the island like a drop, and is swallowed again.
-            enter = slideInHorizontally(iosSpring(0.5f, 0.68f)) { -it } + scaleIn(iosFloat(0.5f, 0.68f), 0.4f) + fadeIn(tween(110)),
-            exit = slideOutHorizontally(iosSpring(0.34f, 1f)) { -it } + scaleOut(iosFloat(0.34f, 1f), 0.4f) + fadeOut(tween(170))
+            enter = slideInHorizontally(iosSpring(OPENS, 1f)) { -it } + scaleIn(iosFloat(OPENS, 1f), 0.4f) + fadeIn(tween(110)),
+            exit = slideOutHorizontally(iosSpring(CLOSES, 1f)) { -it } + scaleOut(iosFloat(CLOSES, 1f), 0.4f) + fadeOut(tween(170))
         ) {
             Row {
                 Spacer(Modifier.width(6.dp))
@@ -580,8 +589,8 @@ private fun SmallIsland(live: Live, paired: Boolean) {
     val wide = when {
         live.kind == LiveKind.Route -> if (paired) 190.dp else 230.dp
         live.kind == LiveKind.Siri -> if (paired) 184.dp else 208.dp
-        words.length > 5 -> 206.dp
-        else -> 176.dp
+        words.length > 5 -> if (paired) 188.dp else 206.dp
+        else -> if (paired) 164.dp else 176.dp
     }
     Row(
         Modifier.width(wide).height(34.dp).padding(horizontal = 9.dp),

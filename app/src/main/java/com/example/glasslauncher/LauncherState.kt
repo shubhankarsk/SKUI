@@ -39,7 +39,7 @@ data class LauncherPreferencesState(
     val iconStyle: Int = ICON_STYLE_DEFAULT,
     val iconTint: Int = 0xFF64D2FF.toInt(),
     val showDockGlass: Boolean = true,
-    val libraryInDock: Boolean = true,
+    val libraryInDock: Boolean = false,
     val showClock: Boolean = true,
     val clockZoneA: String = "America/New_York",
     val clockZoneB: String = "Europe/Brussels",
@@ -49,7 +49,9 @@ data class LauncherPreferencesState(
     val animationSpeed: Float = 1f,
     val lockScreen: Boolean = true,
     val lockPreviews: Boolean = false,
-    val badges: Boolean = true,
+    val badges: Boolean = false,
+    /** Work apps, second copies and repeats on the Home pages too, not only in the App Library. */
+    val showCopies: Boolean = false,
     val siriButton: Boolean = true,
     val homeTipDismissed: Boolean = false,
     val matchTipDismissed: Boolean = false,
@@ -79,7 +81,7 @@ class LauncherPrefsStore(context: Context) {
             iconStyle = prefs.getInt("icon_style", d.iconStyle),
             iconTint = prefs.getInt("icon_tint", d.iconTint),
             showDockGlass = prefs.getBoolean("dock_glass", d.showDockGlass),
-            libraryInDock = prefs.getBoolean("library_in_dock", d.libraryInDock),
+            libraryInDock = prefs.getBoolean("dock_library", d.libraryInDock),
             showClock = prefs.getBoolean("show_clock", d.showClock),
             clockZoneA = prefs.getString("clock_a", null) ?: d.clockZoneA,
             clockZoneB = prefs.getString("clock_b", null) ?: d.clockZoneB,
@@ -89,7 +91,9 @@ class LauncherPrefsStore(context: Context) {
             animationSpeed = prefs.getFloat("animation_speed", d.animationSpeed),
             lockScreen = prefs.getBoolean("lock_screen", d.lockScreen),
             lockPreviews = prefs.getBoolean("lock_previews", d.lockPreviews),
-            badges = prefs.getBoolean("badges", d.badges),
+            // Under new names, so that both start out the iOS way after this update.
+            badges = prefs.getBoolean("icon_badges", d.badges),
+            showCopies = prefs.getBoolean("show_copies", d.showCopies),
             siriButton = prefs.getBoolean("siri_button", d.siriButton),
             homeTipDismissed = prefs.getBoolean("home_tip_dismissed", d.homeTipDismissed),
             matchTipDismissed = prefs.getBoolean("match_tip_dismissed", d.matchTipDismissed),
@@ -116,7 +120,7 @@ class LauncherPrefsStore(context: Context) {
             .putInt("icon_style", state.iconStyle)
             .putInt("icon_tint", state.iconTint)
             .putBoolean("dock_glass", state.showDockGlass)
-            .putBoolean("library_in_dock", state.libraryInDock)
+            .putBoolean("dock_library", state.libraryInDock)
             .putBoolean("show_clock", state.showClock)
             .putString("clock_a", state.clockZoneA)
             .putString("clock_b", state.clockZoneB)
@@ -126,7 +130,8 @@ class LauncherPrefsStore(context: Context) {
             .putFloat("animation_speed", state.animationSpeed)
             .putBoolean("lock_screen", state.lockScreen)
             .putBoolean("lock_previews", state.lockPreviews)
-            .putBoolean("badges", state.badges)
+            .putBoolean("icon_badges", state.badges)
+            .putBoolean("show_copies", state.showCopies)
             .putBoolean("siri_button", state.siriButton)
             .putBoolean("home_tip_dismissed", state.homeTipDismissed)
             .putBoolean("match_tip_dismissed", state.matchTipDismissed)

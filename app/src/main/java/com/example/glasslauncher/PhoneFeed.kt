@@ -360,9 +360,12 @@ class SkuiNotificationService : NotificationListenerService() {
                 } else {
                     getSystemService(LauncherApps::class.java).getApplicationInfo(name, 0, user)
                 }
-                val icon = packageManager.getApplicationIcon(info).toIcon(LauncherState.prefs.uniformIcons)
-                packageManager.getApplicationLabel(info).toString() to
+                // The very picture the Home Screen uses, when the app has one there.
+                val known = LauncherState.apps.firstOrNull { ownerOf(it.key) == ownerName(name, user) }?.icon
+                packageManager.getApplicationLabel(info).toString() to (known ?: run {
+                    val icon = packageManager.getApplicationIcon(info).toIcon(LauncherState.prefs.uniformIcons)
                     (if (user == null) icon else icon.withWorkBadge()).asImageBitmap()
+                })
             }.getOrElse { name.substringAfterLast('.') to null }
         }
     }

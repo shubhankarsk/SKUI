@@ -1,12 +1,5 @@
 package com.example.glasslauncher
 
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.geometry.Size
-import androidx.compose.foundation.Canvas
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
@@ -31,8 +24,11 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -47,7 +43,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -102,8 +97,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -504,7 +505,7 @@ fun ControlCenter(
                         val round = slot.w == 1 && slot.h == 1
                         if (sizes.size > 1) {
                             ResizeHandle(
-                                radius = if (slot.w == 1 || slot.h == 1) cell / 2 else 36.dp,
+                                radius = cell / 2,
                                 modifier = Modifier.align(Alignment.BottomEnd),
                                 onStart = {
                                     resizeId = slot.id
@@ -675,22 +676,25 @@ private fun Tile(
     slot: ControlSlot, controls: Controls, app: InstalledApp?, cell: Dp, onLaunchApp: (InstalledApp) -> Unit,
     onPlayer: () -> Unit
 ) {
-    val radius = if (slot.w == 1 || slot.h == 1) (cell / 2).value.roundToInt() else 36
     val kind = controlKinds.firstOrNull { it.id == slot.id }
-    GlassCard(radius, Modifier.fillMaxSize(), Alignment.Center) {
+    // One corner for everything: half a cell, so circles, pills, sliders and squares line up.
+    Box(Modifier.fillMaxSize().glass(cell / 2), contentAlignment = Alignment.Center) {
         when {
             app != null -> Launchable(
-                slot, app.label, on = false, tint = Color.Transparent, onClick = { onLaunchApp(app) }
+                slot, cell, app.label, on = false, tint = Color.Transparent, onClick = { onLaunchApp(app) }
             ) { AppArt(app, it) }
 
             slot.id == "connectivity" -> {
-                val size = cell * 0.76f
-                Column(verticalArrangement = Arrangement.spacedBy(GAP)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {
+                // The four buttons sit closer to each other than to the rim of their module.
+                val inset = cell * 0.16f
+                val gap = cell * 0.12f
+                val size = (cell * 2 + GAP - inset * 2 - gap) / 2
+                Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                         Toggle("airplane", controls, size)
                         Toggle("data", controls, size)
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                         Toggle("wifi", controls, size)
                         Toggle("bluetooth", controls, size)
                     }
@@ -700,15 +704,15 @@ private fun Tile(
             slot.id == "media" -> MediaTile(slot.w, slot.h, controls.audio, controls.playing, controls.visible, onPlayer)
 
             slot.id == "brightness" ->
-                Slider(Icons.Rounded.LightMode, "Brightness", controls.brightness, Color(0xFFFFCC00), controls.setBrightness)
+                Slider(cell, Icons.Rounded.LightMode, "Brightness", controls.brightness, Color(0xFFFFCC00), controls.setBrightness)
 
             slot.id == "volume" ->
-                Slider(Icons.Rounded.VolumeUp, "Volume", controls.volume, Color(0xFF0A84FF), controls.setVolume)
+                Slider(cell, Icons.Rounded.VolumeUp, "Volume", controls.volume, Color(0xFF0A84FF), controls.setVolume)
 
             kind != null -> {
                 val on = controls.on(slot.id)
                 val icon = if (slot.id == "ringer" && controls.vibrating) Icons.Rounded.Vibration else kind.icon
-                Launchable(slot, kind.label, on, tintOf(slot.id), onClick = { controls.act(slot.id) }) { size ->
+                Launchable(slot, cell, kind.label, on, tintOf(slot.id), onClick = { controls.act(slot.id) }) { size ->
                     if (slot.id == "assistant") {
                         SiriOrb(size * 0.6f)
                     } else {
@@ -733,21 +737,24 @@ private fun tintOf(id: String): Color = when (id) {
 /** A control as a circle, a pill with its name, or a large square, depending on its size. */
 @Composable
 private fun Launchable(
-    slot: ControlSlot, label: String, on: Boolean, tint: Color, onClick: () -> Unit, art: @Composable (Dp) -> Unit
+    slot: ControlSlot, cell: Dp, label: String, on: Boolean, tint: Color, onClick: () -> Unit, art: @Composable (Dp) -> Unit
 ) {
     val described = Modifier.fillMaxSize().clickable(onClick = onClick)
         .semantics { contentDescription = if (on) "$label, on" else label }
     if (slot.w == 1 && slot.h == 1) {
-        Box(described.background(if (on) tint else Color.Transparent), contentAlignment = Alignment.Center) { art(58.dp) }
+        Box(described.background(if (on) tint else Color.Transparent), contentAlignment = Alignment.Center) { art(cell * 0.72f) }
         return
     }
+    // The symbol's circle keeps the same distance from the left, top and bottom of its module.
+    val round = cell * 0.62f
+    val inset = (cell - round) / 2
     val badge: @Composable () -> Unit = {
         Box(
-            Modifier.size(46.dp).background(
-                if (on) tint else if (tint == Color.Transparent) tint else Color.White.copy(alpha = 0.18f), CircleShape
+            Modifier.size(round).background(
+                if (on) tint else if (tint == Color.Transparent) tint else Ios.moduleButton, CircleShape
             ),
             contentAlignment = Alignment.Center
-        ) { art(46.dp) }
+        ) { art(round) }
     }
     val words: @Composable () -> Unit = {
         Column {
@@ -759,13 +766,13 @@ private fun Launchable(
         }
     }
     if (slot.h == 1) {
-        Row(described.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(described.padding(start = inset, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             badge()
             Spacer(Modifier.width(10.dp))
             words()
         }
     } else {
-        Column(described.padding(16.dp), verticalArrangement = Arrangement.SpaceBetween) {
+        Column(described.padding(inset), verticalArrangement = Arrangement.SpaceBetween) {
             badge()
             words()
         }
@@ -780,7 +787,7 @@ private fun Toggle(id: String, controls: Controls, size: Dp) {
         modifier = Modifier
             .size(size)
             .clip(CircleShape)
-            .background(if (on) tintOf(id) else Color.White.copy(alpha = 0.18f))
+            .background(if (on) tintOf(id) else Ios.moduleButton)
             .clickable { controls.act(id) },
         contentAlignment = Alignment.Center
     ) {
@@ -789,7 +796,7 @@ private fun Toggle(id: String, controls: Controls, size: Dp) {
 }
 
 @Composable
-private fun Slider(icon: ImageVector, label: String, value: Float, tint: Color, onChange: (Float) -> Unit) {
+private fun Slider(cell: Dp, icon: ImageVector, label: String, value: Float, tint: Color, onChange: (Float) -> Unit) {
     val latest by rememberUpdatedState(onChange)
     val latestValue by rememberUpdatedState(value)
     Box(
@@ -812,19 +819,18 @@ private fun Slider(icon: ImageVector, label: String, value: Float, tint: Color, 
                 }
             }
     ) {
+        val level = value.coerceIn(0f, 1f)
+        val place = Modifier.align(Alignment.BottomCenter).padding(bottom = cell * 0.3f).size(cell * 0.4f)
+        // White on the empty track, coloured where the fill has covered it, split exactly at the level.
+        Icon(icon, contentDescription = null, modifier = place, tint = Color.White)
         Box(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .fillMaxHeight(value.coerceIn(0f, 1f))
-                .background(Color.White.copy(alpha = 0.94f))
-        )
-        Icon(
-            icon,
-            contentDescription = null,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp).size(28.dp),
-            tint = if (value > 0.2f) tint else Color.White
-        )
+            Modifier.fillMaxSize().drawWithContent {
+                clipRect(top = size.height * (1f - level)) { this@drawWithContent.drawContent() }
+            }
+        ) {
+            Box(Modifier.fillMaxSize().background(Ios.moduleFill))
+            Icon(icon, contentDescription = null, modifier = place, tint = tint)
+        }
     }
 }
 

@@ -169,15 +169,16 @@ data class HomeLayout(val home: List<Entry>, val dock: List<Entry>) {
         return HomeLayout(newHome, apply(dock))
     }
 
-    /** Drops uninstalled apps and appends newly installed ones. */
-    fun reconcile(installed: List<String>): HomeLayout {
+    /** Drops apps that are no longer [installed] and appends new ones. Widgets stay while their app is [present]. */
+    fun reconcile(installed: List<String>, present: List<String> = installed): HomeLayout {
         val available = installed.toSet()
+        val here = present.toSet()
         val seen = mutableSetOf<String>()
         fun clean(list: List<Entry>): List<Entry> = list.mapNotNull { entry ->
             when (entry) {
                 is Entry.App -> entry.takeIf { it.key in available && seen.add(it.key) }
                 // Some widgets come from packages with no app to open; their key names no screen.
-                is Entry.Widget -> entry.takeIf { it.key in available || it.key.substringBefore('#').endsWith("/") }
+                is Entry.Widget -> entry.takeIf { it.key in here || it.key.substringBefore('#').endsWith("/") }
                 is Entry.Folder -> {
                     val keys = entry.keys.filter { it in available && seen.add(it) }
                     when (keys.size) {

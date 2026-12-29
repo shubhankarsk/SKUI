@@ -191,15 +191,22 @@ fun IosStatusBar(
             .pointerInput(Unit) {
                 detectTapGestures { if (it.x < size.width / 2) latestNotifications() else latestControls() }
             }
-            .padding(horizontal = 26.dp),
+            .padding(end = pt(26f)),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // The lock screen already shows the time in large type.
-        if (showTime) Text(time, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        // Centred between the edge and an island at rest, on the island's own middle line.
+        Box(Modifier.width(pt((Ios.SCREEN - 126f) / 2f)), contentAlignment = Alignment.Center) {
+            if (showTime) {
+                Text(time, color = Color.White, fontSize = ptText(17f), fontWeight = FontWeight.SemiBold, maxLines = 1)
+            }
+        }
         Spacer(Modifier.weight(1f))
-        if (connection.airplane) {
+        // Beside a wide island only the battery still fits.
+        val roomy = !IslandRoom.crowded
+        if (roomy && connection.airplane) {
             Icon(Icons.Rounded.AirplanemodeActive, "Airplane mode", Modifier.size(17.dp), Color.White)
-        } else {
+        } else if (roomy) {
             Canvas(Modifier.width(18.dp).height(12.dp).semantics { contentDescription = "Signal ${connection.bars} of 4" }) {
                 val bar = size.width / 5.5f
                 repeat(4) { index ->
@@ -213,7 +220,7 @@ fun IosStatusBar(
                 }
             }
         }
-        if (connection.wifi) {
+        if (roomy && connection.wifi) {
             Spacer(Modifier.width(5.dp))
             Icon(Icons.Rounded.Wifi, "Wi-Fi", Modifier.size(18.dp), Color.White)
         }

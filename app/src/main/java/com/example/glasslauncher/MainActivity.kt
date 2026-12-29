@@ -379,7 +379,9 @@ class MainActivity : ComponentActivity() {
      * app's own artwork; icons that come from a theme are left as the theme drew them.
      */
     private fun Drawable.undimmed(app: ApplicationInfo, resource: Int): Drawable {
-        if (this !is AdaptiveIconDrawable || resource == 0) return this
+        if (resource == 0) return this
+        // One UI hands over many icons as finished pictures, darkened and cut to its own rounder shape.
+        if (this !is AdaptiveIconDrawable && !isCutByOneUi()) return this
         val own = runCatching {
             packageManager.getResourcesForApplication(app)
                 .getDrawableForDensity(resource, DisplayMetrics.DENSITY_XXXHIGH, null)
@@ -415,32 +417,27 @@ private const val RECONFIGURE_WIDGET = 73
 /** The iOS icon outline: a rounded square whose corners ease into its sides, with no visible join. */
 private val squircle: Path by lazy {
     val size = ICON_PX.toFloat()
-    val r = size * 0.225f
     Path().apply {
-        // Draws one corner four times, turning the square a quarter each time.
-        fun point(turn: Int, x: Float, y: Float): FloatArray = when (turn) {
-            0 -> floatArrayOf(size - x, y)
-            1 -> floatArrayOf(size - y, size - x)
-            2 -> floatArrayOf(x, size - y)
-            else -> floatArrayOf(y, x)
-        }
-        repeat(4) { turn ->
-            val p = iconCorner.map { (x, y) -> point(turn, x * r, y * r) }
-            if (turn == 0) moveTo(p[0][0], p[0][1]) else lineTo(p[0][0], p[0][1])
+        continuousPoints(size, size, size * Ios.ICON_CORNER)!!.forEachIndexed { turn, p ->
+            if (turn == 0) moveTo(p[0].first, p[0].second) else lineTo(p[0].first, p[0].second)
             for (i in 1 until p.size step 3) {
-                cubicTo(p[i][0], p[i][1], p[i + 1][0], p[i + 1][1], p[i + 2][0], p[i + 2][1])
+                cubicTo(p[i].first, p[i].second, p[i + 1].first, p[i + 1].second, p[i + 2].first, p[i + 2].second)
             }
         }
         close()
     }
 }
 
-/** One corner as three curves, measured from that corner in units of the radius. */
-private val iconCorner = listOf(
-    1.528665f to 0f, 1.088493f to 0f, 0.868407f to 0f, 0.631494f to 0.074911f,
-    0.372824f to 0.16906f, 0.16906f to 0.372824f, 0.074911f to 0.631494f,
-    0f to 0.868407f, 0f to 1.088493f, 0f to 1.528665f
-)
+/** Looks at the finished picture, since nothing else says where it came from. */
+private fun Drawable.isCutByOneUi(): Boolean {
+    val side = 96
+    val small = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+    setBounds(0, 0, side, side)
+    draw(Canvas(small))
+    val pixels = IntArray(side * side)
+    small.getPixels(pixels, 0, side, 0, 0, side, side)
+    return cutByOneUi(pixels, side)
+}
 
 /** A small blue briefcase in the corner, so a work app is never mistaken for the personal one. */
 internal fun Bitmap.withWorkBadge(): Bitmap {
@@ -509,6 +506,10 @@ internal fun Drawable.toIcon(uniform: Boolean): Bitmap {
             layer?.draw(canvas)
         }
     }
+    // Whatever outline the artwork came with is filled out first, so that only the one below can be seen.
+    val pixels = IntArray(ICON_PX * ICON_PX)
+    art.getPixels(pixels, 0, ICON_PX, 0, 0, ICON_PX, ICON_PX)
+    art.setPixels(squareOff(pixels, ICON_PX), 0, ICON_PX, 0, 0, ICON_PX, ICON_PX)
     val masked = Bitmap.createBitmap(ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     paint.shader = BitmapShader(art, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)

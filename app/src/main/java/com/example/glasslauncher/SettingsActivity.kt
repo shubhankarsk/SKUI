@@ -406,6 +406,10 @@ private fun SettingsScreen(onPickWallpaper: () -> Unit, onSetDefault: () -> Unit
                             LauncherState.update(prefs.copy(showDockGlass = it))
                         }
                         Line(colors)
+                        SwitchRow(colors, "Work Apps and Duplicates", prefs.showCopies) {
+                            LauncherState.update(prefs.copy(showCopies = it))
+                        }
+                        Line(colors)
                         SwitchRow(colors, "App Library in Dock", prefs.libraryInDock) {
                             LauncherState.update(prefs.copy(libraryInDock = it))
                         }
@@ -513,7 +517,7 @@ private fun SettingsScreen(onPickWallpaper: () -> Unit, onSetDefault: () -> Unit
                             LauncherState.update(prefs.copy(edgePanels = it))
                         }
                         Line(colors)
-                        SwitchRow(colors, "Badges", prefs.badges) { LauncherState.update(prefs.copy(badges = it)) }
+                        SwitchRow(colors, "Badges on Icons", prefs.badges) { LauncherState.update(prefs.copy(badges = it)) }
                     }
                     Footer(
                         colors,
@@ -573,7 +577,7 @@ private fun SettingsScreen(onPickWallpaper: () -> Unit, onSetDefault: () -> Unit
 @Composable
 private fun Group(colors: Palette, content: @Composable ColumnScope.() -> Unit) {
     Column(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(colors.group),
+        modifier = Modifier.fillMaxWidth().clip(ContinuousShape(24.dp)).background(colors.group),
         content = content
     )
     Spacer(Modifier.height(24.dp))

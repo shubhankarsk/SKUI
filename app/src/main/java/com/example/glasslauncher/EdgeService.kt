@@ -448,7 +448,9 @@ class EdgeService : AccessibilityService() {
             }
         ) {
             when (panel) {
-                EdgePanel.Controls -> CompositionLocalProvider(LocalGlassPresence provides { progress.value }) {
+                EdgePanel.Controls -> CompositionLocalProvider(
+                    LocalGlassPresence provides { progress.value }, LocalGlassModule provides true
+                ) {
                     Box(
                         Modifier.fillMaxSize().graphicsLayer {
                             val p = progress.value
