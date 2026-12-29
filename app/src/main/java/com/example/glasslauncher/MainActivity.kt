@@ -1,5 +1,7 @@
 package com.example.glasslauncher
 
+import android.widget.Toast
+import android.appwidget.AppWidgetManager
 import android.util.DisplayMetrics
 import android.os.UserManager
 import android.os.UserHandle
@@ -128,6 +130,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         LauncherState.init(this)
+        Widgets.init(this)
         // Asks for the smoothest rate; the phone still decides, and lowers it to save power.
         window.attributes = window.attributes.apply { preferredRefreshRate = 120f }
 
@@ -153,9 +156,55 @@ class MainActivity : ComponentActivity() {
                 homeSignal = homeSignal,
                 returnSignal = returnSignal,
                 onLaunchApp = { app, from -> launchApp(app, from) },
+                onAddWidget = { offer, done -> addWidget(offer, done) },
+                onConfigureWidget = { id -> runCatching { Widgets.configure(this, id, RECONFIGURE_WIDGET) } },
                 onDismissSystemBar = { dismissSystemBar() },
                 onPickWallpaper = { wallpaperPicker.launch("image/*") }
             )
+        }
+    }
+
+    private var newWidget: Pair<Int, (Int) -> Unit>? = null
+
+    /** Android asks once whether SKUI may show widgets, then some widgets ask for their own settings. */
+    private fun addWidget(offer: WidgetOffer, done: (Int) -> Unit) {
+        val info = offer.info ?: return
+        val id = runCatching { Widgets.allocate() }.getOrNull() ?: return
+        newWidget = id to done
+        if (Widgets.bind(id, info)) return setUpWidget(id)
+        val ask = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, info.profile)
+        @Suppress("DEPRECATION")
+        runCatching { startActivityForResult(ask, BIND_WIDGET) }.onFailure { finishWidget(false) }
+    }
+
+    private fun setUpWidget(id: Int) {
+        val info = Widgets.info(id) ?: return finishWidget(false)
+        if (!Widgets.needsSetup(info)) return finishWidget(true)
+        runCatching { Widgets.configure(this, id, CONFIGURE_WIDGET) }.onFailure { finishWidget(false) }
+    }
+
+    private fun finishWidget(worked: Boolean) {
+        val (id, done) = newWidget ?: return
+        newWidget = null
+        if (worked) {
+            done(id)
+        } else {
+            Widgets.delete(id)
+            Toast.makeText(this, "The widget wasn't added", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    @Deprecated("Widget settings can only answer this way")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        val ok = resultCode == RESULT_OK
+        when (requestCode) {
+            BIND_WIDGET -> if (ok) newWidget?.let { setUpWidget(it.first) } else finishWidget(false)
+            CONFIGURE_WIDGET -> finishWidget(ok)
         }
     }
 
@@ -182,8 +231,14 @@ class MainActivity : ComponentActivity() {
         getSystemService(SensorManager::class.java).unregisterListener(tiltListener)
     }
 
+    override fun onStart() {
+        super.onStart()
+        Widgets.listen(true)
+    }
+
     override fun onStop() {
         super.onStop()
+        Widgets.listen(false)
         wasStopped = true
     }
 
@@ -222,6 +277,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        Widgets.forgetViews()
         unregisterReceiver(screenReceiver)
         getSystemService(LauncherApps::class.java).unregisterCallback(appsChanged)
         unregisterReceiver(profileReceiver)
@@ -332,10 +388,8 @@ class MainActivity : ComponentActivity() {
             .addCategory(Intent.CATEGORY_LAUNCHER)
             .setClassName(app.packageName, app.activityName)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-        val zoom = from?.let {
-            ActivityOptions.makeScaleUpAnimation(window.decorView, it.left, it.top, it.width(), it.height())
-                .toBundle()
-        }
+        // SKUI grows the icon into a full screen itself; the app's window fades in on top as that lands.
+        val zoom = ActivityOptions.makeCustomAnimation(this, R.anim.app_open, R.anim.app_hold).toBundle()
         if (app.user != null) {
             // Android itself offers to switch work apps back on if they are paused.
             runCatching {
@@ -349,6 +403,9 @@ class MainActivity : ComponentActivity() {
 }
 
 private const val ICON_PX = 192
+private const val BIND_WIDGET = 71
+private const val CONFIGURE_WIDGET = 72
+private const val RECONFIGURE_WIDGET = 73
 
 /** The iOS icon outline: a rounded square whose corners ease into its sides, with no visible join. */
 private val squircle: Path by lazy {

@@ -1,12 +1,15 @@
 package com.example.glasslauncher
 
+import kotlin.math.abs
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
 const val DOCK_SIZE = 4
+const val GRID_COLUMNS = 4
+const val GRID_ROWS = 6
 
-/** One thing on the Home Screen: an app, or a folder of apps. */
+/** One thing on the Home Screen: an app, a folder of apps, or a widget. */
 sealed interface Entry {
     val id: String
 
@@ -15,6 +18,91 @@ sealed interface Entry {
     }
 
     data class Folder(override val id: String, val name: String, val keys: List<String>) : Entry
+
+    /** [widgetId] is Android's number for the widget, or 0 for the card SKUI draws itself for app [key]. */
+    data class Widget(
+        override val id: String, val widgetId: Int, val key: String, val label: String, val w: Int, val h: Int
+    ) : Entry
+}
+
+/** An entry and the cell of its top left corner. */
+data class Spot(val entry: Entry, val page: Int, val x: Int, val y: Int)
+
+/**
+ * Seats entries in reading order, each in the first free cells that hold it, so apps flow around widgets
+ * and fill any gap one leaves. [reserved] rows at the top of page one stay clear for the clock.
+ */
+fun packHome(home: List<Entry>, reserved: Int): List<List<Spot>> {
+    val taken = ArrayList<BooleanArray>()
+    val pages = ArrayList<ArrayList<Spot>>()
+    var firstOpen = 0
+    fun addPage() {
+        val used = if (pages.isEmpty()) reserved * GRID_COLUMNS else 0
+        taken.add(BooleanArray(GRID_COLUMNS * GRID_ROWS) { it < used })
+        pages.add(ArrayList())
+    }
+    addPage()
+    for (entry in home) {
+        val w = if (entry is Entry.Widget) entry.w.coerceIn(1, GRID_COLUMNS) else 1
+        val h = if (entry is Entry.Widget) entry.h.coerceIn(1, GRID_ROWS) else 1
+        while (firstOpen < pages.size && taken[firstOpen].all { it }) firstOpen++
+        var page = firstOpen
+        while (true) {
+            if (page == pages.size) addPage()
+            val cells = taken[page]
+            val at = cells.indices.firstOrNull { cell ->
+                val x = cell % GRID_COLUMNS
+                val y = cell / GRID_COLUMNS
+                x + w <= GRID_COLUMNS && y + h <= GRID_ROWS &&
+                    (0 until h).all { dy -> (0 until w).all { dx -> !cells[cell + dy * GRID_COLUMNS + dx] } }
+            }
+            if (at != null) {
+                for (dy in 0 until h) for (dx in 0 until w) cells[at + dy * GRID_COLUMNS + dx] = true
+                pages[page].add(Spot(entry, page, at % GRID_COLUMNS, at / GRID_COLUMNS))
+                break
+            }
+            page++
+        }
+    }
+    return pages
+}
+
+/** Puts [widget] into the list wherever it ends up seated closest to the wanted cell. */
+fun seatWidget(home: List<Entry>, widget: Entry.Widget, page: Int, x: Int, y: Int, reserved: Int): List<Entry> {
+    val rest = home.filter { it.id != widget.id }
+    var best = rest + widget
+    var bestMiss = Int.MAX_VALUE
+    for (index in 0..rest.size) {
+        val trial = rest.subList(0, index) + widget + rest.subList(index, rest.size)
+        val spot = packHome(trial, reserved).flatten().first { it.entry.id == widget.id }
+        val miss = abs(spot.page - page) * 100 + abs(spot.y - y) * 2 + abs(spot.x - x)
+        if (miss < bestMiss) {
+            bestMiss = miss
+            best = trial
+        }
+        if (miss == 0) break
+    }
+    return best
+}
+
+/**
+ * The sizes to offer, in cells: the widget's own first, then iOS's small, medium and large where they fit
+ * between its limits. A limit of 0 means the app set none.
+ */
+fun widgetSizes(own: Pair<Int, Int>, least: Pair<Int, Int>, most: Pair<Int, Int>, wide: Boolean, tall: Boolean): List<Pair<Int, Int>> {
+    val start = own.first.coerceIn(1, GRID_COLUMNS) to own.second.coerceIn(1, GRID_ROWS)
+    val others = listOf(2 to 2, 4 to 2, 4 to 4).filter { (w, h) ->
+        (w == start.first || (wide && w >= least.first && (most.first == 0 || w <= most.first))) &&
+            (h == start.second || (tall && h >= least.second && (most.second == 0 || h <= most.second)))
+    }
+    return (listOf(start) + others).distinct()
+}
+
+fun sizeName(size: Pair<Int, Int>): String = when (size) {
+    2 to 2 -> "Small"
+    4 to 2 -> "Medium"
+    4 to 4 -> "Large"
+    else -> "${size.first} × ${size.second}"
 }
 
 data class HomeLayout(val home: List<Entry>, val dock: List<Entry>) {
@@ -24,6 +112,7 @@ data class HomeLayout(val home: List<Entry>, val dock: List<Entry>) {
     /** Moves an entry to [index] on the Home pages or in the dock. A full dock swaps. */
     fun move(id: String, toDock: Boolean, index: Int): HomeLayout {
         val entry = find(id) ?: return this
+        if (toDock && entry is Entry.Widget) return this
         val fromHome = home.indexOfFirst { it.id == id }
         val newHome = home.filter { it.id != id }.toMutableList()
         val newDock = dock.filter { it.id != id }.toMutableList()
@@ -51,6 +140,7 @@ data class HomeLayout(val home: List<Entry>, val dock: List<Entry>) {
                 "folder:" + UUID.randomUUID(), "Folder", listOf(target.key, dragged.key)
             )
             is Entry.Folder -> target.copy(keys = target.keys + dragged.key)
+            is Entry.Widget -> return this
         }
         fun apply(list: List<Entry>) = list.filter { it.id != dragId }.map { if (it.id == targetId) merged else it }
         return HomeLayout(apply(home), apply(dock))
@@ -86,6 +176,8 @@ data class HomeLayout(val home: List<Entry>, val dock: List<Entry>) {
         fun clean(list: List<Entry>): List<Entry> = list.mapNotNull { entry ->
             when (entry) {
                 is Entry.App -> entry.takeIf { it.key in available && seen.add(it.key) }
+                // Some widgets come from packages with no app to open; their key names no screen.
+                is Entry.Widget -> entry.takeIf { it.key in available || it.key.substringBefore('#').endsWith("/") }
                 is Entry.Folder -> {
                     val keys = entry.keys.filter { it in available && seen.add(it) }
                     when (keys.size) {
@@ -106,6 +198,15 @@ data class HomeLayout(val home: List<Entry>, val dock: List<Entry>) {
             list.forEach { entry ->
                 when (entry) {
                     is Entry.App -> out.put(entry.key)
+                    is Entry.Widget -> out.put(
+                        JSONObject()
+                            .put("id", entry.id)
+                            .put("widget", entry.widgetId)
+                            .put("app", entry.key)
+                            .put("name", entry.label)
+                            .put("w", entry.w)
+                            .put("h", entry.h)
+                    )
                     is Entry.Folder -> out.put(
                         JSONObject()
                             .put("id", entry.id)
@@ -122,7 +223,12 @@ data class HomeLayout(val home: List<Entry>, val dock: List<Entry>) {
         fun fromJson(text: String): HomeLayout? = runCatching {
             fun list(array: JSONArray): List<Entry> = (0 until array.length()).map { i ->
                 val item = array.get(i)
-                if (item is JSONObject) {
+                if (item is JSONObject && item.has("widget")) {
+                    Entry.Widget(
+                        item.getString("id"), item.getInt("widget"), item.getString("app"),
+                        item.getString("name"), item.getInt("w"), item.getInt("h")
+                    )
+                } else if (item is JSONObject) {
                     val apps = item.getJSONArray("apps")
                     Entry.Folder(
                         item.getString("id"),

@@ -1,5 +1,19 @@
 package com.example.glasslauncher
 
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.foundation.layout.fillMaxHeight
+import java.util.UUID
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.Lifecycle
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInVertically
 import android.content.ComponentName
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.foundation.layout.widthIn
@@ -51,7 +65,6 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -162,15 +175,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private const val COLUMNS = 4
-private const val ROWS = 6
+private const val COLUMNS = GRID_COLUMNS
+private const val ROWS = GRID_ROWS
 private const val WIDGET_ROWS = 2
-private const val PAGE_APPS = COLUMNS * ROWS
 private const val BOTTOM_AREA = 162
 private const val UNLOCK_DONE = 10f
 
-/** Apps that fit on page one, which gives up rows to the clock widget when it is on. */
-private fun firstPageApps() = if (LauncherState.prefs.showClock) COLUMNS * (ROWS - WIDGET_ROWS) else PAGE_APPS
+/** Rows at the top of page one that belong to the clock widget when it is on. */
+private fun clockRows() = if (LauncherState.prefs.showClock) WIDGET_ROWS else 0
 
 /** One clock drives every icon after an unlock, so they move as a single sheet rather than 28 timers. */
 private class UnlockMotion(val hidden: Boolean, val seconds: () -> Float, val centre: () -> Offset)
@@ -184,8 +196,12 @@ fun landing(seconds: Float, response: Float = 0.58f, damping: Float = 0.8f): Flo
     return fade * (cos(swing * seconds) + damping * speed / swing * sin(swing * seconds))
 }
 
-/** The app whose icon grows into, and settles back out of, its window. */
-private class LaunchMotion(val key: String?, val amount: () -> Float)
+/**
+ * An app's icon on its way to becoming the whole screen, or coming back from it. [from] is where the
+ * icon sits. Going out, it grows into a card that fills the screen, and Android fades the real window in
+ * on top. Coming back, it drops from the middle of the screen into its place.
+ */
+private class LaunchCover(val app: InstalledApp, val from: Rect, val homeId: String?, val returning: Boolean)
 
 /** A panel over the Home Screen. A finger can drive [progress] directly, and springs finish the move. */
 private class Panel {
@@ -254,6 +270,8 @@ fun IosExactLauncherScreen(
     homeSignal: Int,
     returnSignal: Int,
     onLaunchApp: (InstalledApp, android.graphics.Rect?) -> Unit,
+    onAddWidget: (WidgetOffer, (Int) -> Unit) -> Unit,
+    onConfigureWidget: (Int) -> Unit,
     onDismissSystemBar: () -> Unit,
     onPickWallpaper: () -> Unit
 ) {
@@ -276,6 +294,14 @@ fun IosExactLauncherScreen(
     var editing by remember { mutableStateOf(false) }
     var openFolderId by remember { mutableStateOf<String?>(null) }
     var menuId by remember { mutableStateOf<String?>(null) }
+    var widgetsTidied by remember { mutableStateOf(false) }
+    // The widget sheet, for one app or, with an empty key, for all of them.
+    var galleryKey by remember { mutableStateOf<String?>(null) }
+    var editMenu by remember { mutableStateOf(false) }
+    val grids = remember { HashMap<Int, LayoutCoordinates>() }
+    // Pictures of the widgets, so that a carried widget looks like itself.
+    val widgetLayers = remember { HashMap<String, GraphicsLayer>() }
+    val lastTouch = remember { arrayOf(Offset.Zero) }
     var layout by remember { mutableStateOf(LauncherState.store.layoutJson?.let { HomeLayout.fromJson(it) }) }
 
     var dragId by remember { mutableStateOf<String?>(null) }
@@ -290,6 +316,8 @@ fun IosExactLauncherScreen(
     val appsByKey = remember(installedApps) { installedApps.associateBy { it.key } }
 
     fun commit(next: HomeLayout) {
+        fun widgets(of: HomeLayout?) = of?.home.orEmpty().filterIsInstance<Entry.Widget>().map { it.widgetId }.toSet()
+        (widgets(layout) - widgets(next)).filter { it != 0 }.forEach { Widgets.delete(it) }
         layout = next
         LauncherState.store.layoutJson = next.toJson()
     }
@@ -299,6 +327,10 @@ fun IosExactLauncherScreen(
         if (installedApps.isNotEmpty()) {
             val current = layout ?: HomeLayout.initial(installedApps, defaultDockPackages)
             commit(current.reconcile(installedApps.map { it.key }))
+            if (!widgetsTidied) {
+                widgetsTidied = true
+                Widgets.keepOnly(layout?.home.orEmpty().filterIsInstance<Entry.Widget>().map { it.widgetId }.toSet())
+            }
         }
     }
     val resetsAtStart = remember { LauncherState.layoutResets }
@@ -310,8 +342,10 @@ fun IosExactLauncherScreen(
 
     val home = layout?.home.orEmpty()
     val dock = layout?.dock.orEmpty()
-    val morePages = home.drop(firstPageApps()).chunked(PAGE_APPS)
-    val libraryPage = 1 + morePages.size
+    val reserved = clockRows()
+    val pages = remember(home, reserved) { packHome(home, reserved) }
+    val latestPages by rememberUpdatedState(pages)
+    val libraryPage = pages.size
     val latestLibraryPage by rememberUpdatedState(libraryPage)
     val pagerState = rememberPagerState(pageCount = { latestLibraryPage + 1 })
     val unlockClock = remember { Animatable(UNLOCK_DONE) }
@@ -337,6 +371,7 @@ fun IosExactLauncherScreen(
     }
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current.density
     val reflow = remember { Reflow(scope) }
     val pullTravel = with(LocalDensity.current) { 300.dp.toPx() }
 
@@ -378,14 +413,19 @@ fun IosExactLauncherScreen(
 
     // 1 while an app is opening over the Home Screen, springing back to 0 on return.
     val recede = remember { Animatable(0f) }
-    var launchedKey by remember { mutableStateOf<String?>(null) }
-    val launchMotion = remember(launchedKey) { LaunchMotion(launchedKey) { recede.value } }
+    val grow = remember { Animatable(0f) }
+    var cover by remember { mutableStateOf<LaunchCover?>(null) }
+    val latestCover by rememberUpdatedState(cover)
     val settle = spring<Float>(dampingRatio = 0.8f, stiffness = 240f * prefs.animationSpeed * prefs.animationSpeed)
     LaunchedEffect(returnSignal) {
         if (returnSignal > 0) {
             recede.snapTo(1f)
             recede.animateTo(0f, settle)
         }
+    }
+    LaunchedEffect(unlockCycle) {
+        cover = null
+        grow.snapTo(0f)
     }
 
     val popup = animateFloatAsState(
@@ -394,28 +434,105 @@ fun IosExactLauncherScreen(
         label = "popup"
     )
     // Read only while drawing, so moving a panel never rebuilds the screen.
-    val covered = { maxOf(popup.value, controls.progress.value, search.progress.value, notices.progress.value).coerceIn(0f, 1f) }
+    val covered = { maxOf(popup.value, 0.6f * recede.value, controls.progress.value, search.progress.value, notices.progress.value).coerceIn(0f, 1f) }
     val tipFits by remember {
         derivedStateOf { covered() < 0.01f && pagerState.currentPage < latestLibraryPage && !editing }
     }
 
     fun boundsOf(id: String): Rect? = places[id]?.takeIf { it.isAttached }?.boundsInRoot()
 
-    fun launch(app: InstalledApp) {
-        val from = boundsOf(app.key)?.takeIf { it.width > 0f && !drawer.open }?.let {
-            android.graphics.Rect(it.left.toInt(), it.top.toInt(), it.right.toInt(), it.bottom.toInt())
+    /** Where the icon itself is, without its label, if it can be seen. */
+    fun iconRect(id: String): Rect? {
+        val place = boundsOf(id) ?: return null
+        val side = LauncherState.prefs.iconSize * density
+        val left = place.center.x - side / 2f
+        val seen = place.center.x > 0f && place.center.x < rootSize.width
+        return if (seen && place.width > 0f) Rect(left, place.top, left + side, place.top + side) else null
+    }
+
+    /** Brings the icon back from the app that has just closed, or from one that never opened. */
+    fun retreat() {
+        val out = cover ?: return
+        if (!out.returning) {
+            // The app never covered Home, so the card simply shrinks back the way it came.
+            scope.launch { recede.animateTo(0f, settle) }
+            scope.launch {
+                grow.animateTo(0f, settle)
+                cover = null
+            }
+            return
         }
+        val target = out.homeId?.let { iconRect(it) } ?: out.from.takeIf { out.homeId == null && drawer.open }
+        if (target == null) {
+            cover = null
+        } else {
+            cover = LaunchCover(out.app, target, out.homeId, returning = true)
+        }
+        scope.launch { recede.animateTo(0f, settle) }
+        scope.launch {
+            grow.snapTo(1f)
+            val speed = LauncherState.prefs.animationSpeed
+            grow.animateTo(0f, spring(dampingRatio = 0.76f, stiffness = 250f * speed * speed))
+            cover = null
+        }
+    }
+
+    // The phone stops drawing Home once an app covers it, so the way back is made ready then.
+    val owner = LocalLifecycleOwner.current
+    val latestRetreat by rememberUpdatedState(::retreat)
+    DisposableEffect(owner) {
+        val watcher = LifecycleEventObserver { _, event ->
+            val out = latestCover
+            if (event == Lifecycle.Event.ON_STOP && out != null) {
+                cover = LaunchCover(out.app, out.from, out.homeId, returning = true)
+            } else if (event == Lifecycle.Event.ON_RESUME && out != null) {
+                latestRetreat()
+            }
+        }
+        owner.lifecycle.addObserver(watcher)
+        onDispose { owner.lifecycle.removeObserver(watcher) }
+    }
+
+    fun launch(app: InstalledApp, underFinger: Boolean = false) {
+        val onHome = !drawer.open && !search.open && !controls.open && !notices.open && openFolderId == null &&
+            pagerState.currentPage < latestLibraryPage
+        val seat = if (onHome && !underFinger) iconRect(app.key) else null
+        val half = LauncherState.prefs.iconSize * density / 2f
+        // Opened from a list or a folder, it grows from under the finger.
+        val from = seat ?: Rect(lastTouch[0].x - half, lastTouch[0].y - half, lastTouch[0].x + half, lastTouch[0].y + half)
         if (search.open) show(search, false)
         keyboardOwner.clearFocus()
         openFolderId = null
         menuId = null
-        launchedKey = app.key
-        onLaunchApp(app, from)
+        cover = LaunchCover(app, from, if (seat != null || !drawer.open) app.key else null, returning = false)
+        val speed = LauncherState.prefs.animationSpeed
+        val opening = spring<Float>(dampingRatio = 0.94f, stiffness = 260f * speed * speed)
+        scope.launch { recede.animateTo(1f, opening) }
         scope.launch {
-            recede.animateTo(1f, tween(220))
-            // Frames stop while the app is in front, so this only undoes a launch that never covered us.
-            delay(900L)
-            recede.animateTo(0f, settle)
+            grow.snapTo(0f)
+            // One frame first, so that starting the app cannot make the motion begin with a jump.
+            withFrameNanos { }
+            onLaunchApp(app, android.graphics.Rect(from.left.toInt(), from.top.toInt(), from.right.toInt(), from.bottom.toInt()))
+            grow.animateTo(1f, opening)
+            // Still on show after this long means a small window opened, or nothing did.
+            delay(1500L)
+            if (cover?.returning == false && owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) retreat()
+        }
+    }
+
+    /** Seats a new widget on the page being looked at, or as near to it as it fits. */
+    fun addWidget(offer: WidgetOffer, size: Pair<Int, Int>, id: Int) {
+        val current = layout ?: return
+        val widget = Entry.Widget("widget:" + UUID.randomUUID(), id, offer.key, offer.appName, size.first, size.second)
+        val page = pagerState.currentPage.coerceAtMost(latestPages.lastIndex)
+        reflow.begin()
+        val next = current.copy(home = seatWidget(current.home, widget, page, 0, 0, clockRows()))
+        commit(next)
+        val seat = packHome(next.home, clockRows()).flatten().first { it.entry.id == widget.id }
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        scope.launch {
+            delay(80L)
+            if (seat.page != pagerState.currentPage) pagerState.animateScrollToPage(seat.page)
         }
     }
 
@@ -431,6 +548,7 @@ fun IosExactLauncherScreen(
                 openFolderId = entry.id
             }
             is Entry.App -> if (!editing) appsByKey[entry.key]?.let { launch(it) }
+            is Entry.Widget -> if (!editing) appsByKey[entry.key]?.let { launch(it, underFinger = true) }
         }
     }
 
@@ -441,6 +559,23 @@ fun IosExactLauncherScreen(
             .firstOrNull { it != except && boundsOf(it)?.contains(position) == true }
     }
 
+    /** The layout with a carried widget seated under the finger, or null when that changes nothing. */
+    fun seatedAt(id: String, position: Offset): HomeLayout? {
+        val current = layout ?: return null
+        val widget = current.home.firstOrNull { it.id == id } as? Entry.Widget ?: return null
+        val page = pagerState.currentPage
+        val grid = grids[page]?.takeIf { it.isAttached }?.boundsInRoot() ?: return null
+        if (page >= latestLibraryPage || grid.width <= 0f || grid.height <= 0f) return null
+        val x = ((position.x - grid.left) / grid.width * COLUMNS - widget.w / 2f).roundToInt().coerceIn(0, COLUMNS - widget.w)
+        val top = if (page == 0) clockRows() else 0
+        val y = ((position.y - grid.top) / grid.height * ROWS - widget.h / 2f).roundToInt()
+            .coerceIn(top, (ROWS - widget.h).coerceAtLeast(top))
+        val now = latestPages.flatten().firstOrNull { it.entry.id == id }
+        if (now != null && now.page == page && now.x == x && now.y == y) return null
+        val home = seatWidget(current.home, widget, page, x, y, clockRows())
+        return if (home == current.home) null else current.copy(home = home)
+    }
+
     fun drop(position: Offset) {
         val id = dragId ?: return
         dragId = null
@@ -448,6 +583,11 @@ fun IosExactLauncherScreen(
         val current = layout ?: return
         val merging = mergeId
         mergeId = null
+        if (current.home.firstOrNull { it.id == id } is Entry.Widget) {
+            reflow.begin()
+            commit(seatedAt(id, position) ?: current)
+            return
+        }
         val targetId = entryAt(position, except = id)
         val overDock = dockPlace?.takeIf { it.isAttached }?.boundsInRoot()?.contains(position) == true
         val next = when {
@@ -463,8 +603,9 @@ fun IosExactLauncherScreen(
                 if (index < 0) current else current.move(id, false, index)
             }
             pagerState.currentPage < latestLibraryPage -> {
-                val pageEnd = firstPageApps() + pagerState.currentPage * PAGE_APPS - 1
-                current.move(id, false, pageEnd)
+                val last = latestPages.getOrNull(pagerState.currentPage)?.lastOrNull { it.entry.id != id }?.entry?.id
+                val others = current.home.filter { it.id != id }
+                current.move(id, false, if (last == null) others.size else others.indexOfFirst { it.id == last } + 1)
             }
             else -> current
         }
@@ -480,6 +621,23 @@ fun IosExactLauncherScreen(
         while (true) {
             delay(40L)
             val current = layout ?: continue
+            if (current.home.firstOrNull { it.id == id } is Entry.Widget) {
+                // A widget waits for the finger to settle, then the icons make room for all of it.
+                val still = SystemClock.uptimeMillis()
+                val place = "${(dragPosition.x / 90f).toInt()} ${(dragPosition.y / 90f).toInt()} ${pagerState.currentPage}"
+                if (place != hovering) {
+                    hovering = place
+                    since = still
+                } else if (since != 0L && still - since > 180L && edgeDirection == 0 && !pagerState.isScrollInProgress) {
+                    since = 0L
+                    seatedAt(id, dragPosition)?.let {
+                        reflow.begin()
+                        layout = it
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                }
+                continue
+            }
             val targetId = if (edgeDirection != 0 || pagerState.isScrollInProgress) null else entryAt(dragPosition, id)
             val bounds = targetId?.let { boundsOf(it) }
             if (targetId == null || bounds == null) {
@@ -487,7 +645,8 @@ fun IosExactLauncherScreen(
                 mergeId = null
                 continue
             }
-            val onCentre = (dragPosition - bounds.center).getDistance() < bounds.width * 0.24f
+            val overWidget = current.home.firstOrNull { it.id == targetId } is Entry.Widget
+            val onCentre = !overWidget && (dragPosition - bounds.center).getDistance() < bounds.width * 0.24f
             val now = SystemClock.uptimeMillis()
             val spot = "$targetId $onCentre"
             if (spot != hovering) {
@@ -523,13 +682,14 @@ fun IosExactLauncherScreen(
     LaunchedEffect(homeSignal) {
         if (homeSignal > 0) {
             val somethingOpen = search.open || controls.open || drawer.open || notices.open ||
-                openFolderId != null || menuId != null || editing
+                openFolderId != null || menuId != null || galleryKey != null || editing
             if (search.open) show(search, false)
             if (controls.open) show(controls, false)
             if (drawer.open) show(drawer, false)
             if (notices.open) show(notices, false)
             openFolderId = null
             menuId = null
+            galleryKey = null
             editing = false
             if (!somethingOpen) pagerState.animateScrollToPage(0)
         }
@@ -547,6 +707,7 @@ fun IosExactLauncherScreen(
     // Always handle Back so that a launcher never closes itself.
     BackHandler {
         when {
+            galleryKey != null -> galleryKey = null
             notices.open -> show(notices, false)
             menuId != null -> menuId = null
             openFolderId != null -> openFolderId = null
@@ -572,6 +733,12 @@ fun IosExactLauncherScreen(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     val top = down.position.y < topStrip
+                    lastTouch[0] = down.position
+                    // A live widget may scroll, so pulls that begin on one belong to it.
+                    if (galleryKey != null || (!top && !editing && (entryAt(down.position)?.let { id ->
+                            (layout?.home?.firstOrNull { it.id == id } as? Entry.Widget)?.widgetId ?: 0
+                        } ?: 0) > 0 && !search.open && !controls.open && !drawer.open && !notices.open)
+                    ) return@awaitEachGesture
                     // Touching anything else folds an open island away.
                     if (island.value && down.position.y > 230.dp.toPx()) island.value = false
                     if (editing || controls.open || search.open || notices.open || openFolderId != null || menuId != null ||
@@ -642,7 +809,7 @@ fun IosExactLauncherScreen(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     if (search.open || controls.open || drawer.open || notices.open || openFolderId != null || menuId != null ||
-                        pagerState.currentPage == latestLibraryPage
+                        galleryKey != null || pagerState.currentPage == latestLibraryPage
                     ) return@awaitEachGesture
 
                     val pressedId = entryAt(down.position)
@@ -761,8 +928,19 @@ fun IosExactLauncherScreen(
                             scaleY = 1f - 0.12f * p
                         }
                 ) { page ->
-                    val cell: @Composable (Entry) -> Unit = { entry ->
-                        EntryIcon(
+                    val cell: @Composable (Spot, Dp, Dp) -> Unit = { spot, width, height ->
+                        val entry = spot.entry
+                        if (entry is Entry.Widget) {
+                            WidgetSeat(
+                                entry, appsByKey[entry.key], width, height, editing,
+                                hidden = dragId == entry.id, reflow = reflow, places = places, layers = widgetLayers,
+                                onOpen = { open(entry) },
+                                onRemove = {
+                                    reflow.begin()
+                                    layout?.let { now -> commit(now.copy(home = now.home.filter { it.id != entry.id })) }
+                                }
+                            )
+                        } else EntryIcon(
                             entry = entry,
                             appsByKey = appsByKey,
                             showLabel = prefs.showAppLabels,
@@ -771,7 +949,7 @@ fun IosExactLauncherScreen(
                             merging = mergeId == entry.id,
                             reflow = reflow,
                             places = places,
-                            launchMotion = launchMotion,
+                            launched = cover?.homeId == entry.id,
                             onClick = { open(entry) }
                         )
                     }
@@ -794,19 +972,15 @@ fun IosExactLauncherScreen(
                         ) {
                             AppLibraryPage(installedApps, swipeFlight) { launch(it) }
                         }
-                        0 -> Column(pagePadding) {
-                            if (prefs.showClock) {
-                                FlyIn(motion, Modifier.weight(WIDGET_ROWS.toFloat()).fillMaxWidth()) {
+                        else -> Box(pagePadding.onGloballyPositioned { grids[page] = it }) {
+                            IconGrid(pages.getOrElse(page) { emptyList() }, motion, cell)
+                            if (page == 0 && prefs.showClock) {
+                                FlyIn(motion, Modifier.fillMaxWidth().fillMaxHeight(WIDGET_ROWS / ROWS.toFloat())) {
                                     ClockWidget {
                                         if (!editing) context.open(Intent(AlarmClock.ACTION_SHOW_ALARMS))
                                     }
                                 }
                             }
-                            val start = if (prefs.showClock) WIDGET_ROWS else 0
-                            IconRows(home.take(firstPageApps()), ROWS - start, motion, cell)
-                        }
-                        else -> Column(pagePadding) {
-                            IconRows(morePages.getOrElse(page - 1) { emptyList() }, ROWS, motion, cell)
                         }
                     }
                 }
@@ -877,7 +1051,7 @@ fun IosExactLauncherScreen(
                                             merging = mergeId == entry.id,
                                             reflow = reflow,
                                             places = places,
-                                            launchMotion = launchMotion,
+                                            launched = cover?.homeId == entry.id,
                                             onClick = { open(entry) }
                                         )
                                     }
@@ -956,7 +1130,15 @@ fun IosExactLauncherScreen(
         }
 
         val dragged = (home + dock).firstOrNull { it.id == dragId }
-        if (dragged != null) {
+        val carried = widgetLayers[dragged?.id]
+        if (dragged is Entry.Widget && carried != null) {
+            Canvas(Modifier.fillMaxSize()) {
+                val half = Offset(carried.size.width / 2f, carried.size.height / 2f)
+                translate(dragPosition.x - half.x, dragPosition.y - half.y) {
+                    scale(1.04f, 1.04f, half) { drawLayer(carried) }
+                }
+            }
+        } else if (dragged != null) {
             Box(
                 Modifier
                     .offset {
@@ -985,11 +1167,24 @@ fun IosExactLauncherScreen(
                     .padding(horizontal = 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                EditPill("Customize") {
-                    editing = false
-                    context.openSkuiSettings()
-                }
+                EditPill("Edit") { editMenu = !editMenu }
                 EditPill("Done") { editing = false }
+            }
+        }
+
+        LaunchedEffect(editing) { editMenu = false }
+        if (editing && editMenu) {
+            GlassCard(22, Modifier.padding(start = 14.dp, top = topInset + 12.dp).width(210.dp)) {
+                Column(Modifier.background(Color.Black.copy(alpha = 0.45f))) {
+                    MenuRow("Add Widget") {
+                        editMenu = false
+                        galleryKey = ""
+                    }
+                    MenuRow("Customize") {
+                        editing = false
+                        context.openSkuiSettings()
+                    }
+                }
             }
         }
 
@@ -1039,6 +1234,30 @@ fun IosExactLauncherScreen(
                 onEdit = {
                     menuId = null
                     editing = true
+                },
+                onWidgets = { key ->
+                    menuId = null
+                    galleryKey = key
+                },
+                onResize = { widget, size ->
+                    menuId = null
+                    val seat = latestPages.flatten().firstOrNull { it.entry.id == widget.id }
+                    layout?.let { now ->
+                        val next = widget.copy(w = size.first, h = size.second)
+                        reflow.begin()
+                        commit(now.copy(home = seatWidget(
+                            now.home, next, seat?.page ?: 0, (seat?.x ?: 0).coerceAtMost(COLUMNS - next.w), seat?.y ?: 0, clockRows()
+                        )))
+                    }
+                },
+                onConfigure = { id ->
+                    menuId = null
+                    onConfigureWidget(id)
+                },
+                onRemove = { id ->
+                    menuId = null
+                    reflow.begin()
+                    layout?.let { now -> commit(now.copy(home = now.home.filter { it.id != id })) }
                 },
                 onClose = { menuId = null }
             )
@@ -1151,6 +1370,26 @@ fun IosExactLauncherScreen(
                 )
             }
         }
+
+        // The sheet keeps its last page while it slides away.
+        var lastGallery by remember { mutableStateOf("") }
+        LaunchedEffect(galleryKey) { galleryKey?.let { lastGallery = it } }
+        AnimatedVisibility(
+            visible = galleryKey != null,
+            enter = fadeIn(tween(160)) + slideInVertically(spring(dampingRatio = 0.9f, stiffness = 330f)) { it / 2 },
+            exit = fadeOut(tween(180)) + slideOutVertically(tween(220)) { it / 2 }
+        ) {
+            WidgetGallery(
+                installedApps, (galleryKey ?: lastGallery).ifEmpty { null },
+                onAdd = { offer, size ->
+                    galleryKey = null
+                    if (offer.info == null) addWidget(offer, size, 0) else onAddWidget(offer) { id -> addWidget(offer, size, id) }
+                },
+                onClose = { galleryKey = null }
+            )
+        }
+
+        cover?.let { AppCover(it) { grow.value } }
 
         if (prefs.iosStatusBar && !editing && !systemBarUp) {
             IosStatusBar(
@@ -1265,6 +1504,7 @@ private fun EntryArt(entry: Entry, appsByKey: Map<String, InstalledApp>) {
     val size = LauncherState.prefs.iconSize.dp
     when (entry) {
         is Entry.App -> appsByKey[entry.key]?.let { AppArt(it, size) }
+        is Entry.Widget -> Unit
         is Entry.Folder -> GlassCard((size.value * 0.26f).roundToInt(), Modifier.size(size)) {
             val small = size * 0.23f
             Column(Modifier.padding(size * 0.1f), verticalArrangement = Arrangement.spacedBy(size * 0.05f)) {
@@ -1289,12 +1529,13 @@ private fun EntryIcon(
     merging: Boolean,
     reflow: Reflow,
     places: HashMap<String, LayoutCoordinates>,
-    launchMotion: LaunchMotion,
+    launched: Boolean,
     onClick: () -> Unit
 ) {
     val label = when (entry) {
         is Entry.App -> appsByKey[entry.key]?.label.orEmpty()
         is Entry.Folder -> entry.name
+        is Entry.Widget -> entry.label
     }
     val wiggle = if (editing) {
         val transition = rememberInfiniteTransition(label = "jiggle")
@@ -1312,7 +1553,6 @@ private fun EntryIcon(
     }
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val isLaunching = launchMotion.key == entry.id
     val slide = remember(entry.id) { reflow.slide(entry.id) }
     // Presses sink at once and spring back; an app hovering above makes its target swell into a folder.
     val pop = animateFloatAsState(
@@ -1340,10 +1580,10 @@ private fun EntryIcon(
                     rotationZ = wiggle?.value ?: 0f
                     translationX = slide.shift.x
                     translationY = slide.shift.y
-                    val grow = pop.value * if (isLaunching) 1f + 0.7f * launchMotion.amount() else 1f
-                    scaleX = grow
-                    scaleY = grow
-                    alpha = if (hidden) 0f else if (pressed) 0.75f else 1f
+                    scaleX = pop.value
+                    scaleY = pop.value
+                    // While the icon is out being an app, its place stays empty.
+                    alpha = if (hidden || launched) 0f else if (pressed) 0.75f else 1f
                 }
                 .clickable(interactionSource = interaction, indication = null, onClick = onClick)
                 .semantics { contentDescription = label }
@@ -1366,6 +1606,7 @@ private fun Badge(entry: Entry, modifier: Modifier) {
     val keys = when (entry) {
         is Entry.App -> listOf(entry.key)
         is Entry.Folder -> entry.keys
+        is Entry.Widget -> emptyList()
     }
     val counts = PhoneFeed.counts
     val total = keys.map { ownerOf(it) }.distinct().sumOf { counts[it] ?: 0 }
@@ -1394,7 +1635,7 @@ private fun IconLabel(label: String) {
 }
 
 /** Up to four of the app's own shortcuts. Android only shares them with the default Home app. */
-private fun shortcutsFor(context: Context, app: InstalledApp): List<ShortcutInfo> = runCatching {
+internal fun shortcutsFor(context: Context, app: InstalledApp): List<ShortcutInfo> = runCatching {
     val launcher = context.getSystemService(LauncherApps::class.java)
     if (!launcher.hasShortcutHostPermission()) return emptyList()
     val query = LauncherApps.ShortcutQuery()
@@ -1416,9 +1657,14 @@ private fun QuickActions(
     anchor: Rect,
     rootSize: IntSize,
     onEdit: () -> Unit,
+    onWidgets: (String) -> Unit,
+    onResize: (Entry.Widget, Pair<Int, Int>) -> Unit,
+    onConfigure: (Int) -> Unit,
+    onRemove: (String) -> Unit,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
+    val widget = entry as? Entry.Widget
     val app = (entry as? Entry.App)?.let { appsByKey[it.key] }
     val shortcuts = remember(entry.id) { app?.let { shortcutsFor(context, it) }.orEmpty() }
     val shown = remember { Animatable(0f) }
@@ -1457,7 +1703,11 @@ private fun QuickActions(
                     layout(constraints.maxWidth, constraints.maxHeight) {
                         val x = (anchor.center.x - placeable.width / 2f).roundToInt()
                             .coerceIn(margin, (constraints.maxWidth - placeable.width - margin).coerceAtLeast(margin))
-                        val y = if (below) {
+                        val y = if (widget != null) {
+                            val wanted = if (below) anchor.bottom - 14.dp.toPx() else anchor.top - placeable.height - 10.dp.toPx()
+                            val lowest = (constraints.maxHeight - placeable.height - 40.dp.roundToPx()).coerceAtLeast(margin)
+                            wanted.roundToInt().coerceIn(margin, lowest)
+                        } else if (below) {
                             (anchor.top + (iconSize + 18.dp).toPx()).roundToInt()
                         } else {
                             (anchor.top - placeable.height - 14.dp.toPx()).roundToInt()
@@ -1482,7 +1732,21 @@ private fun QuickActions(
                         }
                     }
                 }
+                if (app != null) MenuRow("Add Widget") { onWidgets(app.key) }
+                if (widget != null) {
+                    val sizes = remember(widget.id) {
+                        if (widget.widgetId == 0) listOf(2 to 2, 4 to 2)
+                        else Widgets.info(widget.widgetId)?.let { Widgets.sizes(context, it) }.orEmpty()
+                    }
+                    sizes.filter { it != widget.w to widget.h }.forEach { size ->
+                        MenuRow("Make " + sizeName(size)) { onResize(widget, size) }
+                    }
+                    if (widget.widgetId != 0 && Widgets.canEdit(widget.widgetId)) {
+                        MenuRow("Edit Widget") { onConfigure(widget.widgetId) }
+                    }
+                }
                 MenuRow("Edit Home Screen", onClick = onEdit)
+                if (widget != null) MenuRow("Remove Widget", Color(0xFFFF6961)) { onRemove(widget.id) }
                 if (app != null) {
                     val target = Uri.parse("package:${app.packageName}")
                     MenuRow("App Info") {
@@ -1726,25 +1990,134 @@ private fun FlyIn(motion: UnlockMotion, modifier: Modifier = Modifier, content: 
 
 /** A fixed iOS-style grid: icons fill from the top left and never scroll vertically. */
 @Composable
-private fun ColumnScope.IconRows(
-    entries: List<Entry>,
-    rows: Int,
-    motion: UnlockMotion,
-    cell: @Composable (Entry) -> Unit
-) {
-    repeat(rows) { r ->
-        Row(Modifier.weight(1f).fillMaxWidth()) {
-            repeat(COLUMNS) { c ->
-                val entry = entries.getOrNull(r * COLUMNS + c)
-                if (entry == null) {
-                    Spacer(Modifier.weight(1f))
-                } else {
-                    key(entry.id) {
-                        FlyIn(motion, Modifier.weight(1f)) {
-                            cell(entry)
-                        }
-                    }
+private fun IconGrid(spots: List<Spot>, motion: UnlockMotion, cell: @Composable (Spot, Dp, Dp) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth / COLUMNS
+        val tall = maxHeight / ROWS
+        spots.forEach { spot ->
+            key(spot.entry.id) {
+                val widget = spot.entry as? Entry.Widget
+                val width = wide * (widget?.w ?: 1)
+                val height = tall * (widget?.h ?: 1)
+                FlyIn(motion, Modifier.offset(x = wide * spot.x, y = tall * spot.y).size(width, height)) {
+                    cell(spot, width, height)
                 }
+            }
+        }
+    }
+}
+
+/** A widget in its cells, with the app's name underneath as on iOS. */
+@Composable
+private fun WidgetSeat(
+    entry: Entry.Widget, app: InstalledApp?, width: Dp, height: Dp, editing: Boolean, hidden: Boolean,
+    reflow: Reflow, places: HashMap<String, LayoutCoordinates>, layers: HashMap<String, GraphicsLayer>,
+    onOpen: () -> Unit, onRemove: () -> Unit
+) {
+    val slide = remember(entry.id) { reflow.slide(entry.id) }
+    val picture = rememberGraphicsLayer()
+    val label = LauncherState.prefs.showAppLabels
+    val shape = RoundedCornerShape(26.dp)
+    // Lines the widget and its name up with the icons and names beside it.
+    val innerWidth = width - 18.dp
+    val innerHeight = height - if (label) 34.dp else 14.dp
+    DisposableEffect(entry.id) {
+        layers[entry.id] = picture
+        onDispose {
+            places.remove(entry.id)
+            layers.remove(entry.id)
+        }
+    }
+    val sway = if (editing) {
+        rememberInfiniteTransition(label = "sway").animateFloat(
+            -0.5f, 0.5f, infiniteRepeatable(tween(150 + abs(entry.id.hashCode() % 40), easing = LinearEasing), RepeatMode.Reverse),
+            label = "sway_angle"
+        )
+    } else {
+        null
+    }
+    Box(
+        Modifier.fillMaxSize().onGloballyPositioned {
+            places[entry.id] = it
+            reflow.onPlaced(slide, it.positionInRoot())
+        }
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    translationX = slide.shift.x
+                    translationY = slide.shift.y
+                    rotationZ = sway?.value ?: 0f
+                    alpha = if (hidden) 0f else 1f
+                }
+                .padding(horizontal = 9.dp, vertical = 7.dp)
+        ) {
+            Box(
+                Modifier.size(innerWidth, innerHeight).drawWithContent {
+                    picture.record { this@drawWithContent.drawContent() }
+                    drawLayer(picture)
+                }
+            ) {
+                if (entry.widgetId != 0) {
+                    HostedWidget(entry.widgetId, innerWidth, innerHeight, Modifier.fillMaxSize().clip(shape))
+                } else if (app != null) {
+                    AppCard(app, wide = entry.w > 2, enabled = !editing, onOpen = onOpen)
+                }
+                // While editing, touches move the widget instead of using it.
+                if (editing) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } })
+            }
+            if (label) {
+                Spacer(Modifier.height(5.dp))
+                IconLabel(entry.label)
+            }
+        }
+        if (editing && !hidden) {
+            Box(
+                Modifier.size(28.dp).background(Color(0xFFE5E5EA), CircleShape).clickable(onClick = onRemove)
+                    .semantics { contentDescription = "Remove widget" },
+                contentAlignment = Alignment.Center
+            ) { Box(Modifier.width(13.dp).height(2.5.dp).background(Color.Black, CircleShape)) }
+        }
+    }
+}
+
+/** Draws the icon that is becoming an app, or the app that is becoming an icon again. */
+@Composable
+private fun AppCover(cover: LaunchCover, progress: () -> Float) {
+    val card = if (isSystemInDarkTheme()) Color(0xFF1A1A1A) else Color(0xFFF7F7F8)
+    val style = LauncherState.prefs.iconStyle
+    val tint = LauncherState.prefs.iconTint
+    val filter = remember(style, tint) { iconFilter(style, tint) }
+    Canvas(Modifier.fillMaxSize()) {
+        val p = progress()
+        val from = cover.from
+        fun between(a: Float, b: Float) = a + (b - a) * p
+        val art: Float
+        val centre: Offset
+        val strength: Float
+        if (cover.returning) {
+            art = between(from.width, 150.dp.toPx()).coerceAtLeast(1f)
+            centre = Offset(between(from.center.x, size.width / 2f), between(from.center.y, size.height * 0.46f))
+            strength = ((1f - p) * 7f).coerceIn(0f, 1f)
+        } else {
+            val left = between(from.left, 0f)
+            val top = between(from.top, 0f)
+            val right = between(from.right, size.width)
+            val bottom = between(from.bottom, size.height)
+            drawRoundRect(
+                card.copy(alpha = (p * 7f).coerceIn(0f, 1f)), Offset(left, top), Size(right - left, bottom - top),
+                CornerRadius(between(from.width * 0.225f, 46.dp.toPx()))
+            )
+            art = between(from.width, 108.dp.toPx())
+            centre = Offset((left + right) / 2f, (top + bottom) / 2f)
+            strength = 1f
+        }
+        val zoom = art / cover.app.icon.width
+        translate(centre.x - art / 2f, centre.y - art / 2f) {
+            scale(zoom, zoom, Offset.Zero) {
+                drawImage(cover.app.icon, Offset.Zero, alpha = strength, colorFilter = filter)
             }
         }
     }
