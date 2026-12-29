@@ -1109,6 +1109,16 @@ fun IosExactLauncherScreen(
                 onDismiss = { LauncherState.update(prefs.copy(homeTipDismissed = true)) },
                 modifier = tipPlace
             )
+        } else if (tipFits && layout != null && !prefs.panelsTipDismissed && (EdgeService.running == null || !LockScreen.allowed(context))) {
+            TipCard(
+                "Replace Samsung's panels too",
+                "Being the default Home only changes the Home Screen. With one more permission SKUI's quick panel, " +
+                    "notifications, island and lock screen come first in every app.",
+                "Set Up",
+                onChoose = { context.openSkuiSettings(SettingsPage.Notices) },
+                onDismiss = { LauncherState.update(prefs.copy(panelsTipDismissed = true)) },
+                modifier = tipPlace
+            )
         } else if (tipFits && layout != null && !LauncherState.phoneMatches && !prefs.matchTipDismissed) {
             TipCard(
                 "Match your phone's wallpaper",
@@ -1400,10 +1410,10 @@ fun IosExactLauncherScreen(
             )
         }
         if (prefs.showIsland) {
-            DynamicIsland(
+            CompositionLocalProvider(LocalGlassSource provides homeLayer) { DynamicIsland(
                 Modifier.align(Alignment.TopCenter).padding(top = ((topInset - 34.dp) / 2).coerceAtLeast(2.dp)),
                 island
-            )
+            ) }
         }
     }
 }

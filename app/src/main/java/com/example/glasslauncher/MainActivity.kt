@@ -228,6 +228,7 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         resumed = false
+        Front.set(this, false)
         getSystemService(SensorManager::class.java).unregisterListener(tiltListener)
     }
 
@@ -245,6 +246,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        Front.set(this, true)
         applyStatusBar()
         if (LauncherState.prefs.motionLight) {
             val sensors = getSystemService(SensorManager::class.java)
@@ -278,6 +280,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         Widgets.forgetViews()
+        Front.set(this, false)
         unregisterReceiver(screenReceiver)
         getSystemService(LauncherApps::class.java).unregisterCallback(appsChanged)
         unregisterReceiver(profileReceiver)
@@ -304,6 +307,7 @@ class MainActivity : ComponentActivity() {
             runOnUiThread {
                 defaultDock = dock
                 apps = loaded
+                LauncherState.apps = loaded
             }
         }
     }

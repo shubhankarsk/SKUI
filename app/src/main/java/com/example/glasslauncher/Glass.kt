@@ -165,6 +165,9 @@ val LocalGlassPresence = staticCompositionLocalOf<() -> Float> { { 1f } }
 /** Glass that sits on the blurred App Library background, so it bends that instead of the sharp photo. */
 val LocalGlassOnFrost = staticCompositionLocalOf { false }
 
+/** Glass over another app, whose picture Android keeps to itself: clear, with only the light on its rim. */
+val LocalGlassPlain = staticCompositionLocalOf { false }
+
 private class LensShape(
     val width: Float, val height: Float, val radius: Float, val rim: Float, val bend: Float,
     val pixel: Float, val tint: Color, val light: Offset, val touch: Offset, val glow: Float
@@ -232,7 +235,7 @@ val lensProblem: String? by lazy {
 fun Modifier.glass(radius: Dp, gel: Boolean = true): Modifier {
     val prefs = LauncherState.prefs
     val onFrost = LocalGlassOnFrost.current
-    val backdrop = if (onFrost) LauncherState.frosted else LauncherState.backdrop
+    val backdrop = if (LocalGlassPlain.current) null else if (onFrost) LauncherState.frosted else LauncherState.backdrop
     val live = LocalGlassSource.current
     val presence = LocalGlassPresence.current
     val shape = RoundedCornerShape(radius)

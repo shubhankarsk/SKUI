@@ -52,7 +52,9 @@ class Notice(
     /** The app asked for this never to appear on a lock screen. */
     val secret: Boolean,
     /** The package, plus its profile for a work app; see [ownerOf]. */
-    val owner: String = packageName
+    val owner: String = packageName,
+    /** Set for calls, timers, directions and the like, which the Dynamic Island shows as they happen. */
+    val live: LiveInfo? = null
 )
 
 /** What the phone is playing. [position] was true at [measuredAt], on the time-since-boot clock. */
@@ -178,7 +180,9 @@ class SkuiNotificationService : NotificationListenerService() {
     private var haze: ImageBitmap? = null
 
     private val screenOff = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = LockScreen.show(context)
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_ON) LockScreen.showAgain(context) else LockScreen.show(context)
+        }
     }
 
     private val sessionsChanged = MediaSessionManager.OnActiveSessionsChangedListener { watch(it.orEmpty()) }
@@ -191,7 +195,7 @@ class SkuiNotificationService : NotificationListenerService() {
     override fun onCreate() {
         super.onCreate()
         LauncherState.init(this)
-        registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
+        registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_SCREEN_ON) })
     }
 
     override fun onDestroy() {
@@ -249,7 +253,7 @@ class SkuiNotificationService : NotificationListenerService() {
             val note = sbn.notification
             val summary = note.flags and Notification.FLAG_GROUP_SUMMARY != 0
             val music = note.extras.containsKey(Notification.EXTRA_MEDIA_SESSION)
-            val permanent = sbn.isOngoing && note.category !in liveKinds
+            val permanent = sbn.isOngoing && liveInfo(note) == null
             val rank = Ranking()
             val ranked = order?.getRanking(sbn.key, rank) == true
             if ((summary && sbn.groupKey in children) || music || permanent || (ranked && rank.isAmbient)) return@mapNotNull null
@@ -291,7 +295,33 @@ class SkuiNotificationService : NotificationListenerService() {
             clearable = sbn.isClearable,
             closesOnOpen = note.flags and Notification.FLAG_AUTO_CANCEL != 0,
             secret = hidden || note.visibility == Notification.VISIBILITY_SECRET,
-            owner = ownerName(sbn.packageName, user)
+            owner = ownerName(sbn.packageName, user),
+            live = if (sbn.isOngoing) liveInfo(note) else null
+        )
+    }
+
+    /** Reads the clock, progress and call buttons an app put in its notification, or null if it has none. */
+    @Suppress("DEPRECATION")
+    private fun liveInfo(note: Notification): LiveInfo? {
+        val extras = note.extras
+        val ticking = extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false) && note.`when` > 0L
+        val most = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
+        val known = most > 0 && !extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false)
+        val kind = when {
+            note.category == Notification.CATEGORY_CALL -> LiveKind.Call
+            note.category == Notification.CATEGORY_NAVIGATION -> LiveKind.Route
+            ticking || note.category == Notification.CATEGORY_ALARM -> LiveKind.Timer
+            known || note.category in liveKinds -> LiveKind.Progress
+            else -> return null
+        }
+        fun button(name: String): PendingIntent? = runCatching { extras.getParcelable<PendingIntent>(name) }.getOrNull()
+        return LiveInfo(
+            kind = kind,
+            base = if (ticking) note.`when` else 0L,
+            countsDown = extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN, false),
+            progress = if (known) extras.getInt(Notification.EXTRA_PROGRESS, 0) / most.toFloat() else null,
+            answer = button("android.answerIntent"),
+            hangUp = button("android.hangUpIntent") ?: button("android.declineIntent")
         )
     }
 

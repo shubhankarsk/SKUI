@@ -157,7 +157,7 @@ class SettingsActivity : ComponentActivity() {
 }
 
 /** What Android currently allows SKUI to do. */
-private data class Access(val home: Boolean = false, val notices: Boolean = false, val overlay: Boolean = false)
+private data class Access(val home: Boolean = false, val notices: Boolean = false, val overlay: Boolean = false, val edge: Boolean = false)
 
 fun Context.isDefaultHome(): Boolean = packageManager.resolveActivity(
     Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY
@@ -189,7 +189,7 @@ private fun SettingsScreen(onPickWallpaper: () -> Unit, onSetDefault: () -> Unit
     // Permissions change on Android's own screens, so their state is read again while this page shows.
     val access by produceState(Access(), page) {
         while (true) {
-            value = Access(context.isDefaultHome(), PhoneFeed.connected, LockScreen.allowed(context))
+            value = Access(context.isDefaultHome(), PhoneFeed.connected, Settings.canDrawOverlays(context), EdgeService.running != null)
             delay(700L)
         }
     }
@@ -458,11 +458,20 @@ private fun SettingsScreen(onPickWallpaper: () -> Unit, onSetDefault: () -> Unit
                         SwitchRow(colors, "Dynamic Island", prefs.showIsland) {
                             LauncherState.update(prefs.copy(showIsland = it))
                         }
+                        Line(colors)
+                        SwitchRow(colors, "Liquid Glass Island", prefs.islandGlass) {
+                            LauncherState.update(prefs.copy(islandGlass = it))
+                        }
+                        Line(colors)
+                        SwitchRow(colors, "Island in Every App", prefs.islandEverywhere) {
+                            LauncherState.update(prefs.copy(islandEverywhere = it))
+                        }
                     }
                     Footer(
                         colors,
-                        "The iOS status bar hides Samsung's bar on the Home Screen only. The island needs it to " +
-                            "respond to taps. Turn the island off if you use another island app."
+                        "The island shows music, calls, timers, directions, downloads, the flashlight, charging, headphones and " +
+                            "the ring switch. Tap it to open it, tap again to go to the app, and swipe it sideways to put it away. " +
+                            "In other apps it needs step 4 under Notifications & Lock Screen."
                     )
                 }
 
@@ -474,12 +483,22 @@ private fun SettingsScreen(onPickWallpaper: () -> Unit, onSetDefault: () -> Unit
                         ChoiceRow(colors, "2.  Notification Access", access.notices) { context.openNotificationAccess() }
                         Line(colors)
                         ChoiceRow(colors, "3.  Appear on Top", access.overlay) { context.openOverlayAccess() }
+                        Line(colors)
+                        ChoiceRow(colors, "4.  Panels in Every App", access.edge) {
+                            context.open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        }
                     }
                     Footer(
                         colors,
                         "In App Info tap ⋮ and choose Allow restricted settings. Android hides steps 2 and 3 from apps installed " +
                             "outside a store until you do. If ⋮ doesn't offer it, try step 2 once and come back. Notifications " +
                             "are only shown, never saved or sent anywhere."
+                    )
+                    Footer(
+                        colors,
+                        "Step 4 opens Accessibility: tap Installed apps, then SKUI Panels, and turn it on. Android lets only an " +
+                            "accessibility service draw above Samsung's status bar. SKUI's cannot read your screen or what you type. " +
+                            "Some banking and UPI apps refuse to open while any such service is on; if one does, turn this off."
                     )
                     Group(colors) {
                         SwitchRow(colors, "SKUI Lock Screen", prefs.lockScreen) {
@@ -488,6 +507,10 @@ private fun SettingsScreen(onPickWallpaper: () -> Unit, onSetDefault: () -> Unit
                         Line(colors)
                         SwitchRow(colors, "Show Previews When Locked", prefs.lockPreviews) {
                             LauncherState.update(prefs.copy(lockPreviews = it))
+                        }
+                        Line(colors)
+                        SwitchRow(colors, "SKUI Panels in Every App", prefs.edgePanels) {
+                            LauncherState.update(prefs.copy(edgePanels = it))
                         }
                         Line(colors)
                         SwitchRow(colors, "Badges", prefs.badges) { LauncherState.update(prefs.copy(badges = it)) }
@@ -501,6 +524,14 @@ private fun SettingsScreen(onPickWallpaper: () -> Unit, onSetDefault: () -> Unit
                 }
 
                 SettingsPage.Siri -> {
+                    GroupTitle(colors, "HEY SIRI")
+                    Group(colors) { ActionRow("Open Bixby Settings", colors.link) { context.openBixbySettings() } }
+                    Footer(
+                        colors,
+                        "Bixby can learn a wake phrase of your own. In Samsung's Settings go to Advanced features, Bixby, Labs and turn " +
+                            "on Create wake-up phrase. Then open Voice wake-up, tap Create wake-up phrase and say Hey Siri. " +
+                            "Not every Bixby version has it."
+                    )
                     Group(colors) {
                         ActionRow("Try Siri", colors.link) { context.openSiri() }
                         Line(colors)

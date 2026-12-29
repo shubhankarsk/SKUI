@@ -1,5 +1,18 @@
 package com.example.glasslauncher
 
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.Alignment
+import androidx.compose.material3.Text
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.border
+import androidx.compose.foundation.background
+import android.provider.Settings
 import android.os.Process
 import android.content.pm.LauncherApps
 import android.content.Context
@@ -52,6 +65,12 @@ private fun turned(phase: Float): List<Color> = List(13) { step ->
     val at = ((step / 12f + phase) % 1f) * hues.size
     val index = at.toInt() % hues.size
     lerp(hues[index], hues[(index + 1) % hues.size], at - at.toInt())
+}
+
+/** Bixby's own settings, where its wake phrase is chosen, or Samsung's Settings if it will not open. */
+fun Context.openBixbySettings() {
+    val tries = listOf(Intent(Intent.ACTION_APPLICATION_PREFERENCES).setPackage(BIXBY), Intent(Settings.ACTION_SETTINGS))
+    tries.any { runCatching { startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess }
 }
 
 fun Context.openSiri() =
@@ -130,6 +149,16 @@ class SiriActivity : ComponentActivity() {
         if (hasFocus && handedOver) leaving = true
     }
 
+    override fun onResume() {
+        super.onResume()
+        Front.set(this, true)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        Front.set(this, false)
+    }
+
     override fun onStop() {
         super.onStop()
         // Bixby opened as a full screen, so there is nothing left to glow around.
@@ -166,6 +195,30 @@ private fun SiriGlow(leaving: Boolean, onGone: () -> Unit, modifier: Modifier) {
         // Wide and soft, then narrow and bright.
         listOf(Triple(34.dp, 26.dp, 0.75f), Triple(14.dp, 7.dp, 0.95f), Triple(4.dp, 1.dp, 1f)).forEach { (wide, soft, strong) ->
             Ring(wide, soft, { strong * arrive.value.coerceIn(0f, 1f) }, { turn.value }) { arrive.value }
+        }
+        // As in iOS 27, Siri lives in the island: it stretches open around the camera with the orb inside.
+        val inset = rememberTopInset()
+        Row(
+            Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = ((inset - 38.dp) / 2).coerceAtLeast(2.dp))
+                .graphicsLayer {
+                    scaleX = 0.55f + 0.45f * arrive.value
+                    alpha = (arrive.value * 2f).coerceIn(0f, 1f)
+                }
+                .width(214.dp).height(38.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(Color.Black.copy(alpha = 0.6f), Color.Black.copy(alpha = 0.95f), Color.Black.copy(alpha = 0.6f))
+                    ),
+                    CircleShape
+                )
+                .border(1.dp, Brush.horizontalGradient(turned(0.1f)), CircleShape)
+                .padding(horizontal = 9.dp),
+            horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
+        ) {
+            SiriOrb(24.dp)
+            Text("Siri", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }

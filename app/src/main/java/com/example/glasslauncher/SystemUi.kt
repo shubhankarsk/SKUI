@@ -1,6 +1,5 @@
 package com.example.glasslauncher
 
-import androidx.compose.runtime.MutableState
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.WindowInsets
@@ -21,16 +20,12 @@ import android.os.Build
 import android.provider.Settings
 import android.telephony.TelephonyManager
 import android.text.format.DateFormat
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,10 +34,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AirplanemodeActive
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
@@ -83,7 +76,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 private val Green = Color(0xFF30D158)
-private val Orange = Color(0xFFFF9F0A)
 
 fun Context.open(intent: Intent) {
     runCatching { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
@@ -103,12 +95,12 @@ fun Context.openNotifications() {
     }
 }
 
-private data class Battery(val level: Int, val charging: Boolean)
+internal data class Battery(val level: Int, val charging: Boolean, val known: Boolean = true)
 
 @Composable
-private fun rememberBattery(): Battery {
+internal fun rememberBattery(): Battery {
     val context = LocalContext.current
-    var battery by remember { mutableStateOf(Battery(100, false)) }
+    var battery by remember { mutableStateOf(Battery(100, false, known = false)) }
     DisposableEffect(Unit) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context, intent: Intent) {
@@ -254,86 +246,6 @@ fun IosStatusBar(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(end = 3.dp)
             )
-        }
-    }
-}
-
-/** Hugs the camera at rest, widens for charging or music, and opens into media controls. */
-@Composable
-fun DynamicIsland(modifier: Modifier = Modifier, open: MutableState<Boolean> = remember { mutableStateOf(false) }) {
-    val context = LocalContext.current
-    val audio = remember { context.getSystemService(AudioManager::class.java) }
-    val battery = rememberBattery()
-    var expanded by open
-    val media = PhoneFeed.media
-    var sounding by remember { mutableStateOf(false) }
-    val playing = media?.playing ?: sounding
-
-    LaunchedEffect(Unit) {
-        while (true) {
-            sounding = audio.isMusicActive
-            delay(1000L)
-        }
-    }
-    LaunchedEffect(expanded) {
-        if (expanded) {
-            delay(6000L)
-            expanded = false
-        }
-    }
-
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(if (expanded) 40.dp else 18.dp))
-            .background(Color.Black)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) { expanded = !expanded }
-            .animateContentSize(spring(dampingRatio = 0.72f, stiffness = 340f))
-            .semantics { contentDescription = "Dynamic Island" }
-    ) {
-        if (expanded) {
-            Column(
-                modifier = Modifier.width(340.dp).padding(start = 20.dp, end = 20.dp, top = 38.dp, bottom = 16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    if (playing || media != null) {
-                        Cover(media, 13.dp, Modifier.size(56.dp))
-                        Spacer(Modifier.width(12.dp))
-                    }
-                    SongName(media, playing, 16, Modifier.weight(1f))
-                    Spacer(Modifier.width(10.dp))
-                    if (playing) {
-                        SoundBars(true, Orange, Modifier.width(24.dp).height(20.dp))
-                    } else {
-                        Text(
-                            "${battery.level}%",
-                            color = if (battery.charging) Green else Color.White.copy(alpha = 0.7f),
-                            fontSize = 15.sp
-                        )
-                    }
-                }
-                if (media != null) Scrubber(media)
-                MediaControls(audio, playing, 36.dp)
-            }
-        } else {
-            val active = playing || battery.charging
-            Row(
-                modifier = Modifier.width(if (active) 168.dp else 116.dp).height(34.dp).padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (playing) {
-                    Cover(media, 6.dp, Modifier.size(23.dp))
-                    SoundBars(true, Orange, Modifier.width(19.dp).height(15.dp))
-                } else if (active) {
-                    Icon(Icons.Rounded.Bolt, null, Modifier.size(17.dp), Green)
-                    Text("${battery.level}%", color = Green, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
         }
     }
 }

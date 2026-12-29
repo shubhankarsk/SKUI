@@ -1,5 +1,6 @@
 package com.example.glasslauncher
 
+import android.os.SystemClock
 import androidx.compose.ui.layout.onSizeChanged
 import android.app.KeyguardManager
 import android.content.BroadcastReceiver
@@ -62,14 +63,31 @@ import kotlinx.coroutines.launch
 /** Puts SKUI's lock screen in front of Samsung's each time the screen goes off. */
 object LockScreen {
     /** Android only lets an app do this while the screen is off if it may appear over others. */
-    fun allowed(context: Context): Boolean = Settings.canDrawOverlays(context)
+    fun allowed(context: Context): Boolean = EdgeService.running != null || Settings.canDrawOverlays(context)
 
     fun show(context: Context) {
         if (!LauncherState.prefs.lockScreen || !allowed(context)) return
         // Holding the phone to the ear during a call also turns the screen off.
         if (context.getSystemService(AudioManager::class.java).mode != AudioManager.MODE_NORMAL) return
-        open(context)
+        shownAt = SystemClock.uptimeMillis()
+        open(EdgeService.running ?: context)
     }
+
+    private var shownAt = 0L
+
+    /** Some phones drop a screen started while the display is off, so this tries again as it lights up. */
+    fun showAgain(context: Context) {
+        val guard = context.getSystemService(KeyguardManager::class.java)
+        if (!guard.isKeyguardLocked || SystemClock.uptimeMillis() - shownAt < 700L) return
+        if (!LauncherState.prefs.lockScreen || !allowed(context) || visible) return
+        if (context.getSystemService(AudioManager::class.java).mode != AudioManager.MODE_NORMAL) return
+        (EdgeService.running ?: context).open(
+            Intent(context, LockScreenActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION).putExtra(LATE, "yes")
+        )
+    }
+
+    internal var visible = false
+    internal const val LATE = "late"
 
     fun open(context: Context) = context.open(
         Intent(context, LockScreenActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
@@ -118,11 +136,27 @@ class LockScreenActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         wakes++
+    }
+
+    override fun onPause() {
+        super.onPause()
+        Front.set(this, false)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        LockScreen.visible = false
     }
 
     override fun onResume() {
         super.onResume()
+        // A fingerprint may have opened the phone while a late start was on its way.
+        val guard = getSystemService(KeyguardManager::class.java)
+        if (intent?.getStringExtra(LockScreen.LATE) != null && !guard.isKeyguardLocked) return leave()
+        LockScreen.visible = true
+        Front.set(this, true)
         val bars = WindowCompat.getInsetsController(window, window.decorView)
         bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         bars.isAppearanceLightStatusBars = false
@@ -130,6 +164,8 @@ class LockScreenActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        LockScreen.visible = false
+        Front.set(this, false)
         unregisterReceiver(unlocked)
         super.onDestroy()
     }
@@ -235,7 +271,7 @@ private fun LockFace(wakes: Int, onUnlock: (() -> Unit, () -> Unit) -> Unit, onC
         }
         IosStatusBar(topInset, onNotifications = { }, onControls = { }, showTime = false)
         if (LauncherState.prefs.showIsland) {
-            DynamicIsland(Modifier.align(Alignment.TopCenter).padding(top = ((topInset - 34.dp) / 2).coerceAtLeast(2.dp)))
+            DynamicIsland(Modifier.align(Alignment.TopCenter).padding(top = ((topInset - 34.dp) / 2).coerceAtLeast(2.dp)), locked = true)
         }
     }
 }

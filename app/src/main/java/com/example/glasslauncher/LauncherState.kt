@@ -52,7 +52,11 @@ data class LauncherPreferencesState(
     val badges: Boolean = true,
     val siriButton: Boolean = true,
     val homeTipDismissed: Boolean = false,
-    val matchTipDismissed: Boolean = false
+    val matchTipDismissed: Boolean = false,
+    val islandGlass: Boolean = true,
+    val islandEverywhere: Boolean = true,
+    val edgePanels: Boolean = true,
+    val panelsTipDismissed: Boolean = false
 )
 
 class LauncherPrefsStore(context: Context) {
@@ -88,7 +92,11 @@ class LauncherPrefsStore(context: Context) {
             badges = prefs.getBoolean("badges", d.badges),
             siriButton = prefs.getBoolean("siri_button", d.siriButton),
             homeTipDismissed = prefs.getBoolean("home_tip_dismissed", d.homeTipDismissed),
-            matchTipDismissed = prefs.getBoolean("match_tip_dismissed", d.matchTipDismissed)
+            matchTipDismissed = prefs.getBoolean("match_tip_dismissed", d.matchTipDismissed),
+            islandGlass = prefs.getBoolean("island_glass", d.islandGlass),
+            islandEverywhere = prefs.getBoolean("island_everywhere", d.islandEverywhere),
+            edgePanels = prefs.getBoolean("edge_panels", d.edgePanels),
+            panelsTipDismissed = prefs.getBoolean("panels_tip_dismissed", d.panelsTipDismissed)
         )
     }
 
@@ -122,6 +130,10 @@ class LauncherPrefsStore(context: Context) {
             .putBoolean("siri_button", state.siriButton)
             .putBoolean("home_tip_dismissed", state.homeTipDismissed)
             .putBoolean("match_tip_dismissed", state.matchTipDismissed)
+            .putBoolean("island_glass", state.islandGlass)
+            .putBoolean("island_everywhere", state.islandEverywhere)
+            .putBoolean("edge_panels", state.edgePanels)
+            .putBoolean("panels_tip_dismissed", state.panelsTipDismissed)
             .apply()
     }
 
@@ -165,6 +177,10 @@ object LauncherState {
     /** What Control Center shows, in order. */
     var controls by mutableStateOf(defaultControls)
         private set
+    /** Every app, as last loaded by the Home Screen, for the panels that open over other apps. */
+    var apps by mutableStateOf<List<InstalledApp>>(emptyList())
+        internal set
+
     /** Apps opened from SKUI, latest first, for the suggestions in Search and the App Library. */
     var recent by mutableStateOf<List<String>>(emptyList())
         private set
