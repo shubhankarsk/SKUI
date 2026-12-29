@@ -27,7 +27,6 @@ import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.OnBackPressedDispatcherOwner
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -67,6 +66,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /** SKUI's own screens that are in front. They draw their own island and panels, so the overlays step back. */
@@ -108,8 +108,8 @@ private enum class EdgePanel { Controls, Notices }
 
 /**
  * Puts SKUI's quick panel, Notification Center and Dynamic Island in front of Samsung's in every app.
- * Only an accessibility service may draw above the status bar. This one asks for no events and cannot
- * read the screen: it only sees touches on its own windows.
+ * Only an accessibility service may draw above the status bar. This one is only told when Bixby
+ * opens, and cannot read the screen: beyond that it sees touches on its own windows.
  */
 class EdgeService : AccessibilityService() {
 
@@ -140,11 +140,13 @@ class EdgeService : AccessibilityService() {
     private val islandOwner = OverlayOwner { }
     private val islandOpen = mutableStateOf(false)
     private var islandActive = false
+    private val islandCount = mutableIntStateOf(0)
 
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == Intent.ACTION_SCREEN_OFF) {
                 close(now = true)
+                SiriState.end()
                 LockScreen.show(this@EdgeService)
             } else if (intent.action == Intent.ACTION_SCREEN_ON) {
                 LockScreen.showAgain(this@EdgeService)
@@ -155,10 +157,17 @@ class EdgeService : AccessibilityService() {
 
     /** Android announces the Home and Recents gestures this way. */
     private val homePressed = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = close()
+        override fun onReceive(context: Context, intent: Intent) {
+            SiriState.end()
+            close()
+        }
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    /** Only Bixby's windows are reported here, so the island can show Siri when a voice or the side key wakes it. */
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && LauncherState.prefs.siriButton) SiriState.heard(this)
+    }
+
     override fun onInterrupt() = Unit
 
     override fun onServiceConnected() {
@@ -387,11 +396,14 @@ class EdgeService : AccessibilityService() {
         if (view != null && params != null) {
             val flag = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
             params.flags = if (open) params.flags and flag.inv() else params.flags or flag
+            // The last of the closing spring is too small to see, so the app below already gets the touches.
+            val through = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            params.flags = if (open) params.flags and through.inv() else params.flags or through
             runCatching { windows.updateViewLayout(view, params) }
         }
         scope.launch {
             val speed = LauncherState.prefs.animationSpeed
-            val move = if (open) spring<Float>(0.8f, 260f * speed * speed) else spring<Float>(1f, 380f * speed * speed)
+            val move = if (open) iosFloat(0.42f, 0.84f, speed) else iosFloat(0.34f, 1f, speed)
             progress.animateTo(if (open) 1f else 0f, move, velocity)
             if (!panelOpen) hide()
         }
@@ -527,7 +539,8 @@ class EdgeService : AccessibilityService() {
                     DynamicIsland(
                         Modifier.padding(top = ((inset - 34.dp) / 2).coerceAtLeast(2.dp)), islandOpen, resting = false,
                         onActive = {
-                            islandActive = it
+                            islandActive = it > 0
+                            islandCount.intValue = it
                             refresh()
                         }
                     )
@@ -539,10 +552,10 @@ class EdgeService : AccessibilityService() {
         islandParams = params
         scope.launch {
             // The window is only large while the island is, so it never blocks touches to the app below.
-            snapshotFlow { islandOpen.value }.collect { open ->
-                if (!open) delay(420L)
-                if (open != islandOpen.value) return@collect
-                params.width = ((if (open) 380 else 250) * density).toInt()
+            snapshotFlow { islandOpen.value to islandCount.intValue }.collectLatest { (open, count) ->
+                // Shrinks only after the island has, and never cuts off the bubble beside it.
+                if (!open) delay(if (count == 2) 40L else 520L)
+                params.width = ((if (open) 380 else if (count == 2) 304 else 250) * density).toInt()
                 params.height = if (open) (300 * density).toInt() else barHeight() + (6 * density).toInt()
                 runCatching { windows.updateViewLayout(frame, params) }
             }

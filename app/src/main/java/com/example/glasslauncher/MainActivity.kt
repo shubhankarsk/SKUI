@@ -247,6 +247,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         resumed = true
         Front.set(this, true)
+        SiriState.end()
         applyStatusBar()
         if (LauncherState.prefs.motionLight) {
             val sensors = getSystemService(SensorManager::class.java)

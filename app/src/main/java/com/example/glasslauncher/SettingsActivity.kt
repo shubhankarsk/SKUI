@@ -208,12 +208,11 @@ private fun SettingsScreen(onPickWallpaper: () -> Unit, onSetDefault: () -> Unit
         label = "settings_page",
         modifier = Modifier.fillMaxSize().background(colors.page)
     ) { shown ->
-        Column(
+        Bouncy(Modifier.fillMaxSize().background(colors.page)) { Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(colors.page)
                 .statusBarsPadding()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(rememberScrollState(), flingBehavior = iosFling())
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp)
         ) {
@@ -497,7 +496,7 @@ private fun SettingsScreen(onPickWallpaper: () -> Unit, onSetDefault: () -> Unit
                     Footer(
                         colors,
                         "Step 4 opens Accessibility: tap Installed apps, then SKUI Panels, and turn it on. Android lets only an " +
-                            "accessibility service draw above Samsung's status bar. SKUI's cannot read your screen or what you type. " +
+                            "accessibility service draw above Samsung's status bar. SKUI's is told when Bixby opens, and cannot read your screen or what you type. " +
                             "Some banking and UPI apps refuse to open while any such service is on; if one does, turn this off."
                     )
                     Group(colors) {
@@ -566,7 +565,7 @@ private fun SettingsScreen(onPickWallpaper: () -> Unit, onSetDefault: () -> Unit
                 }
             }
             Spacer(Modifier.height(40.dp))
-        }
+        } }
     }
 }
 

@@ -143,6 +143,7 @@ fun NoticeBoard(
 
     LazyColumn(
         state = state,
+        flingBehavior = iosFling(),
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = topInset + 14.dp, bottom = bottomInset),
         verticalArrangement = Arrangement.spacedBy(10.dp)

@@ -1,8 +1,5 @@
 package com.example.glasslauncher
 
-import android.os.UserManager
-import android.os.UserHandle
-import android.os.Process
 import android.app.ActivityOptions
 import android.app.Notification
 import android.app.PendingIntent
@@ -24,7 +21,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
+import android.os.UserHandle
+import android.os.UserManager
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.view.KeyEvent
@@ -54,7 +54,9 @@ class Notice(
     /** The package, plus its profile for a work app; see [ownerOf]. */
     val owner: String = packageName,
     /** Set for calls, timers, directions and the like, which the Dynamic Island shows as they happen. */
-    val live: LiveInfo? = null
+    val live: LiveInfo? = null,
+    /** The app keeps this one up for as long as something is going on. */
+    val lasting: Boolean = false
 )
 
 /** What the phone is playing. [position] was true at [measuredAt], on the time-since-boot clock. */
@@ -159,6 +161,8 @@ object PhoneFeed {
     }
 }
 
+private val recorders = setOf("com.samsung.android.app.smartcapture", "com.samsung.android.app.screenrecorder")
+
 /** Kinds of permanent notification worth showing, much as iOS shows Live Activities. */
 private val liveKinds = setOf(
     Notification.CATEGORY_CALL, Notification.CATEGORY_ALARM, Notification.CATEGORY_NAVIGATION,
@@ -168,7 +172,13 @@ private val liveKinds = setOf(
 /** Android binds this while "Notification access" is on for SKUI, and that also keeps SKUI running. */
 class SkuiNotificationService : NotificationListenerService() {
 
-    private val work = Executors.newSingleThreadExecutor()
+    private val work = Executors.newSingleThreadExecutor { task ->
+        Thread {
+            // Drawing a clock app's own view, to read the time in it, expects a thread that can take messages.
+            Looper.prepare()
+            task.run()
+        }
+    }
     private val main = Handler(Looper.getMainLooper())
     private val icons = HashMap<String, Pair<String, ImageBitmap?>>()
     private val built = HashMap<String, Pair<Long, Notice>>()
@@ -253,17 +263,16 @@ class SkuiNotificationService : NotificationListenerService() {
             val note = sbn.notification
             val summary = note.flags and Notification.FLAG_GROUP_SUMMARY != 0
             val music = note.extras.containsKey(Notification.EXTRA_MEDIA_SESSION)
-            val permanent = sbn.isOngoing && liveInfo(note) == null
             val rank = Ranking()
             val ranked = order?.getRanking(sbn.key, rank) == true
-            if ((summary && sbn.groupKey in children) || music || permanent || (ranked && rank.isAmbient)) return@mapNotNull null
+            if ((summary && sbn.groupKey in children) || music || (ranked && rank.isAmbient)) return@mapNotNull null
             val secret = ranked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 rank.lockscreenVisibilityOverride == Notification.VISIBILITY_SECRET
             val before = built[sbn.key]
             if (before != null && before.first == sbn.postTime) return@mapNotNull before.second
             runCatching { build(sbn, secret) }
                 .getOrNull()?.also { built[sbn.key] = sbn.postTime to it }
-        }.filter { it.title.isNotBlank() || it.text.isNotBlank() }
+        }.filter { (it.title.isNotBlank() || it.text.isNotBlank() || it.live != null) && (!it.lasting || it.live != null) }
         built.keys.retainAll(active.map { it.key }.toSet())
         main.post {
             if (PhoneFeed.connected) {
@@ -296,14 +305,29 @@ class SkuiNotificationService : NotificationListenerService() {
             closesOnOpen = note.flags and Notification.FLAG_AUTO_CANCEL != 0,
             secret = hidden || note.visibility == Notification.VISIBILITY_SECRET,
             owner = ownerName(sbn.packageName, user),
-            live = if (sbn.isOngoing) liveInfo(note) else null
+            lasting = sbn.isOngoing,
+            // A paused timer may be one that can be swiped away, but it is still a timer.
+            live = liveInfo(note, sbn.packageName)?.takeIf {
+                sbn.isOngoing || (it.kind == LiveKind.Timer && (it.base > 0L || (it.frozen ?: 0L) > 0L))
+            }
         )
     }
 
     /** Reads the clock, progress and call buttons an app put in its notification, or null if it has none. */
     @Suppress("DEPRECATION")
-    private fun liveInfo(note: Notification): LiveInfo? {
+    private fun liveInfo(note: Notification, packageName: String): LiveInfo? {
         val extras = note.extras
+        // Timers first: Samsung's say nothing about themselves in Android's own fields.
+        readClock(this, note, packageName)?.let { face ->
+            return LiveInfo(LiveKind.Timer, face.base, face.countsDown, null, null, null, face.frozen, face.stopwatch)
+        }
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+        if (packageName in recorders || (note.category == Notification.CATEGORY_NAVIGATION && "recording" in title.lowercase())) {
+            // The recorder files itself under directions and writes its time out once a second.
+            val time = listOf(Notification.EXTRA_TEXT, Notification.EXTRA_TITLE)
+                .firstNotNullOfOrNull { name -> extras.getCharSequence(name)?.let { readClockText(it.toString()) } }
+            return LiveInfo(LiveKind.Record, 0L, false, null, null, null, time)
+        }
         val ticking = extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false) && note.`when` > 0L
         val most = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
         val known = most > 0 && !extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false)

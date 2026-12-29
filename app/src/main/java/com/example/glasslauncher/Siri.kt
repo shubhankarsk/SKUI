@@ -1,25 +1,16 @@
 package com.example.glasslauncher
 
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.Alignment
-import androidx.compose.material3.Text
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.border
-import androidx.compose.foundation.background
-import android.provider.Settings
-import android.os.Process
-import android.content.pm.LauncherApps
 import android.content.Context
 import android.content.Intent
+import android.content.pm.LauncherApps
+import android.media.AudioManager
+import android.media.MediaRecorder
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
+import android.os.SystemClock
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -28,19 +19,24 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -52,8 +48,46 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+
+/** Whether Siri is up, wherever it was called from. The Dynamic Island shows it while it is. */
+object SiriState {
+    var on by mutableStateOf(false)
+        private set
+    private val main = Handler(Looper.getMainLooper())
+    private var since = 0L
+    private var ended = -10000L
+
+    /** Android does not say when Bixby is done, so this lasts [hold], and longer while a voice is being taken in. */
+    fun begin(context: Context, hold: Long = 9000L) {
+        val app = context.applicationContext
+        if (!on) since = SystemClock.elapsedRealtime()
+        on = true
+        main.removeCallbacksAndMessages(null)
+        main.postDelayed({ rest(app) }, hold)
+    }
+
+    private fun rest(app: Context) {
+        val hearing = runCatching {
+            app.getSystemService(AudioManager::class.java).activeRecordingConfigurations
+                .any { it.clientAudioSource == MediaRecorder.AudioSource.VOICE_RECOGNITION }
+        }.getOrDefault(false)
+        if (hearing && SystemClock.elapsedRealtime() - since < 60000L) main.postDelayed({ rest(app) }, 1500L) else end()
+    }
+
+    /** Bixby put up a window. Its last ones, as it leaves, do not count. */
+    fun heard(context: Context) {
+        if (on || SystemClock.elapsedRealtime() - ended > 1500L) begin(context)
+    }
+
+    fun end() {
+        main.removeCallbacksAndMessages(null)
+        if (on) ended = SystemClock.elapsedRealtime()
+        on = false
+    }
+}
 
 private const val BIXBY = "com.samsung.android.bixby.agent"
 private val hues = listOf(
@@ -181,12 +215,17 @@ class SiriActivity : ComponentActivity() {
 @Composable
 private fun SiriGlow(leaving: Boolean, onGone: () -> Unit, modifier: Modifier) {
     val arrive = remember { Animatable(0f) }
+    val context = LocalContext.current
     LaunchedEffect(leaving) {
         if (leaving) {
-            arrive.animateTo(0f, tween(260))
+            SiriState.end()
+            arrive.animateTo(0f, tween(300))
             onGone()
         } else {
-            arrive.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 170f))
+            // The island is drawn at rest once, so that Siri can be seen growing out of it.
+            withFrameNanos { }
+            SiriState.begin(context, 12000L)
+            arrive.animateTo(1f, iosFloat(0.6f, 0.72f))
         }
     }
     val endless = rememberInfiniteTransition(label = "siri")
@@ -196,31 +235,29 @@ private fun SiriGlow(leaving: Boolean, onGone: () -> Unit, modifier: Modifier) {
         listOf(Triple(34.dp, 26.dp, 0.75f), Triple(14.dp, 7.dp, 0.95f), Triple(4.dp, 1.dp, 1f)).forEach { (wide, soft, strong) ->
             Ring(wide, soft, { strong * arrive.value.coerceIn(0f, 1f) }, { turn.value }) { arrive.value }
         }
-        // As in iOS 27, Siri lives in the island: it stretches open around the camera with the orb inside.
+        // As in iOS 27, Siri lives in the island. This is the island itself, in front of the glow.
         val inset = rememberTopInset()
-        Row(
-            Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = ((inset - 38.dp) / 2).coerceAtLeast(2.dp))
-                .graphicsLayer {
-                    scaleX = 0.55f + 0.45f * arrive.value
-                    alpha = (arrive.value * 2f).coerceIn(0f, 1f)
-                }
-                .width(214.dp).height(38.dp)
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(Color.Black.copy(alpha = 0.6f), Color.Black.copy(alpha = 0.95f), Color.Black.copy(alpha = 0.6f))
-                    ),
-                    CircleShape
-                )
-                .border(1.dp, Brush.horizontalGradient(turned(0.1f)), CircleShape)
-                .padding(horizontal = 9.dp),
-            horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
-        ) {
-            SiriOrb(24.dp)
-            Text("Siri", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        CompositionLocalProvider(LocalGlassPlain provides true) {
+            DynamicIsland(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = ((inset - 34.dp) / 2).coerceAtLeast(2.dp))
+                    .graphicsLayer { alpha = (arrive.value * 6f).coerceIn(0f, 1f) },
+                locked = true
+            )
         }
     }
+}
+
+/** The colours of Siri along the edge of the island. */
+fun siriBrush(strength: Float): Brush = Brush.horizontalGradient(turned(0.1f).map { it.copy(alpha = strength.coerceIn(0f, 1f)) })
+
+/** The orb while Siri is up. It turns, so it is only drawn then. */
+@Composable
+fun TurningOrb(size: Dp) {
+    val turn = rememberInfiniteTransition(label = "orb")
+        .animateFloat(0f, 360f, infiniteRepeatable(tween(2600, easing = LinearEasing)), label = "orb_turn")
+    Box(Modifier.graphicsLayer { rotationZ = turn.value }) { SiriOrb(size) }
 }
 
 @Composable

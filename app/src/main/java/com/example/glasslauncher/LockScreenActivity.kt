@@ -18,7 +18,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -208,7 +207,7 @@ private fun LockFace(wakes: Int, onUnlock: (() -> Unit, () -> Unit) -> Unit, onC
     val lift = remember { Animatable(0f) }
     var asking by remember { mutableStateOf(false) }
     var tall by remember { mutableFloatStateOf(1f) }
-    val settle = spring<Float>(dampingRatio = 0.85f, stiffness = 320f)
+    val settle = iosFloat(0.38f, 0.86f)
 
     fun ask(then: () -> Unit) {
         if (asking) return

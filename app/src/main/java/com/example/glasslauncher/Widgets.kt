@@ -380,13 +380,14 @@ fun WidgetGallery(
                     "Looking for widgets…", color = Color.White.copy(alpha = 0.6f), fontSize = 16.sp,
                     modifier = Modifier.padding(20.dp)
                 )
-                shown != null -> LazyColumn(
+                shown != null -> Bouncy(Modifier.fillMaxSize()) { LazyColumn(
+                    flingBehavior = iosFling(),
                     modifier = Modifier.fillMaxSize().navigationBarsPadding(),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(shown) { offer -> OfferCard(offer, byKey[offer.key], onAdd) }
-                }
+                } }
                 else -> {
                     // Apps that make widgets of their own come first.
                     val order = remember(groups) {
@@ -394,7 +395,8 @@ fun WidgetGallery(
                             compareBy({ group -> group.none { it.info != null } }, { it.first().appName.lowercase() })
                         )
                     }
-                    LazyColumn(
+                    Bouncy(Modifier.fillMaxSize()) { LazyColumn(
+                        flingBehavior = iosFling(),
                         modifier = Modifier.fillMaxSize().navigationBarsPadding(),
                         contentPadding = PaddingValues(bottom = 24.dp)
                     ) {
@@ -413,7 +415,7 @@ fun WidgetGallery(
                                 Text("${group.size}", color = Color.White.copy(alpha = 0.5f), fontSize = 16.sp)
                             }
                         }
-                    }
+                    } }
                 }
             }
         }

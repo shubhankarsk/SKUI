@@ -10,18 +10,22 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -41,11 +45,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -65,10 +74,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -76,7 +89,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -88,6 +103,12 @@ private val Orange = Color(0xFFFF9F0A)
 private val Red = Color(0xFFFF453A)
 private val Blue = Color(0xFF0A84FF)
 
+/** Digits of one width, so a running time does not shiver. */
+private val evenDigits = TextStyle(fontFeatureSettings = "tnum")
+
+private val islandOpens = iosFloat(0.48f, 0.72f)
+private val islandCloses = iosFloat(0.4f, 0.8f)
+
 /** The parts of an ongoing notification that the island can show live. */
 class LiveInfo(
     val kind: LiveKind,
@@ -97,14 +118,20 @@ class LiveInfo(
     /** From 0 to 1, or null when the app gives no figure. */
     val progress: Float?,
     val answer: PendingIntent?,
-    val hangUp: PendingIntent?
+    val hangUp: PendingIntent?,
+    /** The time shown by a clock that stands still, or by an app that writes it out itself. */
+    val frozen: Long? = null,
+    val stopwatch: Boolean = false
 ) {
-    fun clockAt(now: Long): String? =
-        if (base <= 0L) null else clock((if (countsDown) base - now else now - base).coerceAtLeast(0L))
+    fun clockAt(now: Long): String? = when {
+        frozen != null -> clock(frozen)
+        base <= 0L -> null
+        else -> clock((if (countsDown) base - now else now - base).coerceAtLeast(0L))
+    }
 }
 
 /** In the order the island prefers them. */
-enum class LiveKind { Call, Route, Timer, Music, Progress, Torch }
+enum class LiveKind { Siri, Call, Timer, Route, Music, Progress, Torch, Record }
 
 /** Something in the island: a notification, the music, or the flashlight. */
 private class Live(val kind: LiveKind, val id: String, val notice: Notice? = null, val media: Media? = null)
@@ -173,15 +200,23 @@ private fun rememberPulse(battery: Battery): Pulse? {
     return pulse
 }
 
-/** Wall clock time that moves once a second, but only while [running]. */
+/** How long until a clock that began, or ends, at [base] shows its next second. */
+fun untilNextSecond(now: Long, base: Long, countsDown: Boolean): Long =
+    if (countsDown) Math.floorMod(base - now, 1000L) + 1L else 1000L - Math.floorMod(now - base, 1000L)
+
+/** The time now, renewed exactly when the clock in [info] changes, and never while it stands still. */
 @Composable
-private fun rememberSecond(running: Boolean): Long {
+private fun rememberSecond(info: LiveInfo?): Long {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(running) {
+    val base = info?.base ?: 0L
+    val down = info?.countsDown == true
+    val running = base > 0L && info?.frozen == null
+    LaunchedEffect(running, base, down) {
+        now = System.currentTimeMillis()
         while (running) {
-            now = System.currentTimeMillis()
-            delay(1000L - now % 1000L)
+            delay(untilNextSecond(System.currentTimeMillis(), base, down))
             withFrameNanos { }
+            now = System.currentTimeMillis()
         }
     }
     return now
@@ -191,7 +226,7 @@ private fun rememberSecond(running: Boolean): Long {
  * The Dynamic Island. It hugs the camera at rest, shows what is going on in the phone, and splits in two
  * when two things are. Tap or hold to open it, tap it open to go to the app, swipe it sideways to put it away.
  *
- * [resting] draws the empty island too. [locked] keeps private words and other apps out of reach.
+ * [resting] draws the empty island too. [onActive] is told how many things show: 0, 1 or 2. [locked] keeps private words and other apps out of reach.
  */
 @Composable
 fun DynamicIsland(
@@ -199,7 +234,7 @@ fun DynamicIsland(
     open: MutableState<Boolean> = remember { mutableStateOf(false) },
     resting: Boolean = true,
     locked: Boolean = false,
-    onActive: (Boolean) -> Unit = {}
+    onActive: (Int) -> Unit = {}
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -220,7 +255,10 @@ fun DynamicIsland(
             musicLingers = false
         }
     }
+    val siri = SiriState.on
+    LaunchedEffect(siri) { if (siri) expanded = false }
     val lives = buildList {
+        if (siri) add(LiveKind.Siri to Live(LiveKind.Siri, "siri"))
         PhoneFeed.notices.forEach { notice ->
             notice.live?.let { add(it.kind to Live(it.kind, notice.key, notice = notice)) }
         }
@@ -234,7 +272,8 @@ fun DynamicIsland(
     LaunchedEffect(ids) { dismissed = dismissed intersect ids }
     val (first, second) = islandPair(lives, { it.id }, dismissed, swapped)
     val active = first != null || pulse != null
-    LaunchedEffect(active) { onActive(active) }
+    val count = if (second != null && pulse == null) 2 else if (active) 1 else 0
+    LaunchedEffect(count) { onActive(count) }
     LaunchedEffect(first == null) { if (first == null) expanded = false }
     LaunchedEffect(expanded) {
         if (expanded) {
@@ -246,8 +285,17 @@ fun DynamicIsland(
 
     val shown by rememberUpdatedState(first)
     val hasSecond by rememberUpdatedState(second != null)
-    val openedUp = expanded && first != null && pulse == null
-    val corner by animateFloatAsState(if (openedUp) 42f else 18f, spring(dampingRatio = 0.8f, stiffness = 300f), label = "corner")
+    val openedUp = expanded && first != null && first.kind != LiveKind.Siri && pulse == null
+    val morph = if (openedUp) islandOpens else islandCloses
+    val corner by animateFloatAsState(if (openedUp) 42f else 18f, morph, label = "corner")
+    // The island swells a little under a finger, before anything opens.
+    var held by remember { mutableStateOf(false) }
+    val swell = animateFloatAsState(if (held && !openedUp) 1.06f else 1f, iosFloat(0.3f, 0.62f), label = "swell")
+
+    // Content on its way out keeps showing what it was, not what replaces it.
+    val seen = remember { HashMap<String, Live>() }
+    if (seen.size > 12) seen.clear()
+    first?.let { seen[it.id] = it }
 
     Row(modifier) {
         val split = second != null && !openedUp && pulse == null
@@ -256,10 +304,20 @@ fun DynamicIsland(
         IslandBody(
             corner, openedUp,
             Modifier
+                .graphicsLayer {
+                    scaleX = swell.value
+                    scaleY = swell.value
+                    transformOrigin = TransformOrigin(0.5f, 0f)
+                }
                 .pointerInput(Unit) {
                     detectTapGestures(
+                        onPress = {
+                            held = shown != null
+                            tryAwaitRelease()
+                            held = false
+                        },
                         onLongPress = {
-                            if (shown != null) {
+                            if (shown != null && shown?.kind != LiveKind.Siri) {
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 expanded = true
                             }
@@ -267,6 +325,10 @@ fun DynamicIsland(
                         onTap = {
                             val now = shown
                             if (now == null) return@detectTapGestures
+                            if (now.kind == LiveKind.Siri) {
+                                launchBixby(context)
+                                return@detectTapGestures
+                            }
                             if (!expanded) {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 expanded = true
@@ -288,14 +350,15 @@ fun DynamicIsland(
                                 sideways && abs(total.x) > far && !expanded ->
                                     if (hasSecond) swapped = !swapped else shown?.let { dismissed = dismissed + it.id }
                                 !sideways && total.y < -far / 2f -> expanded = false
-                                !sideways && total.y > far && shown != null -> expanded = true
+                                !sideways && total.y > far && shown != null && shown?.kind != LiveKind.Siri -> expanded = true
                             }
                         }
                     ) { change, amount ->
                         change.consume()
                         total += amount
                     }
-                }
+                },
+            glow = first?.kind == LiveKind.Siri && pulse == null
         ) {
             val state = when {
                 pulse != null -> pulse
@@ -305,27 +368,45 @@ fun DynamicIsland(
             AnimatedContent(
                 state, contentAlignment = Alignment.TopCenter, label = "island",
                 transitionSpec = {
-                    val change = (fadeIn(tween(200, 70)) + scaleIn(spring(dampingRatio = 0.75f, stiffness = 320f), 0.8f)) togetherWith
-                        (fadeOut(tween(110)) + scaleOut(tween(140), 0.86f))
-                    // A loose spring gives the island its bounce.
-                    change using SizeTransform(clip = false) { _, _ -> spring(dampingRatio = 0.66f, stiffness = 300f) }
+                    val change = (fadeIn(tween(220, 60)) + scaleIn(iosFloat(0.42f, 0.78f), 0.82f)) togetherWith
+                        (fadeOut(tween(130)) + scaleOut(tween(180), 0.88f))
+                    // Opening overshoots, as on an iPhone; closing hardly does.
+                    val opens = targetState.let { it is String && it.startsWith("open ") }
+                    change using SizeTransform(clip = false) { _, _ ->
+                        iosSpring(if (opens) 0.48f else 0.4f, if (opens) 0.72f else 0.8f)
+                    }
                 }
             ) { now ->
-                when {
-                    now is Pulse -> PulseRow(now)
-                    now == "rest" || first == null -> Spacer(Modifier.width(116.dp).height(34.dp))
-                    openedUp && now is String && now.startsWith("open ") -> OpenIsland(first, audio, torch, locked) { intent ->
-                        expanded = false
-                        PhoneFeed.send(context, intent)
+                // Words melt into each other, rather than just fading, while the shape changes.
+                val soft by transition.animateFloat({ tween(200) }, label = "soft") { if (it == EnterExitState.Visible) 0f else 1f }
+                Box(
+                    Modifier.graphicsLayer {
+                        val radius = soft * 7.dp.toPx()
+                        renderEffect = if (radius > 0.5f) BlurEffect(radius, radius, TileMode.Decal) else null
                     }
-                    else -> SmallIsland(first)
-                }
+                ) { when {
+                    now is Pulse -> PulseRow(now)
+                    else -> {
+                        val name = now as String
+                        val live = seen[name.removePrefix("open ")]
+                        when {
+                            live == null -> Spacer(Modifier.width(116.dp).height(34.dp))
+                            name.startsWith("open ") -> OpenIsland(live, audio, torch, locked) { intent ->
+                                // A timer's own buttons change the time in place, so the island stays open for them.
+                                if (live.kind != LiveKind.Timer) expanded = false
+                                PhoneFeed.send(context, intent)
+                            }
+                            else -> SmallIsland(live, split)
+                        }
+                    }
+                } }
             }
         }
         AnimatedVisibility(
             visible = split,
-            enter = scaleIn(spring(dampingRatio = 0.6f, stiffness = 300f), 0.2f) + fadeIn(tween(120)),
-            exit = scaleOut(tween(160), 0.2f) + fadeOut(tween(160))
+            // The bubble pulls away from the island like a drop, and is swallowed again.
+            enter = slideInHorizontally(iosSpring(0.5f, 0.68f)) { -it } + scaleIn(iosFloat(0.5f, 0.68f), 0.4f) + fadeIn(tween(110)),
+            exit = slideOutHorizontally(iosSpring(0.34f, 1f)) { -it } + scaleOut(iosFloat(0.34f, 1f), 0.4f) + fadeOut(tween(170))
         ) {
             Row {
                 Spacer(Modifier.width(6.dp))
@@ -348,8 +429,10 @@ fun DynamicIsland(
 
 /** The body of the island: smoked Liquid Glass, darkest around the camera, or plain black. */
 @Composable
-private fun IslandBody(corner: Float, large: Boolean, modifier: Modifier, content: @Composable () -> Unit) {
-    val glass = LauncherState.prefs.islandGlass
+private fun IslandBody(corner: Float, large: Boolean, modifier: Modifier, glow: Boolean = false, content: @Composable () -> Unit) {
+    // Over other apps Samsung's own chips sit right behind the island, so there it is solid.
+    val glass = LauncherState.prefs.islandGlass && !LocalGlassPlain.current
+    val lit by animateFloatAsState(if (glow) 1f else 0f, tween(320), label = "glow")
     val shape = RoundedCornerShape(corner.dp)
     val skin = if (glass) Modifier.glass(corner.dp) else Modifier.clip(shape).background(Color.Black)
     val smoke = when {
@@ -369,6 +452,7 @@ private fun IslandBody(corner: Float, large: Boolean, modifier: Modifier, conten
         modifier
             .then(skin)
             .then(smoke)
+            .then(if (lit > 0.01f) Modifier.border(1.5.dp, siriBrush(lit), shape) else Modifier)
             .semantics { contentDescription = "Dynamic Island" }
     ) { content() }
 }
@@ -407,6 +491,10 @@ private fun Leading(live: Live) {
     val notice = live.notice
     val progress = notice?.live?.progress
     when (live.kind) {
+        LiveKind.Siri -> TurningOrb(23.dp)
+        LiveKind.Record -> Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(11.dp).background(Red, CircleShape))
+        }
         LiveKind.Music -> Cover(live.media, 6.dp, Modifier.size(23.dp))
         LiveKind.Call -> Icon(Icons.Rounded.Call, "Call", Modifier.size(19.dp), Green)
         LiveKind.Timer -> Icon(Icons.Rounded.Timer, "Timer", Modifier.size(19.dp), Orange)
@@ -420,19 +508,22 @@ private fun Leading(live: Live) {
 }
 
 @Composable
-private fun SmallIsland(live: Live) {
+private fun SmallIsland(live: Live, paired: Boolean) {
     val info = live.notice?.live
-    val now = rememberSecond(info != null && info.base > 0L)
+    val now = rememberSecond(info)
     val words = when (live.kind) {
         LiveKind.Call -> info?.clockAt(now) ?: "Call"
-        LiveKind.Timer -> info?.clockAt(now).orEmpty()
+        LiveKind.Siri -> "Siri"
+        LiveKind.Timer -> info?.clockAt(now) ?: "Timer"
+        LiveKind.Record -> info?.clockAt(now) ?: "Rec"
         LiveKind.Route -> live.notice?.title.orEmpty()
         LiveKind.Torch -> "On"
         else -> ""
     }
     // Longer times and street names need more room beside the camera.
     val wide = when {
-        live.kind == LiveKind.Route -> 230.dp
+        live.kind == LiveKind.Route -> if (paired) 190.dp else 230.dp
+        live.kind == LiveKind.Siri -> if (paired) 184.dp else 208.dp
         words.length > 5 -> 206.dp
         else -> 176.dp
     }
@@ -446,12 +537,14 @@ private fun SmallIsland(live: Live) {
             LiveKind.Progress -> info?.progress?.let { ProgressRing(it) }
             else -> Text(
                 words, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = evenDigits,
                 color = when (live.kind) {
                     LiveKind.Call -> Green
-                    LiveKind.Timer -> Orange
+                    LiveKind.Record -> Red
+                    LiveKind.Timer -> if (info?.frozen != null) Orange.copy(alpha = 0.6f) else Orange
                     else -> Color.White
                 },
-                modifier = if (live.kind == LiveKind.Route) Modifier.width(72.dp) else Modifier
+                modifier = if (live.kind == LiveKind.Route) Modifier.width(if (paired) 48.dp else 72.dp) else Modifier
             )
         }
     }
@@ -473,7 +566,7 @@ private fun ProgressRing(progress: Float) {
 private fun OpenIsland(live: Live, audio: AudioManager, torch: Torch, locked: Boolean, onSend: (PendingIntent) -> Unit) {
     val notice = live.notice
     val info = notice?.live
-    val now = rememberSecond(info != null && info.base > 0L)
+    val now = rememberSecond(info)
     Column(
         Modifier.width(348.dp).padding(start = 20.dp, end = 20.dp, top = 40.dp, bottom = 18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -502,6 +595,26 @@ private fun OpenIsland(live: Live, audio: AudioManager, torch: Torch, locked: Bo
             }
             return@Column
         }
+        if (live.kind == LiveKind.Timer && notice != null) {
+            // Laid out as iOS does it: round buttons on the left, the time large on the right.
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (!locked) notice.actions.take(2).forEach { (label, intent) ->
+                    TimerButton(label) { onSend(intent) }
+                    Spacer(Modifier.width(10.dp))
+                }
+                Text(
+                    if (info?.stopwatch == true) "Stopwatch" else "Timer", color = Orange, fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium, maxLines = 1, textAlign = TextAlign.End,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                )
+                val time = info?.clockAt(now) ?: "–:––"
+                Text(
+                    time, color = Orange, fontSize = if (time.length > 5) 32.sp else 42.sp, fontWeight = FontWeight.Light,
+                    maxLines = 1, style = evenDigits
+                )
+            }
+            return@Column
+        }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             val picture = (if (live.kind == LiveKind.Call) notice?.picture else null) ?: notice?.icon
             if (picture != null) {
@@ -516,7 +629,7 @@ private fun OpenIsland(live: Live, audio: AudioManager, torch: Torch, locked: Bo
                     if (private) notice?.appName.orEmpty() else notice?.title.orEmpty(), color = Color.White, fontSize = 17.sp,
                     fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
-                val words = if (private) "" else notice?.text.orEmpty()
+                val words = if (private || live.kind == LiveKind.Record) "" else notice?.text.orEmpty()
                 if (words.isNotBlank()) {
                     Text(
                         words, color = Color.White.copy(alpha = 0.65f), fontSize = 14.sp, lineHeight = 17.sp,
@@ -562,6 +675,30 @@ private fun Chip(label: String, color: Color, modifier: Modifier = Modifier, onC
     ) {
         Text(label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
+}
+
+/** Orange for carrying on or pausing, grey for ending, with the sign that belongs to the app's own label. */
+@Composable
+private fun TimerButton(label: String, onClick: () -> Unit) {
+    val word = label.lowercase()
+    val (icon, main) = when {
+        "pause" in word || "stop" in word -> Icons.Rounded.Pause to true
+        "resume" in word || "start" in word || "continue" in word -> Icons.Rounded.PlayArrow to true
+        "cancel" in word || "dismiss" in word || "delete" in word -> Icons.Rounded.Close to false
+        "lap" in word -> Icons.Rounded.Flag to false
+        "reset" in word -> Icons.Rounded.Refresh to false
+        else -> null to false
+    }
+    if (icon == null) {
+        Chip(label, Color.White.copy(alpha = 0.2f), onClick = onClick)
+        return
+    }
+    Box(
+        Modifier.size(50.dp).clip(CircleShape)
+            .background(if (main) Orange.copy(alpha = 0.3f) else Color.White.copy(alpha = 0.22f))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) { Icon(icon, label, Modifier.size(27.dp), if (main) Orange else Color.White) }
 }
 
 @Composable

@@ -1,30 +1,7 @@
 package com.example.glasslauncher
 
-import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.foundation.layout.fillMaxHeight
-import java.util.UUID
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.Lifecycle
-import androidx.compose.ui.graphics.layer.GraphicsLayer
-import androidx.compose.runtime.withFrameNanos
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.slideInVertically
-import android.content.ComponentName
-import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.rememberLazyListState
-import kotlin.math.sqrt
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.gestures.detectTapGestures
 import android.app.SearchManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.LauncherApps
@@ -37,7 +14,7 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -52,6 +29,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -60,15 +39,19 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -78,12 +61,16 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -110,20 +97,27 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
@@ -131,8 +125,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -163,13 +160,18 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.time.Instant
 import java.time.ZoneId
+import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -248,7 +250,7 @@ private class Reflow(private val scope: CoroutineScope) {
         slide.shift = from
         slide.job?.cancel()
         slide.job = scope.launch {
-            animate(1f, 0f, animationSpec = spring(dampingRatio = 0.78f, stiffness = 340f)) { left, _ ->
+            animate(1f, 0f, animationSpec = iosFloat(0.42f, 0.8f)) { left, _ ->
                 slide.shift = from * left
             }
         }
@@ -384,11 +386,11 @@ fun IosExactLauncherScreen(
         val speed = LauncherState.prefs.animationSpeed
         val motion = if (panel === drawer) {
             // Long enough to see the cards travel, with just a hint of overshoot on the way in.
-            spring<Float>(dampingRatio = if (open) 0.86f else 0.95f, stiffness = (if (open) 95f else 130f) * speed * speed)
+            if (open) iosFloat(0.6f, 0.86f, speed) else iosFloat(0.5f, 0.95f, speed)
         } else if (open) {
-            spring<Float>(dampingRatio = 0.78f, stiffness = 260f * speed * speed)
+            iosFloat(0.42f, 0.84f, speed)
         } else {
-            spring<Float>(dampingRatio = 1f, stiffness = 380f * speed * speed)
+            iosFloat(0.34f, 1f, speed)
         }
         scope.launch { panel.progress.animateTo(if (open) 1f else 0f, motion, velocity) }
     }
@@ -416,7 +418,7 @@ fun IosExactLauncherScreen(
     val grow = remember { Animatable(0f) }
     var cover by remember { mutableStateOf<LaunchCover?>(null) }
     val latestCover by rememberUpdatedState(cover)
-    val settle = spring<Float>(dampingRatio = 0.8f, stiffness = 240f * prefs.animationSpeed * prefs.animationSpeed)
+    val settle = iosFloat(0.46f, 0.84f, prefs.animationSpeed)
     LaunchedEffect(returnSignal) {
         if (returnSignal > 0) {
             recede.snapTo(1f)
@@ -430,7 +432,7 @@ fun IosExactLauncherScreen(
 
     val popup = animateFloatAsState(
         targetValue = if (openFolderId != null || menuId != null) 1f else 0f,
-        animationSpec = spring(dampingRatio = 1f, stiffness = 380f),
+        animationSpec = iosFloat(0.34f, 1f),
         label = "popup"
     )
     // Read only while drawing, so moving a panel never rebuilds the screen.
@@ -472,7 +474,7 @@ fun IosExactLauncherScreen(
         scope.launch {
             grow.snapTo(1f)
             val speed = LauncherState.prefs.animationSpeed
-            grow.animateTo(0f, spring(dampingRatio = 0.76f, stiffness = 250f * speed * speed))
+            grow.animateTo(0f, iosFloat(0.44f, 0.8f, speed))
             cover = null
         }
     }
@@ -506,7 +508,7 @@ fun IosExactLauncherScreen(
         menuId = null
         cover = LaunchCover(app, from, if (seat != null || !drawer.open) app.key else null, returning = false)
         val speed = LauncherState.prefs.animationSpeed
-        val opening = spring<Float>(dampingRatio = 0.94f, stiffness = 260f * speed * speed)
+        val opening = iosFloat(0.4f, 0.92f, speed)
         scope.launch { recede.animateTo(1f, opening) }
         scope.launch {
             grow.snapTo(0f)
@@ -915,9 +917,10 @@ fun IosExactLauncherScreen(
                     scaleY = scale
                 }
             ) {
-                HorizontalPager(
+                Bouncy(Modifier.fillMaxSize(), vertical = false) { HorizontalPager(
                     state = pagerState,
                     beyondViewportPageCount = 1,
+                    flingBehavior = PagerDefaults.flingBehavior(pagerState, snapAnimationSpec = iosSpring(0.42f, 1f)),
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
@@ -983,7 +986,7 @@ fun IosExactLauncherScreen(
                             }
                         }
                     }
-                }
+                } }
 
                 if (drawer.showing) {
                     Box(
@@ -1212,7 +1215,7 @@ fun IosExactLauncherScreen(
         AnimatedVisibility(
             visible = folder != null,
             enter = fadeIn(tween(140)) +
-                scaleIn(spring(dampingRatio = 0.8f, stiffness = 320f), initialScale = 0.15f, transformOrigin = folderOrigin),
+                scaleIn(iosFloat(0.42f, 0.82f), initialScale = 0.15f, transformOrigin = folderOrigin),
             exit = fadeOut(tween(200)) + scaleOut(tween(220), targetScale = 0.15f, transformOrigin = folderOrigin)
         ) {
             (folder ?: lastFolder)?.let { shown ->
@@ -1567,7 +1570,7 @@ private fun EntryIcon(
     // Presses sink at once and spring back; an app hovering above makes its target swell into a folder.
     val pop = animateFloatAsState(
         targetValue = if (merging) 1.18f else if (pressed && !editing) 0.9f else 1f,
-        animationSpec = spring(dampingRatio = 0.5f, stiffness = 520f),
+        animationSpec = iosFloat(0.3f, 0.62f),
         label = "icon_pop"
     )
 
@@ -1678,7 +1681,7 @@ private fun QuickActions(
     val app = (entry as? Entry.App)?.let { appsByKey[it.key] }
     val shortcuts = remember(entry.id) { app?.let { shortcutsFor(context, it) }.orEmpty() }
     val shown = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { shown.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 420f)) }
+    LaunchedEffect(Unit) { shown.animateTo(1f, iosFloat(0.36f, 0.76f)) }
     val below = anchor.center.y < rootSize.height * 0.5f
 
     Box(
@@ -1841,10 +1844,12 @@ private fun FolderOverlay(
                 modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Folder name" }
             )
             GlassCard(38, Modifier.fillMaxWidth().height(340.dp)) {
-                LazyVerticalGrid(
+                Bouncy(Modifier.fillMaxSize()) { LazyVerticalGrid(
                     columns = GridCells.Fixed(3),
                     contentPadding = PaddingValues(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(22.dp)
+                    verticalArrangement = Arrangement.spacedBy(22.dp),
+                    flingBehavior = iosFling(),
+                    modifier = Modifier.fillMaxSize()
                 ) {
                     items(folder.keys, key = { it }) { key ->
                         appsByKey[key]?.let { app ->
@@ -1853,7 +1858,7 @@ private fun FolderOverlay(
                             }
                         }
                     }
-                }
+                } }
             }
             if (editing) {
                 Text("Tap an app to take it out of the folder", color = Color.White, fontSize = 13.sp)
@@ -1907,17 +1912,18 @@ private fun SearchOverlay(
             if (query.isBlank()) "Suggestions" else "Apps", color = Color.White.copy(alpha = 0.75f), fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 8.dp, top = 6.dp)
         )
-        LazyVerticalGrid(
+        Bouncy(Modifier.weight(1f).clipToBounds()) { LazyVerticalGrid(
             columns = GridCells.Fixed(COLUMNS),
             verticalArrangement = Arrangement.spacedBy(20.dp),
-            modifier = Modifier.weight(1f)
+            flingBehavior = iosFling(),
+            modifier = Modifier.fillMaxSize()
         ) {
             items(matches, key = { it.key }) { app ->
                 Box(contentAlignment = Alignment.Center) {
                     AppIcon(app, true) { onLaunch(app) }
                 }
             }
-        }
+        } }
         if (query.isNotBlank()) {
             GlassCard(22, Modifier.fillMaxWidth()) { MenuRow("Search the web for “${query.trim()}”") { searchWeb() } }
         }
@@ -2168,7 +2174,6 @@ private fun PageIndicator(pager: PagerState, count: Int, editing: Boolean, onSea
     val haptics = LocalHapticFeedback.current
     val latestCount by rememberUpdatedState(count)
     var scrubbing by remember { mutableStateOf(false) }
-    val current = pager.currentPage
     val swiping = pager.isScrollInProgress || editing || scrubbing
     var showDots by remember { mutableStateOf(false) }
     LaunchedEffect(swiping) {
@@ -2219,26 +2224,36 @@ private fun PageIndicator(pager: PagerState, count: Int, editing: Boolean, onSea
                     }
                     .clickable(onClick = onSearch)
                     .semantics { contentDescription = "Search apps" }
-                    .animateContentSize()
                     .height(30.dp)
                     .padding(horizontal = 13.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (showDots) {
+                AnimatedContent(
+                    showDots, contentAlignment = Alignment.Center, label = "indicator",
+                    transitionSpec = {
+                        (fadeIn(tween(200, 60)) + scaleIn(iosFloat(0.36f, 0.86f), 0.8f)) togetherWith
+                            (fadeOut(tween(130)) + scaleOut(tween(160), 0.8f)) using
+                            SizeTransform(clip = false) { _, _ -> iosSpring(0.38f, 0.84f) }
+                    }
+                ) { dots -> Row(verticalAlignment = Alignment.CenterVertically) { if (dots) {
                     repeat(count) { index ->
                         Box(
                             Modifier
                                 .padding(horizontal = 4.dp)
                                 .size(7.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = if (index == current) 1f else 0.4f))
+                                .graphicsLayer {
+                                    // The light passes from dot to dot with the finger, not at the halfway point.
+                                    val away = abs(pager.currentPage + pager.currentPageOffsetFraction - index).coerceIn(0f, 1f)
+                                    alpha = 1f - 0.6f * away
+                                }
+                                .background(Color.White, CircleShape)
                         )
                     }
                 } else {
                     Icon(Icons.Rounded.Search, null, Modifier.size(15.dp), Color.White)
                     Spacer(Modifier.width(3.dp))
                     Text("Search", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                }
+                } } }
             }
         }
     }
@@ -2324,7 +2339,7 @@ private fun AppLibraryPage(apps: List<InstalledApp>, flight: Flight, onLaunchApp
             targetState = view,
             modifier = Modifier.weight(1f),
             transitionSpec = {
-                val zoom = spring<Float>(dampingRatio = 0.82f, stiffness = 300f)
+                val zoom = iosFloat(0.42f, 0.84f)
                 when {
                     targetState == "search" || initialState == "search" ->
                         fadeIn(tween(180)) togetherWith fadeOut(tween(120))
@@ -2339,11 +2354,12 @@ private fun AppLibraryPage(apps: List<InstalledApp>, flight: Flight, onLaunchApp
             label = "library_view"
         ) { shown ->
             when (shown) {
-                "" -> LazyVerticalGrid(
+                "" -> Bouncy(Modifier.fillMaxSize()) { LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
                     horizontalArrangement = Arrangement.spacedBy(18.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 16.dp, bottom = 60.dp),
+                    flingBehavior = iosFling(),
                     modifier = Modifier.fillMaxSize().fadeTop()
                 ) {
                     itemsIndexed(groups, key = { _, group -> group.first }) { index, (name, members) ->
@@ -2352,12 +2368,13 @@ private fun AppLibraryPage(apps: List<InstalledApp>, flight: Flight, onLaunchApp
                             openCategory = name
                         }
                     }
-                }
+                } }
 
                 "search" -> {
                     val matches = apps.filter { it.label.contains(query.trim(), ignoreCase = true) }
-                    LazyColumn(
+                    Bouncy(Modifier.fillMaxSize()) { LazyColumn(
                         contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 60.dp),
+                        flingBehavior = iosFling(),
                         modifier = Modifier.fillMaxSize().fadeTop()
                     ) {
                         items(matches, key = { it.key }) { app ->
@@ -2370,7 +2387,7 @@ private fun AppLibraryPage(apps: List<InstalledApp>, flight: Flight, onLaunchApp
                                 Text(app.label, color = Color.White, fontSize = 17.sp, maxLines = 1)
                             }
                         }
-                    }
+                    } }
                 }
 
                 else -> Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
@@ -2382,9 +2399,10 @@ private fun AppLibraryPage(apps: List<InstalledApp>, flight: Flight, onLaunchApp
                         modifier = Modifier.clickable { openCategory = null }.padding(8.dp)
                     )
                     Spacer(Modifier.height(10.dp))
-                    LazyVerticalGrid(
+                    Bouncy(Modifier.fillMaxSize()) { LazyVerticalGrid(
                         columns = GridCells.Fixed(COLUMNS),
                         verticalArrangement = Arrangement.spacedBy(22.dp),
+                        flingBehavior = iosFling(),
                         contentPadding = PaddingValues(bottom = 60.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
@@ -2393,7 +2411,7 @@ private fun AppLibraryPage(apps: List<InstalledApp>, flight: Flight, onLaunchApp
                                 AppIcon(app, true) { launchApp(app) }
                             }
                         }
-                    }
+                    } }
                 }
             }
         }

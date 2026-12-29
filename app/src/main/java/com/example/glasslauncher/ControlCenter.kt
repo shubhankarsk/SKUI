@@ -481,7 +481,7 @@ fun ControlCenter(
                                         val to = corner(latestSlot)
                                         keep()
                                         scope.launch {
-                                            animate(0f, 1f, animationSpec = spring(0.78f, 380f)) { t, _ ->
+                                            animate(0f, 1f, animationSpec = iosFloat(0.36f, 0.8f)) { t, _ ->
                                                 if (dragId == slot.id) dragAt = from + (to - from) * t
                                             }
                                             if (dragId == slot.id) dragId = null
@@ -599,7 +599,7 @@ fun ControlCenter(
         AnimatedVisibility(
             visible = player && song != null,
             modifier = Modifier.zIndex(3f),
-            enter = fadeIn(tween(140)) + scaleIn(spring(dampingRatio = 0.8f, stiffness = 300f), 0.35f, from),
+            enter = fadeIn(tween(140)) + scaleIn(iosFloat(0.42f, 0.82f), 0.35f, from),
             exit = fadeOut(tween(200)) + scaleOut(tween(240), 0.35f, from)
         ) {
             Box(
@@ -858,8 +858,9 @@ private fun Gallery(
         SearchField(query, "Search Controls", onChange = { query = it }, onGo = {
             kinds.firstOrNull()?.let { onAdd(it.id) } ?: openable.firstOrNull()?.let { onAdd(APP_PREFIX + it.key) }
         })
-        LazyVerticalGrid(
+        Bouncy(Modifier.fillMaxSize()) { LazyVerticalGrid(
             columns = GridCells.Fixed(CONTROL_COLUMNS),
+            flingBehavior = iosFling(),
             verticalArrangement = Arrangement.spacedBy(18.dp),
             contentPadding = PaddingValues(bottom = 60.dp),
             modifier = Modifier.fillMaxSize()
@@ -875,7 +876,7 @@ private fun Gallery(
             items(openable, key = { APP_PREFIX + it.key }) { app ->
                 GalleryItem(app.label, onClick = { onAdd(APP_PREFIX + app.key) }) { AppArt(app, 62.dp) }
             }
-        }
+        } }
     }
 }
 
