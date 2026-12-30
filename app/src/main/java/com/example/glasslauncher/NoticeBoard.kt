@@ -226,8 +226,29 @@ private fun BigClock(minute: Long, tall: () -> Float) {
     val time = remember(minute) {
         LocalTime.now().format(DateTimeFormatter.ofPattern(if (DateFormat.is24HourFormat(context)) "H:mm" else "h:mm"))
     }
+    val haptics = LocalHapticFeedback.current
+    val small = LauncherState.prefs.compactClock
+    // Holding the clock makes it small, and large again.
+    val hold = Modifier.pointerInput(small) {
+        detectTapGestures(onLongPress = {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            LauncherState.update(LauncherState.prefs.copy(compactClock = !small))
+        })
+    }
+    if (small) {
+        // The compact lock screen of iOS 27: one line, and the rest is left to the wallpaper.
+        Row(hold.fillMaxWidth().padding(top = pt(2f), bottom = pt(22f)), horizontalArrangement = Arrangement.Center) {
+            listOf(time, date).forEachIndexed { index, words ->
+                Text(
+                    words, color = Color.White, fontSize = ptText(17f), lineHeight = ptText(22f), fontWeight = FontWeight.SemiBold, style = TextStyle(shadow = soft),
+                    modifier = Modifier.padding(start = if (index == 0) 0.dp else pt(14f))
+                )
+            }
+        }
+        return
+    }
     Column(
-        Modifier.fillMaxWidth().padding(bottom = pt(20f)), horizontalAlignment = Alignment.CenterHorizontally
+        hold.fillMaxWidth().padding(bottom = pt(20f)), horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
             date, color = Color.White, fontSize = ptText(21f), lineHeight = ptText(26f), fontWeight = FontWeight.SemiBold,

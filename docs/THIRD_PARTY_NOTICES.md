@@ -29,6 +29,21 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+## The ear behind "Hey Siri"
+
+`app/src/main/assets/hey_siri.bin` holds three things:
+
+- Google's speech_embedding network (https://tfhub.dev/google/speech_embedding/1), under the Apache License 2.0, which is in
+  `LICENSE-APACHE-2.0.txt`. Its numbers were taken from the version in openWakeWord
+  (https://github.com/dscripka/openWakeWord, code under the same licence), rounded to half precision and put into a file of SKUI's own.
+  `HeySiri.kt` runs it as a stream and was written for SKUI.
+- The filters that openWakeWord puts in front of that network.
+- Two small networks trained for SKUI. They learned from synthetic voices made with Piper (MIT) and its LibriTTS voice (CC BY 4.0), and
+  from the speech and noises of Microsoft's Scalable Noisy Speech Dataset: the Edinburgh 56 speaker dataset (CC BY 4.0), PTDB-TUG
+  (ODbL 1.0), Freesound (CC0) and DEMAND (CC BY-SA 3.0). None of those recordings are in SKUI.
+
+They were tested with recordings from Mycroft's Precise Community Data (public domain) and Picovoice's wake word benchmark, which are not in SKUI either.
+
 ## Data shown by Siri
 
 - Weather: Open-Meteo.com, CC BY 4.0. Free for non-commercial use.

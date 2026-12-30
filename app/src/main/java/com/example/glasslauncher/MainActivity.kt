@@ -263,6 +263,8 @@ class MainActivity : ComponentActivity() {
         Front.touches = { event -> window.decorView.dispatchTouchEvent(event) }
         Front.set(this, true)
         SiriState.end()
+        // The first moment after a restart, and the only place from which Android lets listening begin.
+        HeySiri.sync(this)
         applyStatusBar()
         if (LauncherState.prefs.motionLight) {
             val sensors = getSystemService(SensorManager::class.java)

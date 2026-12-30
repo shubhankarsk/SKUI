@@ -81,6 +81,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Brush
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -136,6 +138,7 @@ import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -561,6 +564,7 @@ fun IosExactLauncherScreen(
         val out = cover ?: return
         if (!out.returning) {
             // The app never covered Home, so the card simply shrinks back the way it came.
+            IslandGate.inFront = null
             scope.launch { recede.animateTo(0f, settle) }
             scope.launch {
                 grow.animateTo(0f, settle)
@@ -573,19 +577,19 @@ fun IosExactLauncherScreen(
             cover = null
             return
         }
-        // What it goes on doing takes it into the island, as on an iPhone.
+        // What it goes on doing takes it into the island, as on an iPhone. The phone shrinks the window itself, and a second
+        // thing flying up beside it would only show that there are two hands at work.
         val inside = if (out.app.user == null) IslandGate.activityOf(out.app.packageName) else null
         if (inside != null) {
-            IslandGate.take(inside, 200L)
-            cover = LaunchCover(out.app, islandSeat(), null, returning = true, island = true)
-        }
-        val target = if (inside != null) islandSeat() else out.homeId?.let { iconRect(it) }
-            ?: out.from.takeIf { out.homeId == null && (drawer.open || pagerState.currentPage >= latestLibraryPage) }
-        if (target == null) {
+            IslandGate.take(inside)
             cover = null
-        } else if (inside == null) {
-            cover = LaunchCover(out.app, target, out.homeId, returning = true)
+            scope.launch { grow.snapTo(0f) }
+            scope.launch { recede.animateTo(0f, settle) }
+            return
         }
+        val target = out.homeId?.let { iconRect(it) }
+            ?: out.from.takeIf { out.homeId == null && (drawer.open || pagerState.currentPage >= latestLibraryPage) }
+        cover = if (target == null) null else LaunchCover(out.app, target, out.homeId, returning = true)
         scope.launch { recede.animateTo(0f, settle) }
         scope.launch {
             grow.snapTo(1f)
@@ -622,8 +626,7 @@ fun IosExactLauncherScreen(
         val answer: (ComponentName, UserHandle) -> RectF? = { app, user ->
             val work = user != Process.myUserHandle()
             val inside = if (work) null else IslandGate.activityOf(app.packageName)
-            // The window needs about a quarter of a second to shrink that far.
-            if (inside != null) IslandGate.take(inside, 260L)
+            if (inside != null) IslandGate.take(inside)
             (if (inside != null) latestIslandSeat() else latestHomeOf(app.packageName, work))?.let { RectF(it.left, it.top, it.right, it.bottom) }
         }
         Homecoming.placeOf = answer
@@ -1448,8 +1451,8 @@ fun IosExactLauncherScreen(
                     .padding(horizontal = pt(36f)),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                EditPill("Edit") { editMenu = !editMenu }
-                EditPill("Done") { editing = false }
+                EditPill(Icons.Rounded.Brush, "Edit") { editMenu = !editMenu }
+                EditPill(Icons.Rounded.Check, "Done") { editing = false }
             }
         }
 
@@ -1894,17 +1897,13 @@ private fun TipCard(
     }
 }
 
+/** A brush on the left and a tick on the right, where iOS 26 still had words. */
 @Composable
-private fun EditPill(label: String, onClick: () -> Unit) {
+private fun EditPill(icon: ImageVector, label: String, onClick: () -> Unit) {
     GlassCard(20, Modifier) {
-        Text(
-            label,
-            color = Color.White,
-            fontSize = ptText(15f),
-            lineHeight = ptText(18f),
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.clickable(onClick = onClick).padding(horizontal = pt(16f), vertical = pt(6f))
-        )
+        Box(Modifier.clickable(onClick = onClick).padding(horizontal = pt(19f), vertical = pt(6f))) {
+            Icon(icon, label, Modifier.size(pt(19f)), Color.White)
+        }
     }
 }
 
@@ -2439,22 +2438,7 @@ private fun AppCover(cover: LaunchCover, progress: () -> Float) {
         val high: Float
         val centre: Offset
         val strength: Float
-        if (cover.returning && cover.island) {
-            // Drawn up as a black card with the app's icon on it, narrower than its window was and stretched on the way.
-            val t = p.coerceIn(0f, 1f)
-            val across = between(from.width * 0.86f, size.width * 0.62f)
-            val down = between(from.height * 0.9f, size.height * 0.56f) * (1f + 0.35f * t * (1f - t))
-            val head = between(from.top, size.height * 0.2f)
-            val shade = ((1f - t) * 7f).coerceIn(0f, 1f)
-            drawRoundRect(
-                lerp(Color.Black, card, (t * 1.6f - 0.6f).coerceIn(0f, 1f)).copy(alpha = shade), Offset(size.width / 2f - across / 2f, head),
-                Size(across, down), CornerRadius(minOf(across, down, 88.dp.toPx()) / 2f)
-            )
-            wide = minOf(across, down, 96.dp.toPx()).coerceAtLeast(1f)
-            high = wide
-            centre = Offset(size.width / 2f, head + down / 2f)
-            strength = shade * ((t - 0.12f) * 3f).coerceIn(0f, 1f)
-        } else if (cover.returning) {
+        if (cover.returning) {
             wide = between(from.width, from.width * 2f).coerceAtLeast(1f)
             high = between(from.width, from.width * 3.1f).coerceAtLeast(1f)
             centre = Offset(between(from.center.x, size.width / 2f), between(from.center.y, size.height * 0.45f))

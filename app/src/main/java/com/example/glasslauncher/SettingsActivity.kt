@@ -1,5 +1,6 @@
 package com.example.glasslauncher
 
+import android.Manifest
 import android.app.NotificationManager
 import android.app.role.RoleManager
 import android.content.ClipData
@@ -11,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.speech.tts.TextToSpeech
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -54,10 +56,12 @@ import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SignalCellularAlt
 import androidx.compose.material.icons.rounded.Smartphone
@@ -69,6 +73,7 @@ import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -107,9 +112,14 @@ internal enum class SettingsPage(val title: String) {
     StatusBar("Status Bar"),
     Notices("Notifications"),
     Siri("Siri"),
+    HeySiri("Hey Siri"),
+    Voice("Siri Voice"),
     Motion("Motion & Touch"),
     Access("Permissions"),
-    Backup("Backup")
+    Backup("Backup");
+
+    /** Where Back leads. */
+    val up: SettingsPage get() = if (this == Hidden) Home else if (this == HeySiri || this == Voice) Siri else Root
 }
 
 private val tintChoices = listOf(
@@ -126,6 +136,9 @@ class SettingsActivity : ComponentActivity() {
     companion object {
         /** The page to show next, set by whoever opens Settings. */
         internal var wanted by mutableStateOf<SettingsPage?>(null)
+
+        /** Whether Siri is being taught the owner's voice. */
+        private var teaching by mutableStateOf(false)
     }
 
     private val wallpaperPicker = registerForActivityResult(
@@ -135,6 +148,25 @@ class SettingsActivity : ComponentActivity() {
     private val nearbyRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) { given ->
         // Android stops asking after two refusals, and then only its own page can change it.
         if (!given && !shouldShowRequestPermissionRationale(Earbuds.PERMISSION)) openAppInfo()
+    }
+
+    private val microphoneRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) { given ->
+        if (given) teaching = true else if (!shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) openAppInfo()
+    }
+
+    private val networksRequest = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { given ->
+        if (given.values.none { it } && !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)) openAppInfo()
+    }
+
+    private fun teach() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) teaching = true
+        else microphoneRequest.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Nothing may use the microphone out of sight, and the phrases have to be said in one go.
+        teaching = false
     }
 
     private val backupMade = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
@@ -161,8 +193,16 @@ class SettingsActivity : ComponentActivity() {
         enableEdgeToEdge()
         LauncherState.init(this)
         setContent {
-            SettingsScreen(
+            if (teaching) HeySiriSetup { learned ->
+                teaching = false
+                if (learned) {
+                    LauncherState.update(LauncherState.prefs.copy(heySiri = true))
+                    HeySiri.sync(this)
+                }
+            } else SettingsScreen(
+                onTeach = { teach() },
                 onNearby = { nearbyRequest.launch(Earbuds.PERMISSION) },
+                onNetworks = { networksRequest.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) },
                 onPickWallpaper = { wallpaperPicker.launch("image/*") },
                 onSetDefault = { requestHomeRole() },
                 onBackup = { runCatching { backupMade.launch("SKUI backup.json") } },
@@ -195,7 +235,7 @@ class SettingsActivity : ComponentActivity() {
 /** What Android currently allows SKUI to do. */
 private data class Access(
     val home: Boolean = false, val notices: Boolean = false, val overlay: Boolean = false, val edge: Boolean = false, val nearby: Boolean = false,
-    val hands: Boolean = false, val change: Boolean = false, val quiet: Boolean = false, val trusted: Boolean = false
+    val networks: Boolean = false, val hands: Boolean = false, val change: Boolean = false, val quiet: Boolean = false, val trusted: Boolean = false
 )
 
 fun Context.isDefaultHome(): Boolean = packageManager.resolveActivity(
@@ -215,7 +255,7 @@ private class Palette(dark: Boolean) {
 
 @Composable
 private fun SettingsScreen(
-    onNearby: () -> Unit, onPickWallpaper: () -> Unit, onSetDefault: () -> Unit, onBackup: () -> Unit, onRestore: () -> Unit, onReplay: () -> Unit
+    onTeach: () -> Unit, onNearby: () -> Unit, onNetworks: () -> Unit, onPickWallpaper: () -> Unit, onSetDefault: () -> Unit, onBackup: () -> Unit, onRestore: () -> Unit, onReplay: () -> Unit
 ) {
     val colors = Palette(isSystemInDarkTheme())
     val prefs = LauncherState.prefs
@@ -227,24 +267,26 @@ private fun SettingsScreen(
         SettingsActivity.wanted = null
     }
     val context = LocalContext.current
+    // Looked up again when listening is switched, which is when it can have changed.
+    val voice = remember(prefs, HeySiri.status) { HeySiri.taught(context) }
     // Permissions change on Android's own screens, so their state is read again while this page shows.
     val access by produceState(Access(), page) {
         while (true) {
             value = Access(
                 context.isDefaultHome(), PhoneFeed.connected, Settings.canDrawOverlays(context), EdgeService.running != null, Earbuds.allowed(context),
-                PanelHands.running != null, Settings.System.canWrite(context),
+                mayNameNetworks(context), PanelHands.running != null, Settings.System.canWrite(context),
                 context.getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted, PhoneControls.trusted(context)
             )
             delay(700L)
         }
     }
 
-    BackHandler(enabled = page != SettingsPage.Root) { page = if (page == SettingsPage.Hidden) SettingsPage.Home else SettingsPage.Root }
+    BackHandler(enabled = page != SettingsPage.Root) { page = page.up }
 
     AnimatedContent(
         targetState = page,
         transitionSpec = {
-            if (targetState != SettingsPage.Root) {
+            if (targetState != initialState.up) {
                 slideInHorizontally(tween(320)) { it } togetherWith slideOutHorizontally(tween(320)) { -it / 3 }
             } else {
                 slideInHorizontally(tween(320)) { -it / 3 } togetherWith slideOutHorizontally(tween(320)) { it }
@@ -269,7 +311,7 @@ private fun SettingsScreen(
                     color = colors.link,
                     fontSize = 17.sp,
                     modifier = Modifier
-                        .clickable { page = if (page == SettingsPage.Hidden) SettingsPage.Home else SettingsPage.Root }
+                        .clickable { page = page.up }
                         .padding(vertical = 11.dp)
                 )
             }
@@ -367,6 +409,15 @@ private fun SettingsScreen(
                         }
                     }
                     Spacer(Modifier.height(20.dp))
+                    // One slider for what most people want, as iOS 27 has it. The finer ones follow it.
+                    val opacity = (prefs.glassTint / 0.5f).coerceIn(0f, 1f)
+                    Group(colors) {
+                        SliderRow(colors, "Clear", "Tinted", opacity) {
+                            LauncherState.update(prefs.copy(glassTint = it * 0.5f, glassBlur = 1 + (it * 9).roundToInt()))
+                        }
+                    }
+                    Footer(colors, "Clear shows more of what lies behind the glass. Tinted makes it denser, so that words on it are easier to read.")
+                    GroupTitle(colors, "FINE TUNING")
                     Group(colors) {
                         SwitchRow(colors, "Dark Glass", prefs.darkGlassTint) {
                             LauncherState.update(prefs.copy(darkGlassTint = it))
@@ -546,6 +597,18 @@ private fun SettingsScreen(
                         "Open Control Center and tap +, or touch and hold an empty spot. Then drag controls to rearrange them, pull a corner to resize, tap the " +
                             "minus to remove, and use Add a Control for all the others, any of your apps, and Samsung's own buttons."
                     )
+                    Group(colors) {
+                        ChoiceRow(colors, "Names of Wi-Fi Networks", access.networks) { if (!access.networks) onNetworks() }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            Line(colors)
+                            ChoiceRow(colors, "Names of Bluetooth Devices", access.nearby) { if (!access.nearby) onNearby() }
+                        }
+                    }
+                    Footer(
+                        colors,
+                        "Hold Connectivity, Brightness or Volume to open it up, and hold Wi-Fi or Bluetooth in there for the list. Android hides the names of networks behind " +
+                            "the location permission and those of devices behind the one for nearby devices. SKUI reads nothing else with them. Networks also need Location to be on."
+                    )
                     GroupTitle(colors, "SAMSUNG'S BUTTONS")
                     Group(colors) {
                         ChoiceRow(colors, "SKUI Quick Panel Buttons", access.hands) { context.open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
@@ -555,9 +618,9 @@ private fun SettingsScreen(
                     Footer(
                         colors,
                         "Android lets no app switch Wi-Fi, Bluetooth, mobile data, the hotspot or airplane mode. Without this, SKUI opens the page they are on. With it, " +
-                            "SKUI opens Samsung's panel for a moment and presses the button there. Turn it on under Accessibility, Installed apps, SKUI Quick Panel " +
-                            "Buttons. Android then says that SKUI can read the screen, because it cannot be allowed less. SKUI looks only at Samsung's panel and only " +
-                            "when you tap such a control. It is off unless you turn it on, and some banking apps refuse to open while it is on."
+                            "SKUI has Samsung's panel do it behind a still picture of the screen, so that you never see it. Turn it on under Accessibility, Installed apps, SKUI " +
+                            "Quick Panel Buttons. Android then says that SKUI can read the screen, because it cannot be allowed less. SKUI looks only at the phone's own panels " +
+                            "and only when you tap such a control, and the picture is gone a second later. It is off unless you turn it on, and some banking apps refuse to open while it is on."
                     )
                     GroupTitle(colors, "SCREEN RECORDING")
                     Group(colors) {
@@ -605,6 +668,14 @@ private fun SettingsScreen(
                         StepRow(colors, "Folds After", waits.map { "$it Seconds" }, waits.indexOf(prefs.islandSeconds).coerceAtLeast(0)) { LauncherState.update(prefs.copy(islandSeconds = waits[it])) }
                     }
                     Footer(colors, "Holding does what a tap does not. Swipe the island sideways to put away what it shows, and once more to bring it back.")
+                    GroupTitle(colors, "SAMSUNG’S OWN LIVE ACTIVITY")
+                    Group(colors) { ActionRow("Open QuickStar", colors.link) { context.openQuickStar() } }
+                    Footer(
+                        colors,
+                        "Samsung shows the same activities beside the clock, and its closing apps fly there instead of into the island. Only Samsung’s own Good Lock can " +
+                            "switch that off: open QuickStar, turn it on, go to Visibility of indicator icons and turn off Ongoing Chip. It needs One UI 9. After that " +
+                            "the island is the only one."
+                    )
                     GroupTitle(colors, "LIVE ACTIVITIES")
                     Group(colors) {
                         val kinds = listOf(
@@ -673,6 +744,8 @@ private fun SettingsScreen(
                             LauncherState.update(prefs.copy(lockScreen = it))
                         }
                         Line(colors)
+                        SwitchRow(colors, "Compact Clock", prefs.compactClock) { LauncherState.update(prefs.copy(compactClock = it)) }
+                        Line(colors)
                         SwitchRow(colors, "Show Previews When Locked", prefs.lockPreviews) {
                             LauncherState.update(prefs.copy(lockPreviews = it))
                         }
@@ -715,6 +788,8 @@ private fun SettingsScreen(
                             "Samsung's Settings, Advanced features, Side button."
                     )
                     Group(colors) {
+                        NavRow(colors, "Siri Voice", Icons.Rounded.RecordVoiceOver, Color(0xFFFF2D55)) { page = SettingsPage.Voice }
+                        Line(colors)
                         SwitchRow(colors, "Speak Answers", prefs.siriSpeaks) { LauncherState.update(prefs.copy(siriSpeaks = it)) }
                         if (prefs.siriSpeaks) {
                             Line(colors)
@@ -736,19 +811,143 @@ private fun SettingsScreen(
                         "Weather comes from Open-Meteo, facts from Wikipedia and exchange rates from ExchangeRate-API. They receive only the place, " +
                             "topic or currency you ask about, with no account and no location. SKUI uses the internet for nothing else."
                     )
-                    GroupTitle(colors, "HEY SIRI")
                     Group(colors) {
-                        ActionRow("Open Bixby Settings", colors.link) { context.openBixbySettings() }
+                        NavRow(colors, "Hey Siri", Icons.Rounded.GraphicEq, Color(0xFF5E5CE6), if (prefs.heySiri && voice) "On" else if (prefs.siriTakesOver) "Bixby" else "Off") {
+                            page = SettingsPage.HeySiri
+                        }
+                    }
+                }
+
+                SettingsPage.Voice -> {
+                    val box = remember { VoiceBox(context) }
+                    val engines = remember { VoiceBox.engines(context) }
+                    val engine = prefs.siriEngine.ifEmpty { GOOGLE_VOICES }
+                    DisposableEffect(engine) {
+                        box.open(engine)
+                        onDispose { box.close() }
+                    }
+                    val offered = worthOffering(box.voices, prefs.siriOnline)
+                    val now = prefs.siriVoice.ifEmpty { box.usual }
+                    val here = box.voices.firstOrNull { it.name == now }?.country ?: offered.firstOrNull { it.country == "US" }?.country ?: offered.firstOrNull()?.country
+
+                    fun choose(one: VoiceChoice) {
+                        LauncherState.update(LauncherState.prefs.copy(siriVoice = one.name))
+                        box.play(one.name, LauncherState.prefs.siriPace)
+                    }
+                    if (box.failed || (box.ready && offered.isEmpty())) Footer(
+                        colors, "This engine has no English voice on the phone. Get Speech Recognition & Synthesis from Google in the Play Store, or tap Download More Voices."
+                    )
+                    if (offered.isNotEmpty()) {
+                        GroupTitle(colors, "VARIETY")
+                        Group(colors) {
+                            offered.map { it.country }.distinct().forEachIndexed { index, country ->
+                                if (index > 0) Line(colors)
+                                ChoiceRow(colors, variety(country), country == here) { offered.first { it.country == country }.let(::choose) }
+                            }
+                        }
+                        GroupTitle(colors, "VOICE")
+                        Group(colors) {
+                            offered.filter { it.country == here }.forEachIndexed { index, one ->
+                                if (index > 0) Line(colors)
+                                val more = if (one.name == box.playing) "  Speaking…" else if (one.online) "  Online" else ""
+                                ChoiceRow(colors, "Voice ${index + 1}$more", one.name == now) { choose(one) }
+                            }
+                        }
+                    }
+                    Group(colors) {
+                        SliderRow(colors, "Speed", "${(prefs.siriPace * 100).roundToInt()}%", (prefs.siriPace - 0.7f) / 0.7f) {
+                            LauncherState.update(prefs.copy(siriPace = ((0.7f + it * 0.7f) * 20f).roundToInt() / 20f))
+                        }
                         Line(colors)
-                        SwitchRow(colors, "Open Siri Instead of Bixby", prefs.siriTakesOver) {
-                            LauncherState.update(prefs.copy(siriTakesOver = it))
+                        ActionRow("Hear It", colors.link) { box.play(now, prefs.siriPace) }
+                    }
+                    Group(colors) {
+                        SwitchRow(colors, "Online Voices", prefs.siriOnline) { LauncherState.update(prefs.copy(siriOnline = it)) }
+                        Line(colors)
+                        ActionRow("Download More Voices", colors.link) {
+                            context.open(Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA).setPackage(engine))
+                        }
+                    }
+                    Footer(colors, "Tap a voice to hear it. Online voices can sound better, but every answer Siri reads out is then sent to the maker of the voice.")
+                    if (engines.size > 1) {
+                        GroupTitle(colors, "MADE BY")
+                        Group(colors) {
+                            engines.forEachIndexed { index, (name, label) ->
+                                if (index > 0) Line(colors)
+                                ChoiceRow(colors, label, name == engine) { LauncherState.update(prefs.copy(siriEngine = name, siriVoice = "")) }
+                            }
                         }
                     }
                     Footer(
                         colors,
-                        "Only Samsung's assistant may listen for a phrase all day. Bixby can learn one of your own: in Samsung's Settings go to " +
-                            "Advanced features, Bixby, Labs and turn on Create wake-up phrase, then under Voice wake-up record Hey Siri. Not every " +
-                            "Bixby version has it. With the switch above on, SKUI's Siri opens as soon as Bixby does. That is an experiment, and needs SKUI Panels."
+                        "Apple’s own voices exist only on Apple’s devices. For a voice even closer to a person than Google’s, install a speech engine with Kokoro voices, " +
+                            "such as VoxSherpa TTS from the Play Store. It works without the internet and then shows up here, but may think for a moment before it speaks."
+                    )
+                }
+
+                SettingsPage.HeySiri -> {
+                    val on = prefs.heySiri && voice
+                    Group(colors) {
+                        SwitchRow(colors, "Listen for “Hey Siri”", on) {
+                            if (it && !voice) onTeach() else {
+                                LauncherState.update(prefs.copy(heySiri = it))
+                                HeySiri.sync(context)
+                            }
+                        }
+                        if (on) {
+                            Line(colors)
+                            StepRow(colors, "Listen", listOf("Always", "Screen On or Charging", "While Charging"), prefs.heySiriWhen) {
+                                LauncherState.update(prefs.copy(heySiriWhen = it))
+                                HeySiri.sync(context)
+                            }
+                            Line(colors)
+                            StepRow(colors, "Sensitivity", listOf("Low", "Normal", "High"), prefs.heySiriEase) {
+                                LauncherState.update(prefs.copy(heySiriEase = it))
+                                // Read when listening begins, so it begins anew.
+                                HeySiri.hold(prefs)
+                                HeySiri.release(prefs)
+                            }
+                            Line(colors)
+                            SwitchRow(colors, "Allow Siri When Locked", prefs.siriLocked) { LauncherState.update(prefs.copy(siriLocked = it)) }
+                        }
+                        if (voice) {
+                            Line(colors)
+                            ActionRow("Teach Siri Your Voice Again", colors.link, onTeach)
+                            Line(colors)
+                            ActionRow("Forget My Voice", colors.danger) { HeySiri.forget(context) }
+                        }
+                    }
+                    if (on) Footer(colors, "Right now: ${HeySiri.status}.")
+                    Footer(
+                        colors,
+                        "Built like Apple’s: a tiny check only notices that somebody speaks, and then a neural network in SKUI decides whether it was “Hey Siri”, " +
+                            "said the way you taught it. No sound is kept or sent. But iPhone has a chip of its own for this, and Android lets only Samsung’s apps use " +
+                            "the one in a Galaxy. SKUI runs on the main processor instead, so it takes some battery, and Android’s green dot stays on while the " +
+                            "microphone is open. Power saving pauses it. After a restart it begins when you first see the Home Screen."
+                    )
+                    if (on && !access.edge && !access.overlay) {
+                        Group(colors) { ActionRow("Turn On SKUI Panels", colors.link) { context.open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } }
+                        Footer(colors, "Until then Siri can only come up on the Home Screen, because Android does not let a listening app open anything over another.")
+                    }
+                    if (on && prefs.siriLocked) Footer(
+                        colors,
+                        "On the locked phone Siri tells the weather, facts and sums and controls music, volume, brightness and the flashlight. Calls, messages, " +
+                            "notifications, your calendar, timers and apps need the phone unlocked first."
+                    )
+                    GroupTitle(colors, "WITH SAMSUNG’S OWN LISTENING CHIP")
+                    Group(colors) {
+                        ActionRow("Open Bixby Settings", colors.link) { context.openBixbySettings() }
+                        Line(colors)
+                        SwitchRow(colors, "Open Siri Instead of Bixby", prefs.siriTakesOver) { LauncherState.update(prefs.copy(siriTakesOver = it)) }
+                    }
+                    Footer(
+                        colors,
+                        "The way to the chip leads through Bixby, which can learn a phrase of your own. In Samsung’s Settings:\n" +
+                            "1. Advanced features, Bixby, Labs: turn on Create wake-up phrase.\n" +
+                            "2. Back in Bixby, Voice wake-up: create the phrase Hey Siri and record it.\n" +
+                            "3. Turn on Open Siri Instead of Bixby here, and SKUI Panels under Permissions.\n" +
+                            "Not every Bixby version has this, and Bixby’s language may have to be English (United States). It needs almost no battery and shows no green dot, but Bixby may be seen for a moment before Siri. " +
+                            "Use either this or SKUI’s own listening, not both."
                     )
                 }
 

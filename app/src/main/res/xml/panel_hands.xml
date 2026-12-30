@@ -6,6 +6,7 @@
     android:notificationTimeout="500"
     android:accessibilityFlags="flagRetrieveInteractiveWindows|flagReportViewIds"
     android:canRetrieveWindowContent="true"
+    android:canTakeScreenshot="true"
     android:description="@string/hands_description"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:settingsActivity="com.example.glasslauncher.SettingsActivity" />

@@ -172,12 +172,9 @@ class EdgeService : AccessibilityService() {
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || !LauncherState.prefs.siriButton) return
         val came = SiriState.heard(this)
         if (!came || !LauncherState.prefs.siriTakesOver || SiriHost.atHome?.shown == true) return
-        // Bixby gives way when another window opens, and needs a moment to let go of the microphone.
-        scope.launch {
-            delay(450L)
-            SiriState.end()
-            openSiri()
-        }
+        // Bixby gives way when another window opens. Siri is there at once and listens as soon as Bixby lets go of the microphone.
+        SiriState.end()
+        openSiri(apart = true)
     }
 
     override fun onInterrupt() = Unit

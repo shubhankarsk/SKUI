@@ -135,7 +135,7 @@ Holding the side button [opens Gemini by default](https://www.samsung.com/in/sup
 
 Samsung gives this path for the S26, so yours may differ slightly: [Settings > Advanced features > Side button > Long press > settings icon > Default digital assistant app](https://www.samsung.com/in/support/mobile-devices/how-to-use-perplexity-on-the-samsung-galaxy-s26-series/). Choosing SKUI takes Gemini off the button, so leave it as your choice.
 
-**Skip "Hey Siri".** The system's low-power wake word needs [a permission normal apps cannot get](https://gitlab.e.foundation/e/os/android_frameworks_base/-/commit/35f28d1bb2cd7b11e0a9e3c5d71dbef54f05cdc3). A home-made one would keep the microphone and its indicator on constantly and drain the battery.
+**Skip "Hey Siri".** (Since version 0.21 SKUI has it as a choice, see `HEY_SIRI.md`.) The system's low-power wake word needs [a permission normal apps cannot get](https://gitlab.e.foundation/e/os/android_frameworks_base/-/commit/35f28d1bb2cd7b11e0a9e3c5d71dbef54f05cdc3). A home-made one would keep the microphone and its indicator on constantly and drain the battery.
 
 ## Eleven checks only the phone can settle
 

@@ -163,6 +163,9 @@ private const val SHRINKS = 0.48f
 private const val CLOSES = 0.5f
 private const val GIVE = 0.85f
 
+/** An app is as small as the island an eighth of a second after Home is first seen, so the island has to be quick. */
+private const val LANDS = 0.32f
+
 /** How long the island stays empty between two activities. */
 private const val THROUGH = 190L
 
@@ -474,7 +477,8 @@ fun DynamicIsland(
         if (torch.on || (lamp && expanded)) add(LiveKind.Torch to Live(LiveKind.Torch, TORCH))
     }.filter { (kind, live) ->
         val from = live.notice?.packageName ?: live.media?.packageName
-        IslandGate.shows(kind) && (resting || locked || from == null || from != IslandGate.inFront || !LauncherState.prefs.islandYields)
+        // On Home, too, from the moment the app opens, so that the island is seen to take it back in when it closes.
+        IslandGate.shows(kind) && (locked || from == null || from != IslandGate.inFront || !LauncherState.prefs.islandYields)
     }
     val ids = lives.map { it.second.id }.toSet()
     LaunchedEffect(ids, quiet) {
@@ -545,7 +549,7 @@ fun DynamicIsland(
     var split by remember { mutableStateOf(false) }
     val pairs = second != null && !openedUp && pulse == null && !volume
     LaunchedEffect(wanted, pairs) {
-        if (state != wanted && state.isSmall() && wanted.isSmall()) {
+        if (state != wanted && state.isSmall() && wanted.isSmall() && IslandGate.landing == null) {
             split = false
             state = if (locked) LOCK else REST
             delay(THROUGH)
@@ -593,7 +597,6 @@ fun DynamicIsland(
         modifier
             .onGloballyPositioned { IslandRoom.bounds = it.boundsInRoot() }
             .graphicsLayer { translationX = slide.value }
-            .drawBehind { funnel(swallow.progress.value) }
             .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -684,13 +687,17 @@ fun DynamicIsland(
                     val big = targetState.isLarge()
                     val was = initialState.isLarge()
                     val kind = seen[(targetState as? String).orEmpty().removePrefix(OPEN)]?.kind
+                    // An app that has just closed: its picture comes up under the last of its window.
+                    val lands = targetState == IslandGate.landing
                     // The shape moves first. What was there is gone almost at once, and what comes follows out of a blur.
-                    val comes = fadeIn(tween(if (big) 190 else 170, if (big) 60 else if (was) 170 else 130)) +
-                        scaleIn(iosFloat(if (big) 0.42f else 0.36f, 1f), if (big) 0.9f else 0.8f)
+                    val comes = if (lands) fadeIn(tween(130, 50)) + scaleIn(iosFloat(0.34f, 0.74f), 0.55f) else
+                        fadeIn(tween(if (big) 190 else 170, if (big) 60 else if (was) 170 else 130)) +
+                            scaleIn(iosFloat(if (big) 0.42f else 0.36f, 1f), if (big) 0.9f else 0.8f)
                     val goes = fadeOut(tween(if (was) 120 else 70)) + scaleOut(tween(190), if (was) 0.88f else 0.8f)
                     comes togetherWith goes using SizeTransform(clip = false) { from, to ->
                         iosSpring(
                             when {
+                                lands -> LANDS
                                 big -> openPace(kind, targetState == DEVICE)
                                 was -> CLOSES
                                 to.width > from.width -> GROWS
@@ -702,7 +709,10 @@ fun DynamicIsland(
             ) { now ->
                 val big = now.isLarge()
                 val soft by transition.animateFloat(
-                    { if (targetState == EnterExitState.Visible) tween(if (big) 250 else 200, if (big) 60 else 120) else tween(90) }, label = "soft"
+                    {
+                        if (targetState != EnterExitState.Visible) tween(90) else if (now == IslandGate.landing) tween(160, 50)
+                        else tween(if (big) 250 else 200, if (big) 60 else 120)
+                    }, label = "soft"
                 ) { if (it == EnterExitState.Visible) 0f else 1f }
                 Box(
                     Modifier.graphicsLayer {

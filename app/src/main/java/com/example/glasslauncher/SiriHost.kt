@@ -3,6 +3,7 @@ package com.example.glasslauncher
 import android.Manifest
 import android.accessibilityservice.AccessibilityService
 import android.app.AlarmManager
+import android.app.KeyguardManager
 import android.app.SearchManager
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -56,6 +57,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class SiriPhase { Off, Listening, Thinking, Answer }
 
@@ -98,6 +100,14 @@ class SiriReply(
 
 private class Line(val number: String, val kind: String, val main: Boolean, val mobile: Boolean)
 private class Contact(val name: String, val starred: Boolean, val photo: String?, val lines: MutableList<Line> = mutableListOf())
+
+/** Whether [ask] shows or changes something of the owner's, or opens an app, which a locked phone must not do. */
+internal fun personal(ask: Ask): Boolean = when (ask) {
+    is Ask.Fact, is Ask.Weather, is Ask.Money, is Ask.Look, is Ask.Think, is Ask.Say, is Ask.Need, is Ask.Torch, is Ask.Volume,
+    is Ask.Brightness, is Ask.Media, Ask.Care, Ask.Bye -> false
+    is Ask.Device -> ask.what != "battery" && ask.what != "lock"
+    else -> true
+}
 
 /** Assistant apps a question can be passed on to. */
 private val helpers = listOf(
@@ -162,7 +172,7 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
         asking = null
     }
     private val audio = activity.getSystemService(AudioManager::class.java)
-    private val voice = Voice(activity)
+    private val voice = Speaker(activity)
     private val ear = Ear(
         activity, onLevel = { loud = it }, onWords = { words = it }, onDone = { submit(it, typed = false) }, onDeaf = { missed(it) }
     )
@@ -181,6 +191,7 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
         turns.clear()
         full = false
         shown = true
+        HeySiri.hold(this)
         typing = typed
         byHand = typed
         voice.prepare()
@@ -207,9 +218,14 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
                     )
                 )
             }
-            ear.start(names())
+            // Bixby, or whatever else called Siri up, may still have the microphone.
+            val breath = HeySiri.takeBreath()
+            if (breath == null) withTimeoutOrNull(900L) { while (taken()) delay(40L) }
+            ear.start(names(), breath)
         }
     }
+
+    private fun taken(): Boolean = runCatching { audio.activeRecordingConfigurations.isNotEmpty() }.getOrDefault(false)
 
     /** Opens the field for typing. Once something has been said, that is the one under the conversation. */
     fun type() {
@@ -268,12 +284,13 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
         words = ""
         // A launcher runs all day, so it does not keep a voice loaded for the next time.
         voice.end()
+        HeySiri.release(this)
         onGone()
     }
 
     /** Without any animation, for when nobody can see it. A question about a permission keeps it alive. */
     fun stop() {
-        if (asking != null) return
+        if (asking != null || unlocking) return
         end()
         gone()
     }
@@ -281,6 +298,7 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
     fun destroy() {
         end()
         voice.end()
+        HeySiri.release(this)
         scope.cancel()
     }
 
@@ -442,7 +460,39 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
 
     fun search(text: String) = open(Intent(Intent.ACTION_WEB_SEARCH).putExtra(SearchManager.QUERY, text))
 
-    private suspend fun answer(ask: Ask, open: Slot?): SiriReply? = when (ask) {
+    private var unlocking = false
+
+    /** Brings up the phone's own lock, when there is one, and tells whether it was opened. */
+    private suspend fun unlocked(): Boolean {
+        val guard = activity.getSystemService(KeyguardManager::class.java)
+        if (!guard.isKeyguardLocked) return true
+        val opened = CompletableDeferred<Boolean>()
+        unlocking = true
+        try {
+            guard.requestDismissKeyguard(activity, object : KeyguardManager.KeyguardDismissCallback() {
+                override fun onDismissSucceeded() {
+                    opened.complete(true)
+                }
+
+                override fun onDismissCancelled() {
+                    opened.complete(false)
+                }
+
+                override fun onDismissError() {
+                    opened.complete(false)
+                }
+            })
+            return opened.await()
+        } finally {
+            unlocking = false
+        }
+    }
+
+    /** On a locked phone Siri says only what anybody may hear. For everything else it wants the phone unlocked first. */
+    private suspend fun answer(ask: Ask, open: Slot?): SiriReply? =
+        if (personal(ask) && !unlocked()) SiriReply("You’ll need to unlock your phone first.", stay = 2600L) else carryOut(ask, open)
+
+    private suspend fun carryOut(ask: Ask, open: Slot?): SiriReply? = when (ask) {
         is Ask.Open -> {
             val named = LauncherState.apps.filter { it.label == ask.app }
             (named.firstOrNull { it.user == null } ?: named.firstOrNull())?.let { start(it) }
@@ -477,6 +527,13 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
         Ask.Care -> care()
         Ask.Bye -> null
         is Ask.Think -> think(ask.question)
+        is Ask.Hand -> {
+            val app = LauncherState.apps.firstOrNull { it.packageName == ask.helper && it.user == null }
+            if (app == null) SiriReply("${ask.name} isn’t on this phone.") else {
+                help(ask.question, app)
+                null
+            }
+        }
     }
 
     private fun care(): SiriReply {

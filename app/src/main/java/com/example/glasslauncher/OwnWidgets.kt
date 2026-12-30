@@ -10,6 +10,7 @@ import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.provider.Settings
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Smartphone
@@ -52,12 +54,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -96,7 +101,7 @@ enum class OwnWidget(val title: String, val words: String, val editable: Boolean
 
     val key: String get() = OWN_WIDGET + name.lowercase()
 
-    val sizes: List<Pair<Int, Int>> get() = listOf(2 to 2, 4 to 2)
+    val sizes: List<Pair<Int, Int>> get() = listOf(2 to 2, 4 to 2) + if (this == Calendar || this == Music || this == Weather) listOf(4 to 4, 4 to 6) else emptyList()
 
     fun entry(size: Pair<Int, Int>, set: String = ""): Entry.Widget =
         Entry.Widget("widget:" + UUID.randomUUID(), 0, key, title, size.first, size.second, set)
@@ -141,6 +146,8 @@ fun OwnCard(entry: Entry.Widget, enabled: Boolean) {
     val kind = OwnWidget.of(entry.key) ?: return
     val context = LocalContext.current
     val wide = entry.w > 2
+    // How many lines a list has room for once a widget is taller than the medium one.
+    val room = if (entry.h < 4) 0 else if (entry.h < 6) 1 else 2
     Box(Modifier.fillMaxSize().glass(pt(Ios.WIDGET_CORNER))) {
         // Keeps white text readable over a bright photo.
         Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.16f)))
@@ -156,10 +163,10 @@ fun OwnCard(entry: Entry.Widget, enabled: Boolean) {
         Box(opens) {
             when (kind) {
                 OwnWidget.Clock -> Clocks(ClockSet.of(entry.set), wide)
-                OwnWidget.Calendar -> NextUp(wide)
+                OwnWidget.Calendar -> NextUp(wide, room)
                 OwnWidget.Battery -> Batteries(wide)
-                OwnWidget.Music -> Playing(wide, enabled)
-                OwnWidget.Weather -> WeatherNow(entry.set, wide)
+                OwnWidget.Music -> Playing(wide, enabled, room)
+                OwnWidget.Weather -> WeatherNow(entry.set, wide, room)
             }
         }
     }
@@ -278,7 +285,7 @@ private fun Context.planned(): List<DayEvent>? {
 }
 
 @Composable
-private fun NextUp(wide: Boolean) {
+private fun NextUp(wide: Boolean, room: Int) {
     val context = LocalContext.current
     val events by produceState<List<DayEvent>?>(emptyList()) {
         while (true) {
@@ -328,7 +335,13 @@ private fun NextUp(wide: Boolean) {
             }
         }
     }
-    if (wide) {
+    if (room > 0) {
+        Column(Modifier.fillMaxSize().padding(pt(18f))) {
+            date()
+            Spacer(Modifier.height(pt(14f)))
+            list(if (room == 1) 6 else 12)
+        }
+    } else if (wide) {
         Row(Modifier.fillMaxSize().padding(pt(15f))) {
             Column(Modifier.width(pt(96f))) { date() }
             Box(Modifier.weight(1f)) { list(3) }
@@ -406,7 +419,7 @@ private fun LevelRing(level: Int, charging: Boolean, side: Dp) {
 // ---- Music ----
 
 @Composable
-private fun Playing(wide: Boolean, enabled: Boolean) {
+private fun Playing(wide: Boolean, enabled: Boolean, room: Int) {
     val context = LocalContext.current
     val audio = remember { context.getSystemService(AudioManager::class.java) }
     val media = PhoneFeed.media
@@ -429,7 +442,38 @@ private fun Playing(wide: Boolean, enabled: Boolean) {
         if (media != null) Text(media.artist.ifBlank { media.appName }, color = Quiet, fontSize = ptText(12.5f), lineHeight = ptText(15.5f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (!PhoneFeed.connected) Text("Needs Notification Access", color = Quiet, fontSize = ptText(11.5f), lineHeight = ptText(14f), maxLines = 1)
     }
-    if (wide) {
+    if (room > 0) {
+        val next by produceState(emptyList<QueueLine>(), media?.title, media?.packageName) { value = withContext(Dispatchers.IO) { PhoneFeed.upNext(12) } }
+        Column(Modifier.fillMaxSize().padding(pt(18f))) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Cover(media, 16.dp, Modifier.size(pt(118f)))
+                Spacer(Modifier.width(pt(16f)))
+                Column(Modifier.weight(1f)) {
+                    words()
+                    Spacer(Modifier.height(pt(12f)))
+                    buttons()
+                }
+            }
+            if (next.isEmpty()) return@Column
+            Spacer(Modifier.height(pt(16f)))
+            Text("UP NEXT", color = Color(0xFFFF453A), fontSize = ptText(11.5f), lineHeight = ptText(14f), fontWeight = FontWeight.Bold)
+            next.take(if (room == 1) 3 else 7).forEach { one ->
+                Row(
+                    Modifier.fillMaxWidth().clickable(enabled = enabled) { PhoneFeed.playQueued(one.id) }.padding(vertical = pt(7f)), verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(Modifier.size(pt(40f)).clip(RoundedCornerShape(pt(8f))).background(Color.White.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
+                        if (one.art != null) Image(one.art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        else Icon(Icons.Rounded.MusicNote, null, Modifier.size(pt(20f)), Quiet)
+                    }
+                    Spacer(Modifier.width(pt(12f)))
+                    Column(Modifier.weight(1f)) {
+                        Text(one.title, color = Color.White, fontSize = ptText(14f), lineHeight = ptText(17f), fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (one.artist.isNotBlank()) Text(one.artist, color = Quiet, fontSize = ptText(12f), lineHeight = ptText(15f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+    } else if (wide) {
         Row(Modifier.fillMaxSize().padding(pt(15f)), verticalAlignment = Alignment.CenterVertically) {
             Cover(media, 14.dp, Modifier.size(pt(118f)))
             Spacer(Modifier.width(pt(14f)))
@@ -456,7 +500,7 @@ private fun Playing(wide: Boolean, enabled: Boolean) {
 private val skies = HashMap<String, Pair<Long, Sky>>()
 
 @Composable
-private fun WeatherNow(chosen: String, wide: Boolean) {
+private fun WeatherNow(chosen: String, wide: Boolean, room: Int) {
     val prefs = LauncherState.prefs
     val city = chosen.ifBlank { prefs.siriCity }
     val sky by produceState(skies[city]?.second, city, prefs.siriWeb) {
@@ -502,7 +546,10 @@ private fun WeatherNow(chosen: String, wide: Boolean) {
         }
         return
     }
-    Column(Modifier.fillMaxSize().padding(horizontal = pt(16f), vertical = pt(13f)), verticalArrangement = Arrangement.SpaceBetween) {
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = pt(16f), vertical = pt(if (room > 0) 18f else 13f)),
+        verticalArrangement = if (room > 0) Arrangement.spacedBy(pt(14f)) else Arrangement.SpaceBetween
+    ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Column(Modifier.weight(1f)) { left() }
             Column(horizontalAlignment = Alignment.End) { right() }
@@ -514,6 +561,40 @@ private fun WeatherNow(chosen: String, wide: Boolean) {
                     SkySign(hour.code, hour.day, Modifier.size(pt(19f)))
                     Text("${hour.high}°", color = Color.White, fontSize = ptText(12.5f), lineHeight = ptText(15f), maxLines = 1)
                 }
+            }
+        }
+        if (room > 0) Days(now, if (room == 1) 4 else 7)
+    }
+}
+
+/** One line for each day, with its lowest and highest set against those of the whole week, as in iOS's Weather. */
+@Composable
+private fun Days(sky: Sky, most: Int) {
+    val days = sky.days.take(most)
+    val low = days.minOfOrNull { it.low } ?: return
+    val span = ((days.maxOf { it.high }) - low).coerceAtLeast(1)
+    Column(verticalArrangement = Arrangement.spacedBy(pt(9f))) {
+        days.forEach { day ->
+            Box(Modifier.fillMaxWidth().height(pt(0.5f)).background(Color.White.copy(alpha = 0.18f)))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(day.name, color = Color.White, fontSize = ptText(14.5f), lineHeight = ptText(18f), fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.width(pt(62f)))
+                SkySign(day.code, true, Modifier.size(pt(22f)))
+                Text(
+                    if (day.rain >= 20) "${day.rain}%" else "", color = Color(0xFF64D2FF), fontSize = ptText(11.5f), lineHeight = ptText(14f), maxLines = 1,
+                    modifier = Modifier.width(pt(40f)).padding(start = pt(6f))
+                )
+                Text("${day.low}°", color = Quiet, fontSize = ptText(14.5f), lineHeight = ptText(18f), maxLines = 1, modifier = Modifier.width(pt(32f)))
+                Canvas(Modifier.weight(1f).height(pt(4.5f)).semantics { contentDescription = "${day.low} to ${day.high} degrees" }) {
+                    val round = CornerRadius(size.height / 2f)
+                    drawRoundRect(Color.Black.copy(alpha = 0.3f), cornerRadius = round)
+                    val from = (day.low - low).toFloat() / span * size.width
+                    val wide = ((day.high - day.low).toFloat() / span * size.width).coerceAtLeast(size.height)
+                    drawRoundRect(
+                        Brush.horizontalGradient(listOf(Color(0xFF64D2FF), Color(0xFFA7E36B), Color(0xFFFFD60A), Color(0xFFFF9F0A)), 0f, size.width),
+                        Offset(minOf(from, size.width - wide), 0f), Size(wide, size.height), round
+                    )
+                }
+                Text("${day.high}°", color = Color.White, fontSize = ptText(14.5f), lineHeight = ptText(18f), maxLines = 1, modifier = Modifier.width(pt(40f)).padding(start = pt(8f)))
             }
         }
     }

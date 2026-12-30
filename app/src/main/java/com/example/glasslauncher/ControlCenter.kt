@@ -12,6 +12,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -30,9 +31,12 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -93,6 +97,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -117,12 +122,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import org.json.JSONArray
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import org.json.JSONArray
 
 const val CONTROL_COLUMNS = 4
 private const val APP_PREFIX = "app:"
@@ -225,7 +230,7 @@ fun controlsFromJson(text: String): List<ControlSlot>? = runCatching {
 private fun sizesOf(id: String) = kindOf(id)?.sizes ?: listOf(1 to 1, 2 to 1, 2 to 2)
 
 /** Live values and actions shared by the tiles. */
-private class Controls(
+internal class Controls(
     val audio: AudioManager,
     val connection: Connectivity,
     val playing: Boolean,
@@ -238,7 +243,15 @@ private class Controls(
     val setVolume: (Float) -> Unit,
     val act: (String) -> Unit,
     /** The second line of a control that has more to say than on or off, or an empty one that has nothing. */
-    val said: (String) -> String?
+    val said: (String) -> String?,
+    /** Puts the panel away. */
+    val leave: () -> Unit,
+    /** Opens the phone's own page for a control. */
+    val open: (String) -> Unit,
+    /** Joins the Wi-Fi network of that name. */
+    val join: (String) -> Unit,
+    /** Changes a system setting, or asks for the permission to. */
+    val change: (() -> Unit) -> Unit
 )
 
 /** One cell is a circle and one cell across a capsule; anything larger has the same corners, however large. */
@@ -248,8 +261,8 @@ private fun cornerOf(w: Int, h: Int, cell: Dp): Dp = if (w > 1 && h > 1) pt(Ios.
 /**
  * iOS-style Control Center. Hold an empty spot or tap + to edit: drag to rearrange, pull a corner to
  * resize, tap minus to remove. Swiping up turns to the player and then to every connection; swiping up
- * from the bottom edge, or tapping beside the controls, closes it. Android does not let apps switch the
- * radios, so those controls show the real state and open the matching system panel.
+ * from the bottom edge, or tapping beside the controls, closes it. Holding a control that has more to it opens it up into a card.
+ * Android does not let apps switch the radios, so those controls show the real state and have Samsung's button pressed out of sight.
  */
 @Composable
 fun ControlCenter(
@@ -265,7 +278,8 @@ fun ControlCenter(
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    val controls = rememberControls(visible, onClose)
+    var detail by remember { mutableStateOf<Detail?>(null) }
+    val controls = rememberControls(visible, onClose) { detail = it }
     val appsByKey = remember(apps) { apps.associateBy { it.key } }
     val slots = LauncherState.controls.filter {
         !it.id.startsWith(APP_PREFIX) || apps.isEmpty() || it.id.removePrefix(APP_PREFIX) in appsByKey
@@ -274,6 +288,22 @@ fun ControlCenter(
     var editing by remember { mutableStateOf(false) }
     var gallery by remember { mutableStateOf(false) }
     var player by remember { mutableStateOf(false) }
+    // The card on show, which stays for as long as it takes to fold away.
+    var card by remember { mutableStateOf<Detail?>(null) }
+    var cardFrom by remember { mutableStateOf<ControlSlot?>(null) }
+    val spread = remember { Animatable(0f) }
+    LaunchedEffect(detail) {
+        val next = detail
+        if (next != null) {
+            // From one card into another there is nothing to grow out of again.
+            if (card == null) cardFrom = LauncherState.controls.firstOrNull { it.id == next.slot } ?: LauncherState.controls.firstOrNull { it.id == "connectivity" && next in setOf(Detail.Wifi, Detail.Bluetooth) }
+            card = next
+            spread.animateTo(1f, iosFloat(0.42f, 0.8f))
+        } else if (card != null) {
+            spread.animateTo(0f, iosFloat(0.36f, 0.92f))
+            card = null
+        }
+    }
     var dragId by remember { mutableStateOf<String?>(null) }
     var dragAt by remember { mutableStateOf(Offset.Zero) }
     var resizeId by remember { mutableStateOf<String?>(null) }
@@ -289,14 +319,18 @@ fun ControlCenter(
             editing = false
             gallery = false
             player = false
+            detail = null
+            card = null
+            spread.snapTo(0f)
+            PhoneControls.note = null
             dragId = null
             resizeId = null
             preview = null
             leaf.snapTo(0f)
         }
     }
-    BackHandler(enabled = visible && (editing || gallery || player)) {
-        if (player) player = false else if (gallery) gallery = false else editing = false
+    BackHandler(enabled = visible && (editing || gallery || player || detail != null)) {
+        if (detail != null) detail = if (detail == Detail.Wifi || detail == Detail.Bluetooth) Detail.Connectivity.takeIf { cardFrom?.id == "connectivity" } else null else if (player) player = false else if (gallery) gallery = false else editing = false
     }
 
     val latestClose by rememberUpdatedState(onClose)
@@ -335,7 +369,7 @@ fun ControlCenter(
                     },
                     onDragCancel = { if (closing == true) latestRelease(0f) else if (closing == false) turnTo(leaf.value.roundToInt()) }
                 ) { change, amount ->
-                    if (editing || gallery || player) return@detectVerticalDragGestures
+                    if (editing || gallery || player || detail != null) return@detectVerticalDragGestures
                     tracker.addPosition(change.uptimeMillis, change.position)
                     val away = closing ?: (fromEdge || (amount > 0f && leaf.value < 0.01f) || (amount < 0f && leaf.value > leafIcons.lastIndex - 0.01f))
                     closing = away
@@ -421,7 +455,7 @@ fun ControlCenter(
                 Modifier.fillMaxSize().page(2).padding(start = side, end = side, top = top),
                 verticalArrangement = Arrangement.spacedBy(pt(10f))
             ) {
-                listOf("airplane", "wifi", "bluetooth", "data", "nfc", "location", "sync").forEach { ConnectionRow(it, controls, cell) }
+                listOf("airplane", "wifi", "bluetooth", "data", "hotspot", "nfc", "location").forEach { ConnectionRow(it, controls, cell) }
             }
         }
 
@@ -499,7 +533,15 @@ fun ControlCenter(
             null
         }
 
-        if (onFavourites) Box(Modifier.fillMaxSize().page(0)) { shown.forEachIndexed { index, slot ->
+        // Everything else steps back for a card.
+        fun Modifier.behind() = graphicsLayer {
+            val p = spread.value.coerceIn(0f, 1f)
+            alpha = (1f - 1.5f * p).coerceAtLeast(0f)
+            scaleX = 1f - 0.07f * p
+            scaleY = scaleX
+        }
+
+        if (onFavourites) Box(Modifier.fillMaxSize().behind().page(0)) { shown.forEachIndexed { index, slot ->
             key(slot.id) {
                 val move = spring<Dp>(dampingRatio = 0.8f, stiffness = 300f)
                 val x = animateDpAsState(side + pitch * slot.x, move, label = "control_x")
@@ -536,7 +578,11 @@ fun ControlCenter(
                             alpha = if (dragged) 0.92f else 1f
                         }
                 ) {
-                    Tile(slot, controls, appsByKey[slot.id.removePrefix(APP_PREFIX)], cell, gap, onLaunchApp) {
+                    Tile(slot, controls, appsByKey[slot.id.removePrefix(APP_PREFIX)], cell, gap, onLaunchApp, onHold = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        val more = detailOf(slot.id)
+                        if (more != null) detail = more else editing = true
+                    }) {
                         // Song details need notification access, so without it this opens the page that asks.
                         if (PhoneFeed.media != null) player = true else if (!PhoneFeed.connected) controls.act("feed")
                     }
@@ -650,8 +696,7 @@ fun ControlCenter(
                 used = slots.map { it.id }.toSet(),
                 topInset = topInset,
                 onSearchPanel = {
-                    latestClose()
-                    PanelHands.running?.look { found ->
+                    PanelHands.running?.look(latestClose) { found ->
                         LauncherState.updateTiles(found)
                         val words = if (found.isEmpty()) "SKUI could not read any buttons there" else "Found ${found.size} buttons. They are under Add a Control now."
                         Toast.makeText(context.applicationContext, words, Toast.LENGTH_LONG).show()
@@ -672,6 +717,68 @@ fun ControlCenter(
                 },
                 onClose = { gallery = false }
             )
+        }
+
+        val shownCard = card
+        if (shownCard != null) {
+            val width = with(LocalDensity.current) { maxWidth.toPx() }
+            val height = with(LocalDensity.current) { maxHeight.toPx() }
+            val gapPx = with(LocalDensity.current) { gap.toPx() }
+            val slot = cardFrom ?: ControlSlot("", 1, 2, 2, 1)
+            val from = Rect(corner(slot), Size(slot.w * pitchPx - gapPx, slot.h * pitchPx - gapPx))
+            // From one card to the next its edges move, too.
+            val wide by animateFloatAsState(with(LocalDensity.current) { minOf(pt(shownCard.wide), maxWidth - 32.dp).toPx() }, iosFloat(0.36f, 0.9f), label = "wide")
+            val tall by animateFloatAsState(with(LocalDensity.current) { minOf(pt(shownCard.tall), maxHeight - topInset - 90.dp).toPx() }, iosFloat(0.36f, 0.9f), label = "tall")
+            val to = Rect(Offset((width - wide) / 2f, (height - tall) / 2f), Size(wide, tall))
+            Box(Modifier.fillMaxSize().zIndex(2f).pointerInput(Unit) { detectTapGestures { detail = null } }) {
+                DetailCard(spread, from, to, cornerOf(slot.w, slot.h, cell), small = {
+                    if (slot.id == "connectivity") ConnectivityTile(controls, cell, gap) { }
+                }) { AnimatedContent(
+                    shownCard, label = "card", modifier = Modifier.fillMaxSize(), transitionSpec = { fadeIn(tween(200, 80)) togetherWith fadeOut(tween(120)) }
+                ) { which ->
+                    when (which) {
+                        Detail.Connectivity -> ConnectivityDetail(controls) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            detail = it
+                        }
+                        Detail.Wifi -> WifiDetail(controls)
+                        Detail.Bluetooth -> BluetoothDetail(controls)
+                        Detail.Brightness -> BrightnessDetail(controls)
+                        Detail.Volume -> VolumeDetail(controls)
+                        Detail.TextSize -> TextSizeDetail(controls)
+                    }
+                } }
+            }
+        }
+
+        // What could not be done, said here and not on a page of Samsung's.
+        val note = PhoneControls.note
+        LaunchedEffect(note) {
+            if (note == null) return@LaunchedEffect
+            delay(7000L)
+            if (PhoneControls.note === note) PhoneControls.note = null
+        }
+        AnimatedVisibility(
+            visible = note != null, modifier = Modifier.align(Alignment.BottomCenter).zIndex(4f).navigationBarsPadding().padding(horizontal = 24.dp, vertical = 26.dp),
+            enter = slideInVertically(spring(dampingRatio = 0.86f, stiffness = 320f)) { it / 2 } + fadeIn(tween(160)), exit = fadeOut(tween(200))
+        ) {
+            val last = remember { arrayOfNulls<PhoneControls.Note>(1) }
+            if (note != null) last[0] = note
+            last[0]?.let { told ->
+                Row(
+                    Modifier.fillMaxWidth().glass(pt(26f)).padding(start = pt(18f), end = pt(10f), top = pt(12f), bottom = pt(12f)),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(told.words, color = Color.White, fontSize = ptText(14f), lineHeight = ptText(18f), modifier = Modifier.weight(1f))
+                    if (told.id != null) Text(
+                        "Open Page", color = Color(0xFF64B5FF), fontSize = ptText(14f), fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clip(CircleShape).clickable {
+                            PhoneControls.note = null
+                            controls.open(told.id)
+                        }.padding(horizontal = pt(10f), vertical = pt(8f))
+                    )
+                }
+            }
         }
 
         // Now Playing grows out of its tile into the full player.
@@ -758,52 +865,30 @@ private fun <T> ResizeHandle(
 
 @Composable
 private fun Tile(
-    slot: ControlSlot, controls: Controls, app: InstalledApp?, cell: Dp, gap: Dp, onLaunchApp: (InstalledApp) -> Unit,
+    slot: ControlSlot, controls: Controls, app: InstalledApp?, cell: Dp, gap: Dp, onLaunchApp: (InstalledApp) -> Unit, onHold: () -> Unit,
     onPlayer: () -> Unit
 ) {
     val kind = kindOf(slot.id)
     Box(Modifier.fillMaxSize().glass(cornerOf(slot.w, slot.h, cell)), contentAlignment = Alignment.Center) {
         when {
             app != null -> Launchable(
-                slot, cell, app.label, on = false, tint = Color.Transparent, onClick = { onLaunchApp(app) }
+                slot, cell, app.label, on = false, tint = Color.Transparent, onHold = onHold, onClick = { onLaunchApp(app) }
             ) { AppArt(app, it) }
 
-            slot.id == "connectivity" -> {
-                // Three large buttons and four small ones, with the same space around and between them.
-                val space = pt(14f)
-                val size = (cell * 2 + gap - space * 3) / 2
-                val small = pt(5.6f)
-                Column(verticalArrangement = Arrangement.spacedBy(space)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(space)) {
-                        Toggle("airplane", controls, size)
-                        Toggle("bluetooth", controls, size)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(space)) {
-                        Toggle("wifi", controls, size)
-                        Column(verticalArrangement = Arrangement.spacedBy(small)) {
-                            listOf("data" to "location", "nfc" to "sync").forEach { (left, right) ->
-                                Row(horizontalArrangement = Arrangement.spacedBy(small)) {
-                                    Toggle(left, controls, (size - small) / 2)
-                                    Toggle(right, controls, (size - small) / 2)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            slot.id == "connectivity" -> ConnectivityTile(controls, cell, gap, onHold)
 
             slot.id == "media" -> MediaTile(slot.w, slot.h, controls.audio, controls.playing, controls.visible, onPlayer)
 
             slot.id == "brightness" ->
-                Slider(cell, Icons.Rounded.LightMode, "Brightness", controls.brightness, Color(0xFFFFCC00), controls.setBrightness)
+                Slider(cell, Icons.Rounded.LightMode, "Brightness", controls.brightness, Color(0xFFFFCC00), controls.setBrightness, onHold)
 
             slot.id == "volume" ->
-                Slider(cell, Icons.Rounded.VolumeUp, "Volume", controls.volume, Color(0xFF0A84FF), controls.setVolume)
+                Slider(cell, Icons.Rounded.VolumeUp, "Volume", controls.volume, Color(0xFF0A84FF), controls.setVolume, onHold)
 
             kind != null -> {
                 val on = controls.on(slot.id)
                 val icon = if (slot.id == "ringer" && controls.vibrating) Icons.Rounded.Vibration else kind.icon
-                Launchable(slot, cell, kind.label, on, tintOf(slot.id), said = controls.said(slot.id), ring = slot.id == "focus", onClick = { controls.act(slot.id) }) { size ->
+                Launchable(slot, cell, kind.label, on, tintOf(slot.id), said = controls.said(slot.id), ring = slot.id == "focus", onHold = onHold, onClick = { controls.act(slot.id) }) { size ->
                     if (slot.id == "assistant") {
                         SiriOrb(size * 0.6f)
                     } else {
@@ -816,7 +901,46 @@ private fun Tile(
     }
 }
 
-private fun tintOf(id: String): Color = when (id) {
+/**
+ * Three large buttons and four small ones, with the same space around and between them. As on iOS the four small ones are not
+ * buttons but a sign that there is more: a touch on them, or holding anything here, opens the module up.
+ */
+@Composable
+private fun ConnectivityTile(controls: Controls, cell: Dp, gap: Dp, onMore: () -> Unit) {
+    val space = pt(14f)
+    val size = (cell * 2 + gap - space * 3) / 2
+    val small = pt(5.6f)
+    val latest by rememberUpdatedState(onMore)
+    Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures(onLongPress = { latest() }) { latest() } }, contentAlignment = Alignment.Center) {
+        Column(verticalArrangement = Arrangement.spacedBy(space)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(space)) {
+                Toggle("airplane", controls, size, onMore)
+                Toggle("bluetooth", controls, size, onMore)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(space)) {
+                Toggle("wifi", controls, size, onMore)
+                Column(
+                    Modifier.clip(RoundedCornerShape(pt(12f))).clickable(onClick = onMore).semantics { contentDescription = "More connections" },
+                    verticalArrangement = Arrangement.spacedBy(small)
+                ) {
+                    listOf("data" to "hotspot", "location" to "nfc").forEach { (left, right) ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(small)) {
+                            listOf(left, right).forEach { id ->
+                                val one = (size - small) / 2
+                                val on = controls.on(id)
+                                Box(Modifier.size(one).background(if (on) tintOf(id) else Ios.moduleButton, CircleShape), contentAlignment = Alignment.Center) {
+                                    Icon(kindOf(id)!!.icon, null, Modifier.size(one * 0.5f), Color.White)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal fun tintOf(id: String): Color = when (id) {
     "torch", "focus", "dark" -> Color(0xFF5E5CE6)
     "airplane" -> Color(0xFFFF9230)
     "data", "hotspot" -> Color(0xFF30D158)
@@ -829,14 +953,15 @@ private fun tintOf(id: String): Color = when (id) {
  * A control as a circle, a pill with its name, or a large square, depending on its size. As on iOS 27 the whole of it turns white
  * when it is on. Only Focus, with [ring], and apps keep a circle of their own inside. [said] is the second line.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Launchable(
-    slot: ControlSlot, cell: Dp, label: String, on: Boolean, tint: Color, said: String? = null, ring: Boolean = false, onClick: () -> Unit,
+    slot: ControlSlot, cell: Dp, label: String, on: Boolean, tint: Color, said: String? = null, ring: Boolean = false, onHold: () -> Unit, onClick: () -> Unit,
     art: @Composable (Dp) -> Unit
 ) {
     val lit = on && !ring
     val white = animateFloatAsState(if (lit) 1f else 0f, tween(if (lit) 110 else 200), label = "lit")
-    val described = Modifier.fillMaxSize().drawBehind { if (white.value > 0f) drawRect(Color.White.copy(alpha = white.value)) }.clickable(onClick = onClick)
+    val described = Modifier.fillMaxSize().drawBehind { if (white.value > 0f) drawRect(Color.White.copy(alpha = white.value)) }.combinedClickable(onLongClick = onHold, onClick = onClick)
         .semantics { contentDescription = if (on) "$label, on" else label }
     if (slot.w == 1 && slot.h == 1) {
         Box(described, contentAlignment = Alignment.Center) { art(cell * 0.8f) }
@@ -877,8 +1002,9 @@ private fun Launchable(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Toggle(id: String, controls: Controls, size: Dp) {
+private fun Toggle(id: String, controls: Controls, size: Dp, onHold: () -> Unit) {
     val kind = kindOf(id)!!
     val on = controls.on(id)
     Box(
@@ -886,7 +1012,7 @@ private fun Toggle(id: String, controls: Controls, size: Dp) {
             .size(size)
             .clip(CircleShape)
             .background(if (on) tintOf(id) else Ios.moduleButton)
-            .clickable { controls.act(id) },
+            .combinedClickable(onLongClick = onHold) { controls.act(id) },
         contentAlignment = Alignment.Center
     ) {
         Icon(kind.icon, "${kind.label}, ${if (on) "on" else "off"}", Modifier.size(size * 0.48f), Color.White)
@@ -911,7 +1037,7 @@ private fun ConnectionRow(id: String, controls: Controls, cell: Dp) {
         Column {
             Text(kind.label, color = Color.White, fontSize = ptText(16f), lineHeight = ptText(19f), fontWeight = FontWeight.SemiBold, maxLines = 1)
             Text(
-                if (on) "On" else "Off", color = Color.White.copy(alpha = 0.7f), fontSize = ptText(13f), lineHeight = ptText(16f), maxLines = 1
+                controls.said(id) ?: if (on) "On" else "Off", color = Color.White.copy(alpha = 0.7f), fontSize = ptText(13f), lineHeight = ptText(16f), maxLines = 1
             )
         }
     }
@@ -927,8 +1053,9 @@ internal fun MinusBadge(label: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun Slider(cell: Dp, icon: ImageVector, label: String, value: Float, tint: Color, onChange: (Float) -> Unit) {
+internal fun Slider(cell: Dp, icon: ImageVector, label: String, value: Float, tint: Color, onChange: (Float) -> Unit, onHold: (() -> Unit)? = null) {
     val latest by rememberUpdatedState(onChange)
+    val latestHold by rememberUpdatedState(onHold)
     val latestValue by rememberUpdatedState(value)
     Box(
         Modifier
@@ -940,8 +1067,17 @@ private fun Slider(cell: Dp, icon: ImageVector, label: String, value: Float, tin
                     val down = awaitFirstDown()
                     down.consume()
                     val start = latestValue
+                    var still = latestHold != null
                     while (true) {
-                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                        // A finger that rests on it without moving asks for more than the level.
+                        val event = if (!still) awaitPointerEvent() else withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { awaitPointerEvent() }
+                        if (event == null) {
+                            still = false
+                            latestHold?.invoke()
+                            continue
+                        }
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (abs(change.position.y - down.position.y) > 4f) still = false
                         val next = start + (down.position.y - change.position.y) / size.height
                         if (abs(change.position.y - down.position.y) > 2f) latest(next.coerceIn(0f, 1f))
                         change.consume()
@@ -1086,11 +1222,11 @@ private fun GalleryItem(label: String, added: Boolean, onClick: () -> Unit, art:
 }
 
 @Composable
-private fun rememberControls(visible: Boolean, onClose: () -> Unit): Controls {
+private fun rememberControls(visible: Boolean, onClose: () -> Unit, onDetail: (Detail) -> Unit): Controls {
     val context = LocalContext.current
     val audio = remember { context.getSystemService(AudioManager::class.java) }
     val torch = rememberTorch()
-    val connection = rememberConnectivity(1000L, visible)
+    val connection = rememberConnectivity(1000L, visible, closely = true)
     var playing by remember { mutableStateOf(false) }
     var rotationLocked by remember { mutableStateOf(false) }
     var vibrating by remember { mutableStateOf(false) }
@@ -1121,7 +1257,8 @@ private fun rememberControls(visible: Boolean, onClose: () -> Unit): Controls {
             located = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
                 runCatching { context.getSystemService(LocationManager::class.java).isLocationEnabled }.getOrDefault(false)
             touching = runCatching { NfcAdapter.getDefaultAdapter(context)?.isEnabled == true }.getOrDefault(false)
-            others = LauncherState.controls.map { it.id }.filter { PhoneControls.isOn(context, it, audio) }.toSet()
+            // Three of them also stand under the brightness, whether they are in the panel or not.
+            others = (LauncherState.controls.map { it.id } + listOf("dark", "eyecomfort", "autobright")).distinct().filter { PhoneControls.isOn(context, it, audio) }.toSet()
             staysOn = PhoneControls.timeout(context)
             delay(500L)
         }
@@ -1147,9 +1284,10 @@ private fun rememberControls(visible: Boolean, onClose: () -> Unit): Controls {
         on = { id ->
             when (id) {
                 "airplane" -> connection.airplane
-                "wifi" -> connection.wifi
+                "wifi" -> connection.wifiOn
                 "bluetooth" -> connection.bluetooth
-                "data" -> connection.online && !connection.wifi
+                "data" -> connection.dataOn && !connection.airplane
+                "hotspot" -> connection.hotspot == true
                 "focus" -> connection.focus
                 "torch" -> torch.on
                 "rotation" -> rotationLocked
@@ -1201,6 +1339,8 @@ private fun rememberControls(visible: Boolean, onClose: () -> Unit): Controls {
                     context.openSiri()
                 }
                 "feed" -> context.openSkuiSettings(SettingsPage.Notices)
+                "mixer" -> onDetail(Detail.Volume)
+                "textsize" -> onDetail(Detail.TextSize)
                 "skui" -> context.openSkuiSettings()
                 // As on iOS 27, a timer is set in the island, not in the clock app.
                 "timer" -> if (IslandTimer.fits()) {
@@ -1234,10 +1374,20 @@ private fun rememberControls(visible: Boolean, onClose: () -> Unit): Controls {
             when (id) {
                 "timeout" -> staysOn
                 "record" -> if (ScreenRecorder.on) "Recording" else "Off"
+                "wifi" -> if (connection.wifiOn) connection.wifiName.ifEmpty { if (connection.wifi) "Connected" else "Not Connected" } else "Off"
+                "bluetooth" -> if (connection.bluetooth) connection.devices.firstOrNull() ?: "On" else "Off"
+                "hotspot" -> connection.hotspot?.let { if (it) "On" else "Off" } ?: ""
                 in switches -> null
                 else -> ""
             }
-        }
+        },
+        leave = onClose,
+        open = { id ->
+            onClose()
+            PhoneControls.page(context, id)
+        },
+        join = { name -> PhoneControls.join(context, name, onClose) },
+        change = { changeSystem(it) }
     )
 }
 

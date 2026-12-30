@@ -78,10 +78,26 @@ data class LauncherPreferencesState(
     val siriCity: String = "",
     /** Opens in place of Bixby when Bixby is woken by voice or by its key. */
     val siriTakesOver: Boolean = false,
+    /** The speech engine Siri talks with, and which of its voices. Empty means Google's, and its usual American one. */
+    val siriEngine: String = "",
+    val siriVoice: String = "",
+    val siriPace: Float = 1f,
+    /** Whether voices that only work over the internet are offered. */
+    val siriOnline: Boolean = false,
+    /** SKUI listens for "Hey Siri" itself. */
+    val heySiri: Boolean = false,
+    /** 0 always, 1 while the screen is on or the phone charges, 2 only while it charges. */
+    val heySiriWhen: Int = 1,
+    /** How easily it wakes: 0 seldom by mistake, 1 in between, 2 seldom missed. */
+    val heySiriEase: Int = 1,
+    /** Whether the phrase works on the locked phone, for what anybody may hear. */
+    val siriLocked: Boolean = false,
     /** The assistant app that questions were last passed on to. */
     val siriHelper: String = "",
     val homeTipDismissed: Boolean = false,
     val matchTipDismissed: Boolean = false,
+    /** The lock screen's clock in one small line above the wallpaper. */
+    val compactClock: Boolean = false,
     val islandGlass: Boolean = true,
     val islandEverywhere: Boolean = true,
     val edgePanels: Boolean = true,
@@ -171,9 +187,18 @@ class LauncherPrefsStore(context: Context) {
             siriWeb = prefs.getBoolean("siri_web", d.siriWeb),
             siriCity = prefs.getString("siri_city", null) ?: d.siriCity,
             siriTakesOver = prefs.getBoolean("siri_takes_over", d.siriTakesOver),
+            siriEngine = prefs.getString("siri_engine", null) ?: d.siriEngine,
+            siriVoice = prefs.getString("siri_voice", null) ?: d.siriVoice,
+            siriPace = prefs.getFloat("siri_pace", d.siriPace),
+            siriOnline = prefs.getBoolean("siri_online", d.siriOnline),
+            heySiri = prefs.getBoolean("hey_siri", d.heySiri),
+            heySiriWhen = prefs.getInt("hey_siri_when", d.heySiriWhen),
+            heySiriEase = prefs.getInt("hey_siri_ease", d.heySiriEase),
+            siriLocked = prefs.getBoolean("siri_locked", d.siriLocked),
             siriHelper = prefs.getString("siri_helper", null) ?: d.siriHelper,
             homeTipDismissed = prefs.getBoolean("home_tip_dismissed", d.homeTipDismissed),
             matchTipDismissed = prefs.getBoolean("match_tip_dismissed", d.matchTipDismissed),
+            compactClock = prefs.getBoolean("compact_clock", d.compactClock),
             islandGlass = prefs.getBoolean("island_glass", d.islandGlass),
             islandEverywhere = prefs.getBoolean("island_everywhere", d.islandEverywhere),
             edgePanels = prefs.getBoolean("edge_panels", d.edgePanels),
@@ -241,9 +266,18 @@ class LauncherPrefsStore(context: Context) {
             .putBoolean("siri_web", state.siriWeb)
             .putString("siri_city", state.siriCity)
             .putBoolean("siri_takes_over", state.siriTakesOver)
+            .putString("siri_engine", state.siriEngine)
+            .putString("siri_voice", state.siriVoice)
+            .putFloat("siri_pace", state.siriPace)
+            .putBoolean("siri_online", state.siriOnline)
+            .putBoolean("hey_siri", state.heySiri)
+            .putInt("hey_siri_when", state.heySiriWhen)
+            .putInt("hey_siri_ease", state.heySiriEase)
+            .putBoolean("siri_locked", state.siriLocked)
             .putString("siri_helper", state.siriHelper)
             .putBoolean("home_tip_dismissed", state.homeTipDismissed)
             .putBoolean("match_tip_dismissed", state.matchTipDismissed)
+            .putBoolean("compact_clock", state.compactClock)
             .putBoolean("island_glass", state.islandGlass)
             .putBoolean("island_everywhere", state.islandEverywhere)
             .putBoolean("edge_panels", state.edgePanels)

@@ -243,12 +243,12 @@ fun placeOn(home: List<Entry>, entry: Entry, page: Int, near: Int = 0): List<Ent
 }
 
 /**
- * The sizes to offer, in cells: the widget's own first, then iOS's small, medium and large where they fit
+ * The sizes to offer, in cells: the widget's own first, then iOS's small, medium, large and the whole page where they fit
  * between its limits. A limit of 0 means the app set none.
  */
 fun widgetSizes(own: Pair<Int, Int>, least: Pair<Int, Int>, most: Pair<Int, Int>, wide: Boolean, tall: Boolean): List<Pair<Int, Int>> {
     val start = own.first.coerceIn(1, GRID_COLUMNS) to own.second.coerceIn(1, GRID_ROWS)
-    val others = listOf(2 to 2, 4 to 2, 4 to 4).filter { (w, h) ->
+    val others = listOf(2 to 2, 4 to 2, 4 to 4, 4 to 6).filter { (w, h) ->
         (w == start.first || (wide && w >= least.first && (most.first == 0 || w <= most.first))) &&
             (h == start.second || (tall && h >= least.second && (most.second == 0 || h <= most.second)))
     }
@@ -259,6 +259,7 @@ fun sizeName(size: Pair<Int, Int>): String = when (size) {
     2 to 2 -> "Small"
     4 to 2 -> "Medium"
     4 to 4 -> "Large"
+    4 to 6 -> "Full Screen"
     else -> "${size.first} × ${size.second}"
 }
 

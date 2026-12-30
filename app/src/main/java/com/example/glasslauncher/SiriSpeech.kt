@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
+import android.media.AudioFormat
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
@@ -64,6 +65,7 @@ internal class Ear(
     private val onDeaf: (Deaf) -> Unit
 ) : RecognitionListener {
     private val main = Handler(Looper.getMainLooper())
+    private val side = Handler(Looper.getMainLooper())
     private val quiet = Quiet(context)
     private var recognizer: SpeechRecognizer? = null
     private var engines: List<ComponentName?> = emptyList()
@@ -73,12 +75,15 @@ internal class Ear(
     private var words = ""
     private var hints: List<String> = emptyList()
     private var startedAt = 0L
+    private var breath: Breath? = null
     var listening = false
         private set
 
-    fun start(hints: List<String>) {
+    /** With [breath] the first words have been said already, and the recognizer gets them from there. */
+    fun start(hints: List<String>, breath: Breath? = null) {
         stop()
         this.hints = hints
+        this.breath = breath
         words = ""
         engine = 0
         plainEnglish = false
@@ -90,7 +95,10 @@ internal class Ear(
                 .map { ComponentName(it.packageName, it.name) }
         }.getOrDefault(emptyList())
         engines = (if (SpeechRecognizer.isRecognitionAvailable(context)) listOf(null) else emptyList<ComponentName?>()) + others
-        if (engines.isEmpty()) return onDeaf(Deaf.NoEngine)
+        if (engines.isEmpty()) {
+            drop()
+            return onDeaf(Deaf.NoEngine)
+        }
         listening = true
         quiet.hold(listening = true)
         open()
@@ -114,11 +122,52 @@ internal class Ear(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && hints.isNotEmpty()) {
             ask.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(hints.take(200)))
         }
+        val source = breath?.source()
+        if (source == null) drop() else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ask.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, source)
+                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
+                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, RATE)
+            follow()
+        }
         runCatching {
             made.setRecognitionListener(this)
             made.startListening(ask)
         }.onFailure { return next(Deaf.Trouble) }
         watch(9000L)
+    }
+
+    private fun drop() {
+        breath?.close()
+        breath = null
+    }
+
+    /**
+     * Not every recognizer takes sound from an app. One that does not opens the microphone itself, and then this one has
+     * to let go of it. One that says nothing although somebody speaks is asked again in the ordinary way.
+     */
+    private fun follow() {
+        val audio = context.getSystemService(AudioManager::class.java)
+        val task = object : Runnable {
+            override fun run() {
+                val mine = breath ?: return
+                if (!listening) return
+                val other = runCatching { audio.activeRecordingConfigurations.any { it.clientAudioSessionId != mine.session } }.getOrDefault(false)
+                when {
+                    other -> drop()
+                    words.isEmpty() && mine.voiced > 25 -> {
+                        drop()
+                        open()
+                    }
+                    else -> {
+                        onLevel(mine.loud)
+                        side.postDelayed(this, 60L)
+                    }
+                }
+            }
+        }
+        side.removeCallbacksAndMessages(null)
+        side.postDelayed(task, 60L)
     }
 
     /** Engines are supposed to notice silence by themselves. This is for when they do not. */
@@ -149,6 +198,7 @@ internal class Ear(
 
     private fun next(why: Deaf) {
         if (!listening) return
+        drop()
         if (engine < engines.lastIndex) {
             engine++
             main.postDelayed({ if (listening) open() }, 60L)
@@ -159,7 +209,9 @@ internal class Ear(
 
     fun stop() {
         main.removeCallbacksAndMessages(null)
+        side.removeCallbacksAndMessages(null)
         listening = false
+        drop()
         quiet.release()
         recognizer?.let { old ->
             recognizer = null
@@ -170,7 +222,7 @@ internal class Ear(
 
     override fun onRmsChanged(rmsdB: Float) {
         // Engines report roughly -2 for silence to 10 for a raised voice.
-        if (listening) onLevel(((rmsdB + 1f) / 10f).coerceIn(0f, 1f))
+        if (listening && breath == null) onLevel(((rmsdB + 1f) / 10f).coerceIn(0f, 1f))
     }
 
     override fun onPartialResults(partialResults: Bundle?) {
@@ -190,6 +242,11 @@ internal class Ear(
     override fun onError(error: Int) {
         if (!listening) return
         if (words.isNotBlank()) return done(words)
+        // It could not use what it was handed. The same engine gets the microphone instead.
+        if (breath != null) {
+            drop()
+            if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) return open()
+        }
         when (error) {
             SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> deaf(Deaf.Silence)
             SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> next(Deaf.NoMicrophone)
@@ -219,8 +276,8 @@ internal class Ear(
     }
 }
 
-/** Reads answers aloud. Google's voices are asked for first, because Samsung keeps its own from other apps. */
-internal class Voice(private val context: Context) {
+/** Reads answers aloud, in the voice chosen in Settings. Samsung keeps its own voices from other apps, so Google's come first. */
+internal class Speaker(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
     private val quiet = Quiet(context)
     private var engine: TextToSpeech? = null
@@ -230,7 +287,7 @@ internal class Voice(private val context: Context) {
     private var turn = 0
 
     fun prepare() {
-        if (engine == null) open("com.google.android.tts")
+        if (engine == null) open(LauncherState.prefs.siriEngine.ifEmpty { GOOGLE_VOICES })
     }
 
     private fun open(name: String?) {
@@ -253,12 +310,8 @@ internal class Voice(private val context: Context) {
     private fun tune(voice: TextToSpeech) {
         ready = true
         runCatching {
-            val wanted = spokenLocale()
             voice.setAudioAttributes(Quiet.speech)
-            voice.setLanguage(wanted)
-            // The best voice that needs no connection.
-            voice.voices?.filter { it.locale.language == wanted.language && it.locale.country == wanted.country && !it.isNetworkConnectionRequired }
-                ?.maxByOrNull { it.quality }?.let { voice.setVoice(it) }
+            voice.dress(LauncherState.prefs.siriVoice, LauncherState.prefs.siriPace)
             voice.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) = Unit
                 override fun onDone(utteranceId: String?) = ended(utteranceId)

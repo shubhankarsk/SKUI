@@ -13,11 +13,14 @@ import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
 import android.provider.Settings
 import android.telephony.TelephonyManager
 import android.text.format.DateFormat
+import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -110,6 +113,15 @@ internal fun Context.openSkuiSettings(page: SettingsPage = SettingsPage.Root) {
     open(Intent(this, SettingsActivity::class.java))
 }
 
+/** Samsung's module that can hide its live activities, or the app it belongs to. */
+internal fun Context.openQuickStar() {
+    val found = listOf("com.samsung.android.qstuner", "com.samsung.android.goodlock").firstNotNullOfOrNull { packageManager.getLaunchIntentForPackage(it) }
+    if (found != null) return open(found)
+    if (runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("samsungapps://ProductDetail/com.samsung.android.goodlock")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isFailure) {
+        Toast.makeText(this, "Get Good Lock from the Galaxy Store first", Toast.LENGTH_LONG).show()
+    }
+}
+
 /** Android has no public call for this, so it may do nothing on some versions. */
 @SuppressLint("WrongConstant", "PrivateApi")
 fun Context.openNotifications() {
@@ -146,10 +158,20 @@ internal data class Connectivity(
     val online: Boolean = false,
     val bluetooth: Boolean = false,
     val focus: Boolean = false,
-    val bars: Int = 0
+    val bars: Int = 0,
+    /** Whether Wi-Fi is switched on, which it can be without being on any network. */
+    val wifiOn: Boolean = false,
+    val wifiName: String = "",
+    /** Whether mobile data is switched on, which it can be while Wi-Fi does the work. */
+    val dataOn: Boolean = false,
+    /** Null when the phone does not say. */
+    val hotspot: Boolean? = null,
+    /** The names of what is connected by Bluetooth. */
+    val devices: List<String> = emptyList()
 )
 
-private fun readConnectivity(context: Context): Connectivity {
+/** [closely] also asks for what only Control Center shows. */
+private fun readConnectivity(context: Context, closely: Boolean): Connectivity {
     fun global(name: String) =
         runCatching { Settings.Global.getInt(context.contentResolver, name, 0) != 0 }.getOrDefault(false)
     val network = runCatching {
@@ -172,17 +194,22 @@ private fun readConnectivity(context: Context): Connectivity {
         online = network != null,
         bluetooth = global("bluetooth_on"),
         focus = filter > NotificationManager.INTERRUPTION_FILTER_ALL,
-        bars = bars
+        bars = bars,
+        wifiOn = runCatching { context.applicationContext.getSystemService(WifiManager::class.java).isWifiEnabled }.getOrDefault(false),
+        wifiName = if (closely) networkName(context) else "",
+        dataOn = runCatching { context.getSystemService(TelephonyManager::class.java).isDataEnabled }.getOrDefault(false),
+        hotspot = if (closely) hotspotOn(context) else null,
+        devices = if (closely) pairedDevices(context).filter { it.connected }.map { it.name } else emptyList()
     )
 }
 
 @Composable
-internal fun rememberConnectivity(everyMillis: Long, active: Boolean = true): Connectivity {
+internal fun rememberConnectivity(everyMillis: Long, active: Boolean = true, closely: Boolean = false): Connectivity {
     val context = LocalContext.current
     var state by remember { mutableStateOf(Connectivity()) }
     LaunchedEffect(everyMillis, active) {
         while (active) {
-            state = withContext(Dispatchers.IO) { readConnectivity(context) }
+            state = withContext(Dispatchers.IO) { readConnectivity(context, closely) }
             delay(everyMillis)
         }
     }

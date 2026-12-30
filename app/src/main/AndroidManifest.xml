@@ -15,6 +15,12 @@
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
+    <!-- Whether Wi-Fi is on, and the names of networks. Android ties the names to the location permission, which is only asked for in SKUI Settings. -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+
     <!-- Siri. Each is asked for the first time a request needs it, except the internet, which SKUI Settings can switch off. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
@@ -38,6 +44,9 @@
         tools:ignore="ProtectedPermissions" />
 
     <!-- Asking for NFC must not hide SKUI from phones without it. -->
+    <uses-feature android:name="android.hardware.location" android:required="false" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+    <uses-feature android:name="android.hardware.wifi" android:required="false" />
     <uses-feature android:name="android.hardware.nfc" android:required="false" />
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
@@ -51,6 +60,8 @@
         <package android:name="com.samsung.android.bixby.agent" />
         <package android:name="com.google.android.tts" />
         <package android:name="com.whatsapp" />
+        <package android:name="com.samsung.android.qstuner" />
+        <package android:name="com.samsung.android.goodlock" />
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
@@ -82,7 +93,7 @@
 
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|fontScale"
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
@@ -96,7 +107,7 @@
 
         <activity
             android:name=".SettingsActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|fontScale"
             android:exported="true"
             android:icon="@mipmap/ic_settings"
             android:label="SKUI Settings"
@@ -111,7 +122,7 @@
 
         <activity
             android:name=".LockScreenActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|fontScale"
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleInstance"
@@ -120,7 +131,7 @@
         <!-- Can be chosen as the phone's digital assistant, which puts it on the side button. -->
         <activity
             android:name=".SiriActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|fontScale"
             android:excludeFromRecents="true"
             android:exported="true"
             android:label="Siri (SKUI)"
@@ -130,6 +141,15 @@
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <!-- The button on headphones and in cars that calls the assistant. Android asks once which app it is for. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VOICE_COMMAND" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.speech.action.VOICE_SEARCH_HANDS_FREE" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
@@ -179,6 +199,12 @@
             android:launchMode="singleTask"
             android:taskAffinity="com.example.glasslauncher.record"
             android:theme="@style/Clear" />
+
+        <!-- SKUI's own listening for "Hey Siri". Off until it is switched on in SKUI Settings. -->
+        <service
+            android:name=".ListenService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
 
         <service
             android:name=".RecordService"

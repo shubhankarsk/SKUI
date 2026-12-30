@@ -59,6 +59,9 @@ class Notice(
     val lasting: Boolean = false
 )
 
+/** One song that is still to come. */
+internal class QueueLine(val id: Long, val title: String, val artist: String, val art: ImageBitmap?)
+
 /** What the phone is playing. [position] was true at [measuredAt], on the time-since-boot clock. */
 data class Media(
     val packageName: String,
@@ -155,6 +158,22 @@ object PhoneFeed {
 
     internal var service: SkuiNotificationService? = null
     internal var controller: MediaController? = null
+
+    /** What the player will play after this, for as far as its app tells. */
+    internal fun upNext(most: Int): List<QueueLine> = runCatching {
+        val now = controller ?: return emptyList()
+        val all = now.queue.orEmpty()
+        val at = all.indexOfFirst { it.queueId == now.playbackState?.activeQueueItemId }
+        all.drop(at + 1).take(most).mapNotNull { one ->
+            val told = one.description
+            val title = told.title?.toString()?.ifBlank { null } ?: return@mapNotNull null
+            QueueLine(one.queueId, title, told.subtitle?.toString().orEmpty(), told.iconBitmap?.asImageBitmap())
+        }
+    }.getOrDefault(emptyList())
+
+    internal fun playQueued(id: Long) {
+        controller?.transportControls?.skipToQueueItem(id)
+    }
 
     fun clear(notice: Notice) {
         notices = notices.filter { it.key != notice.key }

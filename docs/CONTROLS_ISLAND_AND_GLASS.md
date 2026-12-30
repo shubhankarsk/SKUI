@@ -66,6 +66,17 @@ A second, overexposed frame gave no usable figures and was left out.
 - Undo and redo in the Edit menu were [reported before release](https://www.macrumors.com/2026/04/20/ios-27-customize-your-iphone-home-screen/). A later list names them [for iPadOS](https://geekschalk.com/?p=10707). Whether iPhones have them was not settled.
 - Extra-large widgets fill [four by six places](https://9to5mac.com/2026/10/14/ios-27-adds-brand-new-widgets-for-your-iphones-home-screen/). SKUI does not have them.
 
+## Since version 0.21
+
+From the owner's recording of SKUI 0.20 on his phone, looked at 60 pictures a second:
+
+- **Two animations.** One UI 9 shrinks a closing music app itself, up and to the left, to where its own live activity stands beside the clock. That takes about 0.13 s from the moment Home shows. SKUI let a black card and a funnel fly to the island a moment later, and showed the song only after 0.6 s. Now SKUI draws nothing of its own. The island opens at once, and the cover comes up where the window ends.
+- **Samsung's chip** can only be switched off by Samsung's own QuickStar, [under Visibility of indicator icons, Ongoing Chip](https://www.sammobile.com/news/quickstar-update-lets-galaxy-users-hide-now-bar-from-status-bar/), on One UI 9. SKUI Settings leads there.
+- **Samsung's panel** was seen for two seconds at each press, and SKUI did not find "Mobile data" although it was there. A likely reason is that Samsung breaks the name over two lines, which SKUI read as "Mobile". The panel now opens behind a still picture of the screen, and names over two lines are read as one.
+- **Controls open up** when held: Connectivity into eight connections with names, from there into the lists of networks and devices, Brightness, Volume into four volumes, and Text Size.
+
+Whether the still picture hides Samsung's panel completely, and whether joining a network from the list works, is only known once it runs on the phone.
+
 ## Open
 
 - Exact names of the buttons on this phone. "Find Samsung's Buttons" in the control gallery answers this.

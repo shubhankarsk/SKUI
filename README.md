@@ -2,6 +2,7 @@
 
 An iOS-style Home Screen for Android, in Kotlin and Jetpack Compose. A personal project, not connected with Apple.
 
+- `docs/HEY_SIRI.md`: how SKUI listens for its name, how well that was measured to work, and what Android and Samsung keep for themselves
 - `docs/CONTROLS_ISLAND_AND_GLASS.md`: Samsung's Quick Panel and what an app may switch, how apps and the island meet, and the glass of Control Center
 - `docs/IOS_SIRI_ISLAND.md`: how Siri looks and works in iOS 27, and what Android lets SKUI do
 - `docs/IOS_27_FROM_VIDEO.md`: sizes, springs and gestures of iOS 27's island, Siri and search, read off five videos
@@ -11,3 +12,5 @@ An iOS-style Home Screen for Android, in Kotlin and Jetpack Compose. A personal 
 - `docs/THIRD_PARTY_NOTICES.md`: licences, and where Siri's answers come from
 
 Siri uses the internet for weather, facts and exchange rates only, and only when asked. SKUI Settings, Siri switches it off.
+
+"Hey Siri" is off until it is switched on. The microphone's sound stays in memory for a second and a half and never leaves the phone.

@@ -76,6 +76,9 @@ import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.WifiTethering
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.vector.ImageVector
 
 /** The sections of the control gallery. */
@@ -196,6 +199,37 @@ private val fillers = setOf("where", "is", "are", "the", "my", "a", "to", "mode"
 internal object PhoneControls {
     private val main = Handler(Looper.getMainLooper())
 
+    /** Something to say under the controls. With [id] it also offers that control's page. */
+    class Note(val words: String, val id: String? = null)
+
+    var note by mutableStateOf<Note?>(null)
+
+    /** SKUI's hand in Samsung's panel, if its owner has let it in there. */
+    private val hands: PanelHands? get() = PanelHands.running?.takeIf { LauncherState.prefs.panelButtons }
+
+    private fun missing(id: String) {
+        note = Note("Samsung’s panel has no ${kindOf(id)?.label ?: "such"} button in it. Add it there once, and SKUI can press it from here.", id)
+    }
+
+    /** Presses Samsung's button for [id], or the switch in Android's Internet window, all of it unseen. */
+    private fun pressed(id: String, tiles: List<String>, by: PanelHands, leave: () -> Unit) = by.press(tiles, leave) { worked ->
+        if (worked) return@press
+        if (id != "wifi" && id != "data") return@press missing(id)
+        // The first way has to be over before the second begins.
+        main.postDelayed({ by.net(id == "wifi", null, leave) { if (!it) missing(id) } }, 60L)
+    }
+
+    /** Joins a Wi-Fi network. Android lets only its own window do that, so SKUI taps the name there. */
+    fun join(context: Context, name: String, leave: () -> Unit) {
+        val by = hands
+        if (by == null) {
+            leave()
+            return page(context, "wifi")
+        }
+        note = Note("Joining $name…")
+        by.net(true, name, leave) { note = if (it) null else Note("$name could not be joined from here.", "wifi") }
+    }
+
     /** Protected settings behind some controls: the table they are in, their name, and what stands for on and off. */
     private class Hidden(val global: Boolean, val name: String, val on: Int = 1, val off: Int = 0)
 
@@ -260,20 +294,15 @@ internal object PhoneControls {
             "samsung" -> service(context, AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS, 250L, leave)
             "focus" -> focus(context, !on)
             "dark" -> dark(context, !on, leave)
-            "mixer" -> {
-                leave()
-                runCatching { audio.adjustVolume(AudioManager.ADJUST_SAME, AudioManager.FLAG_SHOW_UI) }
-            }
             "mute" -> runCatching { audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, 0) }
             "output" -> context.chooseOutput()
             else -> {
                 val one = hidden[id]
                 if (one != null && trusted(context) && write(context.contentResolver, one, !on)) return
                 val kind = kindOf(id) ?: return
-                val hands = PanelHands.running
-                if (kind.tiles.isNotEmpty() && hands != null && LauncherState.prefs.panelButtons) {
-                    leave()
-                    hands.press(kind.tiles) { page(context, id) }
+                val by = hands
+                if (kind.tiles.isNotEmpty() && by != null) {
+                    pressed(id, kind.tiles, by, leave)
                     return
                 }
                 leave()
@@ -316,9 +345,11 @@ internal object PhoneControls {
         if (trusted(context)) runCatching { Settings.Secure.putInt(context.contentResolver, "ui_night_mode", wanted) }
         main.postDelayed({
             if (isDark(context) != on) {
-                val hands = PanelHands.running
-                leave()
-                if (hands != null && LauncherState.prefs.panelButtons) hands.press(kindOf("dark")!!.tiles) { page(context, "dark") } else page(context, "dark")
+                val by = hands
+                if (by != null) pressed("dark", kindOf("dark")!!.tiles, by, leave) else {
+                    leave()
+                    page(context, "dark")
+                }
             }
         }, 650L)
     }

@@ -11,34 +11,31 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.withFrameNanos
 import kotlin.math.PI
 import kotlin.math.sin
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 /**
  * The way between a whole screen and the island. As on an iPhone, an app that is left while it plays, counts down or
- * shows the way does not shrink into its icon: its window is drawn up into the island, which swallows it and then
- * shows what it is doing. Tapped there, the app comes back out of the island.
+ * shows the way does not shrink into its icon but goes up into the island, which then shows what it is doing. The phone
+ * itself moves the real window, and nothing else may fly beside it: the island only opens up to meet it, with the
+ * app's picture coming up right where the window ends. Tapped there, the app comes back out of the island.
  */
 object IslandGate {
-    /** The activity whose app is still on its way in. The island keeps it back until the window is through. */
+    /** The activity whose app is about to land. The island keeps it back for one frame, to begin from how it looked over the app. */
     var coming by mutableStateOf<String?>(null)
+        private set
+
+    /** The activity that is landing right now. It comes in quicker than any other, together with the window. */
+    var landing by mutableStateOf<String?>(null)
         private set
 
     /** Goes up with each app taken in. */
     var taken by mutableIntStateOf(0)
         private set
 
-    /** When the window reaches the island, on the clock that runs from the phone's start. */
-    var arrives = 0L
-        private set
+    private var since = 0L
 
     /**
      * The app that was opened from Home and is in front, as far as SKUI can know. On an iPhone an app's own activity is not in the
@@ -61,22 +58,27 @@ object IslandGate {
     /** Whether Settings lets the island show this kind of activity. */
     fun shows(kind: LiveKind): Boolean = LauncherState.prefs.islandHides and (1 shl kind.ordinal) == 0
 
-    /** Lets activity [id] in, whose window reaches the island [after] that many milliseconds. */
-    fun take(id: String, after: Long) {
+    /** Lets activity [id] in, whose app is closing. */
+    fun take(id: String) {
         coming = id
-        arrives = SystemClock.uptimeMillis() + after
+        landing = id
+        since = SystemClock.uptimeMillis()
         taken++
     }
 
-    /** Whether activity [id] is still on its way. A window that never arrived holds nothing back for long. */
-    fun holds(id: String): Boolean = coming == id && SystemClock.uptimeMillis() < arrives + 900L
+    /** Whether activity [id] is still kept back. Home may never have come up to let it in, so this does not last. */
+    fun holds(id: String): Boolean = coming == id && SystemClock.uptimeMillis() < since + 900L
 
-    fun through(id: String?) {
+    fun through(id: String) {
         if (coming == id) coming = null
+    }
+
+    fun landed(id: String) {
+        if (landing == id) landing = null
     }
 }
 
-/** From 0, as a window touches the island, to 1, when nothing of it is left to see. */
+/** From 0, as a window touches the island, to 1, when it is in. */
 internal class Swallow {
     val progress = Animatable(1f)
 
@@ -88,7 +90,7 @@ internal class Swallow {
         }
 }
 
-/** Plays the swallowing for every app that is let in, on the Home Screen only, and tells which activity to bring to the front. */
+/** Meets every app that is let in, on the Home Screen only, and tells which activity to bring to the front. */
 @Composable
 internal fun rememberSwallow(home: Boolean, onFront: (String) -> Unit): Swallow {
     val swallow = remember { Swallow() }
@@ -99,48 +101,16 @@ internal fun rememberSwallow(home: Boolean, onFront: (String) -> Unit): Swallow 
         val id = IslandGate.coming ?: return@LaunchedEffect
         try {
             onFront(id)
-            delay((IslandGate.arrives - SystemClock.uptimeMillis()).coerceIn(0L, 600L))
-            launch {
-                swallow.progress.snapTo(0f)
-                swallow.progress.animateTo(1f, tween(300, easing = LinearEasing))
-            }
-            // What the app is doing grows out of the island while the last of the window goes in.
-            delay(120L)
+            withFrameNanos { }
+            IslandGate.through(id)
+            // The window needs about an eighth of a second from when Home is first seen until it is as small as the island.
+            delay(80L)
+            swallow.progress.snapTo(0f)
+            swallow.progress.animateTo(1f, tween(300, easing = LinearEasing))
         } finally {
             IslandGate.through(id)
+            IslandGate.landed(id)
         }
     }
     return swallow
-}
-
-/**
- * The last of a window on its way up: a black funnel under the island, narrow where it goes in and wide below, that
- * is drawn up and gone in a fifth of a second.
- */
-internal fun DrawScope.funnel(progress: Float) {
-    if (progress <= 0f || progress >= 0.8f) return
-    val p = progress / 0.8f
-    val left = (1f - p) * (1f - p)
-    val length = 74.dp.toPx() * left
-    if (length < 1f) return
-    val top = size.height * 0.55f
-    val bottom = size.height + length
-    val middle = size.width / 2f
-    val neck = minOf(size.width * 0.36f, 52.dp.toPx())
-    val foot = neck * (0.62f + 0.75f * left)
-    val shape = Path().apply {
-        moveTo(middle - neck, top)
-        cubicTo(middle - neck, size.height + length * 0.15f, middle - foot, size.height + length * 0.35f, middle - foot, bottom - foot * 0.35f)
-        cubicTo(middle - foot, bottom - foot * 0.1f, middle - foot * 0.6f, bottom, middle, bottom)
-        cubicTo(middle + foot * 0.6f, bottom, middle + foot, bottom - foot * 0.1f, middle + foot, bottom - foot * 0.35f)
-        cubicTo(middle + foot, size.height + length * 0.35f, middle + neck, size.height + length * 0.15f, middle + neck, top)
-        close()
-    }
-    drawPath(
-        shape,
-        Brush.verticalGradient(
-            listOf(Color.Black, Color.Black.copy(alpha = 0.92f), Color.Black.copy(alpha = 0.35f * left)), top, bottom.coerceAtLeast(top + 1f)
-        )
-    )
-    drawCircle(Color.Black.copy(alpha = 0.25f * left), foot * 0.5f, Offset(middle, size.height))
 }

@@ -5,12 +5,14 @@ import android.content.Intent
 import android.content.pm.LauncherApps
 import android.media.AudioManager
 import android.media.MediaRecorder
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
 import android.provider.Settings
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -100,10 +102,15 @@ fun Context.openBixbySettings() {
 
 private const val TYPED = "typed"
 
-/** Calls Siri to listen, or with [typed] to take a written request. On the Home Screen it needs no window of its own. */
-fun Context.openSiri(typed: Boolean = false) {
+/**
+ * Calls Siri to listen, or with [typed] to take a written request. On the Home Screen it needs no window of its own.
+ * With [overLock] it lights the screen and appears on the locked phone, where it only does what anybody may ask.
+ * With [apart] it opens a window even there, which sends away whatever lies over the Home Screen.
+ */
+fun Context.openSiri(typed: Boolean = false, overLock: Boolean = false, apart: Boolean = false) {
     val home = SiriHost.atHome
-    if (home != null) return home.begin(typed)
+    if (home != null && !overLock && !apart) return home.begin(typed)
+    SiriActivity.overLock = overLock
     open(Intent(this, SiriActivity::class.java).putExtra(TYPED, typed).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION))
 }
 
@@ -157,9 +164,33 @@ fun launchBixby(context: Context): Boolean {
  */
 class SiriActivity : ComponentActivity() {
     private lateinit var siri: SiriHost
+    private var begun = 0L
+    private var cut = false
+
+    internal companion object {
+        /** Set by SKUI itself just before it opens Siri. Other apps can open this window, but not over the lock. */
+        var overLock = false
+    }
+
+    /** Over the lock only when it was called there. */
+    private fun place() {
+        val over = overLock
+        overLock = false
+        begun = SystemClock.elapsedRealtime()
+        cut = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(over)
+            setTurnScreenOn(over)
+        } else {
+            @Suppress("DEPRECATION")
+            val flags = WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            if (over) window.addFlags(flags) else window.clearFlags(flags)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        place()
         enableEdgeToEdge()
         LauncherState.init(this)
         window.attributes = window.attributes.apply { preferredRefreshRate = 120f }
@@ -175,6 +206,7 @@ class SiriActivity : ComponentActivity() {
     /** Called again while it is up: the side button starts a new request. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        place()
         siri.begin(intent.getBooleanExtra(TYPED, false))
     }
 
@@ -193,6 +225,11 @@ class SiriActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         Front.set(this, true)
+        // The screen has only just come on, and Android had stopped this for a moment.
+        if (cut) {
+            cut = false
+            siri.begin()
+        }
     }
 
     override fun onPause() {
@@ -202,6 +239,7 @@ class SiriActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        cut = siri.shown && SystemClock.elapsedRealtime() - begun < 1200L
         siri.stop()
     }
 

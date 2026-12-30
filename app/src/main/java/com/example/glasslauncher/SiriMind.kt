@@ -58,6 +58,9 @@ sealed interface Ask {
     data class Say(val words: String) : Ask
     data object Bye : Ask
 
+    /** A question for another assistant that was named: "Ask ChatGPT what I can cook". [helper] is its package. */
+    data class Hand(val helper: String, val name: String, val question: String) : Ask
+
     /** Beyond what SKUI can work out: a question for a larger assistant. */
     data class Think(val question: String) : Ask
 }
@@ -485,12 +488,31 @@ private fun parts(rest: String, whatsapp: Boolean, raw: String): Ask {
     return Ask.Message(who.trim(), (if (at >= 0) raw.substring(at) else words).trim().title(), on)
 }
 
+/** The assistants that can be asked by name, as people say them and as speech recognition writes them. */
+private val assistants = listOf(
+    Triple("""chat ?g(?:p|b|e)? ?t|chat jpt|gpt""", "ChatGPT", "com.openai.chatgpt"), Triple("gemini", "Gemini", "com.google.android.apps.bard"),
+    Triple("claude|claud|clod", "Claude", "com.anthropic.claude"), Triple("perplexity", "Perplexity", "ai.perplexity.app.android"),
+    Triple("grok|groc", "Grok", "ai.x.grok"), Triple("copilot|co-pilot", "Copilot", "com.microsoft.copilot"), Triple("deep ?seek", "DeepSeek", "com.deepseek.chat")
+)
+
+/** "Ask ChatGPT for a dinner with eggs and rice", or null when no assistant is named that way. */
+internal fun handed(raw: String): Ask.Hand? {
+    val plain = raw.trim().replace(Regex("""^(?:hey |hi |ok |okay )?siri[, ]+""", RegexOption.IGNORE_CASE), "")
+    assistants.forEach { (said, name, helper) ->
+        val found = Regex("""^(?:please )?(?:ask|use) (?:$said)\b[,:]?\s*(.*)$""", RegexOption.IGNORE_CASE).find(plain) ?: return@forEach
+        val question = found.groupValues[1].trim().replaceFirstChar { it.uppercase() }
+        return if (question.isEmpty()) null else Ask.Hand(helper, name, question)
+    }
+    return null
+}
+
 /** Works out what [said] asks for. [apps] are the names on the phone, and [slot] a detail Siri has just asked about. */
 fun understand(said: String, apps: List<String>, now: LocalDateTime, slot: Slot? = null): Ask {
     val raw = said.trim()
     val text = tidyWords(raw)
     if (text.isEmpty() || stops.matches(text)) return Ask.Bye
     if (slot != null) fill(slot, text, raw, apps, now)?.let { return it }
+    if (!danger.containsMatchIn(raw.lowercase().replace('’', '\''))) handed(raw)?.let { return it }
 
     // Timers and alarms.
     if (Regex("""\b(timer|countdown)\b""").containsMatchIn(text) || Regex("""^(count down|start counting)""").containsMatchIn(text)) {
