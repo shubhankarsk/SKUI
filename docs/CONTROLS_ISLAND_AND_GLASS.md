@@ -94,3 +94,33 @@ Now all kinds of hyphens and spaces count as the same, and there are three ways,
 3. The main switch on the settings page, for Wi-Fi, Bluetooth and location.
 
 If none works, "Copy Details" in the message copies which buttons SKUI saw. All three were tested on made-up panels, not on a Galaxy.
+
+## Inside other apps (0.23.2)
+
+From the owner's third and fourth recordings of 30 December 2026. Everything here ran on a test bench with the real source, not on a phone.
+
+| What he saw | Why | Now |
+|---|---|---|
+| Pulling down in an app showed a sliver of the panel, which went back | The panel opened only after nearly a third of the screen or a very fast flick. Notification Center travels the whole screen, so a normal flick was never enough. Beside an island at work the pull was lost altogether, because its window is wider than the island | A flick opens it however short it is, a slow pull after 60 dp, also beside the island. The same rule on Home |
+| Samsung's status bar in apps | Android draws it and gives no app a way to remove it | SKUI can lay its own bar over it, see below |
+| The island gone in some apps | It was hidden in full-screen apps, and an empty one was not drawn over apps at all, so it left with the activity of the app in front | It stays in every upright app, empty or not |
+| Words of the app between the controls | Android does not soften the screen behind a window on this phone, at least not in Low Power Mode | SKUI softens a picture of the app itself, taken as the finger goes down |
+| Two things moving on the way Home | The panel faded while the window shrank under it | The panel is gone in a tenth of a second |
+
+**The bar over other apps** is off until its owner says yes, since matching means looking at the screen. After a touch (at 0.24, 0.7 and 1.5 s) and every nine seconds SKUI has Android make a picture, reads five dp right under the bar, and drops it. The picture comes from the service that presses Samsung's buttons, which had the right to it already. `AppBar.kt` holds all of it. On black it needs no picture. SKUI marks the camera and the microphone with a dot, because Android's own mark is covered. Apps that forbid pictures of their screen come out black, and so does the bar over them.
+
+**Switches out of sight.** The button shows at once what was asked of it, and the phone itself is asked afterwards whether it happened; if not, the next way is tried. Wi-Fi and mobile data begin with Android's Internet window, which needs no leafing through pages. If Android asks whether mobile data should really go off, SKUI says yes, and it shuts the window with its own button. The way that worked is remembered.
+
+**A blurred Home that stayed.** It happened when the screen had gone dark while an app was open, as in a phone call at the ear, and the window was then swiped away. SKUI took that for an unlock and never brought Home back into focus. Reproduced on the bench, and gone in each of eighteen ways to come Home.
+
+Still Samsung's: the pop-up of a new notification, and the volume slider in other apps.
+
+## An app going into the island (0.24)
+
+From the owner's fifth recording. An app with a live activity is swiped away, and its window ends left of the island.
+
+SKUI asks Android for the middle of the island. Samsung does not go there: once the app has a sign of its own in Samsung's status bar, the window is led to that sign, 270 of 1080 pixels from the left in the recording. An app cannot change that. The window is still in the middle for the first 60 to 90 ms.
+
+So the island takes over. As the window begins to shrink, a drop in the shape of the window comes down over it from the island, with the last look of the app where SKUI has one, and is drawn up into the middle within 232 ms. The island swells by a little as it swallows it, and settles. On the iPhone in the same recording it takes about 270 ms. `Gulp.kt` has the shapes, `IslandGate.kt` the timing.
+
+Played over the eleven closings in the recording, there is an island in every picture, and nothing of Samsung's window shows beside the drop. In one closing of twelve Android's signal came late, and the drop began for about 50 ms a little larger than the window. It needs SKUI Panels, and looks best with "SKUI's status bar in apps" on, since only then does SKUI know the app's last look.

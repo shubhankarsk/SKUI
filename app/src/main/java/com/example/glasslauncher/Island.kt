@@ -10,6 +10,8 @@ import android.graphics.Bitmap
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.SizeTransform
@@ -72,6 +74,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -150,6 +153,18 @@ object IslandRoom {
 
     /** Where it stands on SKUI's own screen, so that touches elsewhere can fold it. */
     var bounds = Rect.Zero
+
+    /** The island that lay over the app stays for the moment in which Home comes up under it, so that there is never none. Home's own waits for that. */
+    var standsIn by mutableStateOf(false)
+
+    /** While SKUI takes a screenshot. As on an iPhone, an island with nothing in it is no part of the picture. */
+    var pictured by mutableStateOf(false)
+        private set
+
+    fun stepOut() {
+        pictured = true
+        Handler(Looper.getMainLooper()).postDelayed({ pictured = false }, 1300L)
+    }
 }
 
 /** Digits of one width, so a running time does not shiver. */
@@ -166,6 +181,9 @@ private const val GIVE = 0.85f
 
 /** An app is as small as the island an eighth of a second after Home is first seen, so the island has to be quick. */
 private const val LANDS = 0.32f
+
+/** After the island has come down for the app itself, it has the time an iPhone takes to widen. */
+private const val WIDENS = 0.44f
 
 /** How long the island stays empty between two activities. */
 private const val THROUGH = 190L
@@ -402,7 +420,7 @@ fun islandSwipe(start: Float, moved: Float, reach: Float, shown: Int, away: Int)
  * when two things are. Hold it to open it, tap it to go to the app. Swiped sideways it puts away what it
  * shows, one thing at a time, and swiped again when it is empty it brings that back.
  *
- * [resting] draws the empty island too, and [quiet] keeps it empty. [onActive] is told how much shows: 0, 1 or 2 things, 3 for
+ * [overApps] is for the one that lies over other apps, and [quiet] keeps it empty. [onActive] is told how much shows: 0, 1 or 2 things, 3 for
  * an announcement as wide as the open island, 4 for an empty island that something can be swiped back into. [locked] keeps
  * private words and other apps out of reach.
  */
@@ -410,7 +428,7 @@ fun islandSwipe(start: Float, moved: Float, reach: Float, shown: Int, away: Int)
 fun DynamicIsland(
     modifier: Modifier = Modifier,
     open: MutableState<Boolean> = remember { mutableStateOf(false) },
-    resting: Boolean = true,
+    overApps: Boolean = false,
     locked: Boolean = false,
     padlock: Padlock = Padlock.None,
     /** Each time this counts up, the island widens for a moment: the phone has not recognised its owner. */
@@ -498,11 +516,11 @@ fun DynamicIsland(
         if (media?.playing == true && !played) IslandOrder.away = IslandOrder.away - MUSIC
         played = media?.playing == true
     }
-    val swallow = rememberSwallow(resting && !locked) { id ->
+    val swallow = rememberSwallow(!locked) { id ->
         IslandOrder.away = IslandOrder.away - id
         IslandOrder.front = id
     }
-    val lampAsked = IslandTorch.wanted && torch.on && !locked && resting == Front.any
+    val lampAsked = IslandTorch.wanted && torch.on && !locked && overApps != Front.any
     LaunchedEffect(lampAsked) {
         if (!lampAsked) return@LaunchedEffect
         IslandOrder.away = IslandOrder.away - TORCH
@@ -515,11 +533,13 @@ fun DynamicIsland(
     // An app still on its way into the island does not show there yet.
     val inside = lives.filter { expanded || !IslandGate.holds(it.second.id) }
     val (first, second) = islandPair(inside, { it.id }, IslandOrder.away.toSet(), IslandOrder.front)
+    if (overApps) SideEffect { IslandGate.showing = first?.id }
+    // On Home a touch goes to its own island, also while the one above still stands in for it.
+    if (!overApps) LaunchedEffect(expanded) { if (expanded) IslandRoom.standsIn = false }
     LaunchedEffect(expanded, first?.kind) { lampOpen = expanded && first?.kind == LiveKind.Torch }
     // Only SKUI's own screens can keep Samsung's volume panel away, so only there does the island show it.
-    val volume = resting && VolumeKeys.showing
+    val volume = !overApps && VolumeKeys.showing
     val put = if (quiet) 0 else IslandOrder.away.size
-    val active = first != null || pulse != null || volume || put > 0
     val count = if (second != null && pulse == null) 2 else if (first != null || pulse != null || volume) 1 else if (put > 0) 4 else 0
     val told = if (pulse?.card == true && !setting) 3 else count
     LaunchedEffect(told) { onActive(told) }
@@ -535,7 +555,6 @@ fun DynamicIsland(
             expanded = false
         }
     }
-    if (!active && !resting) return
 
     val shown by rememberUpdatedState(first)
     val other by rememberUpdatedState(second)
@@ -597,7 +616,7 @@ fun DynamicIsland(
             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             // On Home the app grows out of the island. Anywhere else Android opens it its own way.
             val from = live.notice?.packageName ?: live.media?.packageName
-            val out = resting && Front.any && from != null && IslandGate.release?.invoke(from, target) == true
+            val out = !overApps && Front.any && from != null && IslandGate.release?.invoke(from, target) == true
             expanded = false
             if (!out) target()
         }
@@ -606,7 +625,10 @@ fun DynamicIsland(
     Row(
         modifier
             .onGloballyPositioned { IslandRoom.bounds = it.boundsInRoot() }
-            .graphicsLayer { translationX = slide.value }
+            .graphicsLayer {
+                translationX = slide.value
+                alpha = if (IslandRoom.pictured && shown == null && pulse == null && !volume) 0f else if (!overApps && !locked && IslandRoom.standsIn) 0f else 1f
+            }
             .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -688,8 +710,8 @@ fun DynamicIsland(
                     )
                 },
             glow = first?.kind == LiveKind.Siri && pulse == null,
-            // The flashlight has the whole of its panel black, to stand out against.
-            glassy = first?.kind != LiveKind.Torch
+            // The flashlight has the whole of its panel black, to stand out against. Over an app nothing softens the words behind a clear edge.
+            glassy = first?.kind != LiveKind.Torch && !overApps
         ) {
             AnimatedContent(
                 state, contentAlignment = Alignment.TopCenter, label = "island",
@@ -700,14 +722,14 @@ fun DynamicIsland(
                     // An app that has just closed: its picture comes up under the last of its window.
                     val lands = targetState == IslandGate.landing
                     // The shape moves first. What was there is gone almost at once, and what comes follows out of a blur.
-                    val comes = if (lands) fadeIn(tween(130, 50)) + scaleIn(iosFloat(0.34f, 0.74f), 0.55f) else
+                    val comes = if (lands) fadeIn(if (IslandGate.gulps) tween(190, 130) else tween(130, 50)) + scaleIn(iosFloat(0.34f, 0.74f), 0.55f) else
                         fadeIn(tween(if (big) 190 else 170, if (big) 60 else if (was) 170 else 130)) +
                             scaleIn(iosFloat(if (big) 0.42f else 0.36f, 1f), if (big) 0.9f else 0.8f)
                     val goes = fadeOut(tween(if (was) 120 else 70)) + scaleOut(tween(190), if (was) 0.88f else 0.8f)
                     comes togetherWith goes using SizeTransform(clip = false) { from, to ->
                         iosSpring(
                             when {
-                                lands -> LANDS
+                                lands -> if (IslandGate.gulps) WIDENS else LANDS
                                 big -> openPace(kind, targetState == DEVICE)
                                 was -> CLOSES
                                 to.width > from.width -> GROWS
@@ -720,7 +742,7 @@ fun DynamicIsland(
                 val big = now.isLarge()
                 val soft by transition.animateFloat(
                     {
-                        if (targetState != EnterExitState.Visible) tween(90) else if (now == IslandGate.landing) tween(160, 50)
+                        if (targetState != EnterExitState.Visible) tween(90) else if (now == IslandGate.landing) (if (IslandGate.gulps) tween(220, 120) else tween(160, 50))
                         else tween(if (big) 250 else 200, if (big) 60 else 120)
                     }, label = "soft"
                 ) { if (it == EnterExitState.Visible) 0f else 1f }
@@ -1085,16 +1107,17 @@ private fun DeviceRow(pulse: Pulse) {
 @Composable
 private fun PulseRow(pulse: Pulse) {
     Row(
-        Modifier.width(262.dp).height(36.dp).padding(horizontal = 13.dp),
+        // Beside the clock and the battery, never over them.
+        Modifier.width(200.dp).height(36.dp).padding(start = 11.dp, end = 13.dp),
         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(pulse.icon, null, Modifier.size(18.dp), pulse.color)
-            Spacer(Modifier.width(6.dp))
+            Icon(pulse.icon, null, Modifier.size(16.dp), pulse.color)
+            Spacer(Modifier.width(5.dp))
             // Long device names must not run under the camera.
             Text(
-                pulse.words, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
-                overflow = TextOverflow.Ellipsis, modifier = Modifier.width(76.dp)
+                pulse.words, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.width(56.dp)
             )
         }
         Text(pulse.value, color = pulse.color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)

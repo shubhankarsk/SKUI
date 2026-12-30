@@ -226,11 +226,11 @@ internal fun AskLine(host: SiriFace, asking: Asking) {
 @Composable
 internal fun SearchResults(host: SiriFace, asking: Asking, live: GraphicsLayer?, modifier: Modifier) {
     val finds = rememberFinds(asking)
-    CompositionLocalProvider(LocalGlassSource provides live, LocalGlassPlain provides (live == null), LocalGlassModule provides true) {
+    CompositionLocalProvider(LocalGlassSource provides live, LocalGlassPlain provides (live == null), LocalGlassModule provides (live == null)) {
         Box(modifier, contentAlignment = Alignment.TopCenter) {
             if (finds.request && !asking.results) {
                 Row(
-                    Modifier.glass(pt(21f), gel = false).background(Color.Black.copy(alpha = 0.78f)).clickable { asking.results = true }
+                    Modifier.glass(pt(21f), gel = false, haze = 20.dp).background(Color.Black.copy(alpha = 0.62f)).clickable { asking.results = true }
                         .height(pt(42f)).padding(start = pt(12f), end = pt(16f)),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(pt(8f))
                 ) {
@@ -244,7 +244,7 @@ internal fun SearchResults(host: SiriFace, asking: Asking, live: GraphicsLayer?,
                 }
             } else {
                 Box(
-                    Modifier.fillMaxWidth().glass(pt(40f), gel = false).background(Color.Black.copy(alpha = 0.76f))
+                    Modifier.fillMaxWidth().glass(pt(40f), gel = false, haze = 24.dp).background(Color.Black.copy(alpha = 0.64f))
                         // Touches between the rows stay here, rather than closing it all.
                         .pointerInput(Unit) { detectTapGestures { } }
                         .animateContentSize(iosSpring(0.36f, 0.95f))
@@ -290,8 +290,8 @@ private fun Results(host: SiriFace, asking: Asking, finds: Finds) {
             doings.forEach { (app, doing) ->
                 add {
                     FoundRow(doing.shortLabel?.toString().orEmpty(), { Image(app.icon, null, Modifier.size(pt(30f))) }, rememberShortcutArt(doing)) {
-                        runCatching { context.getSystemService(LauncherApps::class.java).startShortcut(doing, null, null) }
                         host.end()
+                        Arrivals.open(context, app) { runCatching { context.getSystemService(LauncherApps::class.java).startShortcut(doing, null, null) } }
                     }
                 }
             }

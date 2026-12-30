@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -56,6 +57,7 @@ import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Home
@@ -76,6 +78,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -97,8 +100,15 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.lifecycleScope
+import java.io.ByteArrayOutputStream
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal enum class SettingsPage(val title: String) {
     Root("Settings"),
@@ -116,18 +126,27 @@ internal enum class SettingsPage(val title: String) {
     Voice("Siri Voice"),
     Motion("Motion & Touch"),
     Access("Permissions"),
+    Security("Fingerprint & Security"),
     Backup("Backup");
+
+    /** What the owner's finger has to open. */
+    val guard: Area? get() = when (this) {
+        Hidden -> Area.Hidden
+        Security, Backup -> Area.Settings
+        else -> null
+    }
 
     /** Where Back leads. */
     val up: SettingsPage get() = if (this == Hidden) Home else if (this == HeySiri || this == Voice) Siri else Root
 }
 
-private val tintChoices = listOf(
+/** The colours tinted icons may have. */
+internal val tintChoices = listOf(
     0xFF64D2FF, 0xFF00E5FF, 0xFF30D158, 0xFFFFD60A, 0xFFFF9F0A, 0xFFFF453A, 0xFFBF5AF2, 0xFFFFFFFF
 ).map { it.toInt() }
 
 fun zoneCity(zone: String): String = when (zone) {
-    "Asia/Kolkata" -> "Mumbai"
+    "Asia/Kolkata", "Asia/Calcutta" -> "Mumbai"
     else -> zone.substringAfterLast('/').replace('_', ' ')
 }
 
@@ -136,6 +155,9 @@ class SettingsActivity : ComponentActivity() {
     companion object {
         /** The page to show next, set by whoever opens Settings. */
         internal var wanted by mutableStateOf<SettingsPage?>(null)
+
+        /** A file is being chosen in one of Android's own pages, which the page that asked for it waits out. */
+        internal var choosing = false
 
         /** Whether Siri is being taught the owner's voice. */
         private var teaching by mutableStateOf(false)
@@ -167,21 +189,80 @@ class SettingsActivity : ComponentActivity() {
         super.onStop()
         // Nothing may use the microphone out of sight, and the phrases have to be said in one go.
         teaching = false
+        if (!busy) asking = 0
     }
 
-    private val backupMade = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
-        if (uri == null) return@registerForActivityResult
-        val worked = runCatching {
-            contentResolver.openOutputStream(uri)!!.use { it.write(LauncherState.store.toBackup().toByteArray()) }
-        }.isSuccess
-        Toast.makeText(this, if (worked) "Backup saved" else "The backup could not be saved", Toast.LENGTH_SHORT).show()
+    private var made: String? = null
+    private var sealed by mutableStateOf<String?>(null)
+
+    /** Which question about a password is on the screen: 1 for a new backup, 2 for one that is being opened. */
+    private var asking by mutableIntStateOf(0)
+    private var wrong by mutableStateOf(false)
+    private var busy by mutableStateOf(false)
+
+    private fun say(words: String) = Toast.makeText(this, words, Toast.LENGTH_SHORT).show()
+
+    private val backupMade = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri: Uri? ->
+        choosing = false
+        val text = made
+        made = null
+        if (uri == null || text == null) return@registerForActivityResult
+        val worked = runCatching { contentResolver.openOutputStream(uri, "wt")!!.use { it.write(text.toByteArray()) } }.isSuccess
+        say(if (worked) "Encrypted backup saved" else "The backup could not be saved")
     }
 
     private val backupChosen = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        choosing = false
         if (uri == null) return@registerForActivityResult
-        val text = runCatching { contentResolver.openInputStream(uri)!!.use { String(it.readBytes()) } }.getOrNull()
-        val worked = text != null && LauncherState.restore(text)
-        Toast.makeText(this, if (worked) "Backup restored" else "This is not a backup made by SKUI", Toast.LENGTH_SHORT).show()
+        val text = runCatching {
+            // One byte more than allowed is enough to know that it is no backup.
+            contentResolver.openInputStream(uri)!!.use { from ->
+                val into = ByteArrayOutputStream()
+                val part = ByteArray(16 * 1024)
+                while (into.size() <= Vault.LARGEST) {
+                    val got = from.read(part)
+                    if (got < 0) break
+                    into.write(part, 0, got)
+                }
+                into.toString("UTF-8").takeIf { into.size() <= Vault.LARGEST }
+            }
+        }.getOrNull()
+        if (text != null && Vault.isSealed(text)) {
+            sealed = text
+            wrong = false
+            asking = 2
+        } else {
+            restored(text)
+        }
+    }
+
+    private fun restored(text: String?) = say(if (text != null && LauncherState.restore(text)) "Backup restored" else "This is not a backup made by SKUI")
+
+    /** The key is drawn from the password slowly on purpose, so away from the screen. */
+    private fun lockUp(password: String) {
+        busy = true
+        lifecycleScope.launch {
+            val plain = LauncherState.store.toBackup()
+            made = withContext(Dispatchers.Default) { runCatching { Vault.seal(plain, password.toCharArray()) }.getOrNull() }
+            busy = false
+            asking = 0
+            if (made == null) return@launch say("The backup could not be encrypted")
+            choosing = runCatching { backupMade.launch("SKUI backup.skui") }.isSuccess
+        }
+    }
+
+    private fun unlock(password: String) {
+        val text = sealed ?: return
+        busy = true
+        lifecycleScope.launch {
+            val plain = withContext(Dispatchers.Default) { Vault.open(text, password.toCharArray()) }
+            busy = false
+            wrong = plain == null
+            if (plain == null) return@launch
+            asking = 0
+            sealed = null
+            restored(plain)
+        }
     }
 
     private val roleRequest = registerForActivityResult(
@@ -192,6 +273,8 @@ class SettingsActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         LauncherState.init(this)
+        // Another app's window over these switches could have them say something else than they do.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) window.setHideOverlayWindows(true)
         setContent {
             if (teaching) HeySiriSetup { learned ->
                 teaching = false
@@ -199,24 +282,42 @@ class SettingsActivity : ComponentActivity() {
                     LauncherState.update(LauncherState.prefs.copy(heySiri = true))
                     HeySiri.sync(this)
                 }
-            } else SettingsScreen(
+            } else Box(Modifier.fillMaxSize()) {
+                // Neither these pages nor a password belong in the list of open apps, in a picture, or under another app's window.
+                val secret = asking != 0
+                DisposableEffect(secret) {
+                    if (secret) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    onDispose { window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+                }
+                SettingsScreen(
                 onTeach = { teach() },
                 onNearby = { nearbyRequest.launch(Earbuds.PERMISSION) },
                 onNetworks = { networksRequest.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) },
                 onPickWallpaper = { wallpaperPicker.launch("image/*") },
                 onSetDefault = { requestHomeRole() },
-                onBackup = { runCatching { backupMade.launch("SKUI backup.json") } },
-                onRestore = { runCatching { backupChosen.launch(arrayOf("application/json", "text/*", "application/octet-stream")) } },
+                onBackup = {
+                    wrong = false
+                    asking = 1
+                },
+                onRestore = { choosing = runCatching { backupChosen.launch(arrayOf("*/*")) }.isSuccess },
                 onReplay = {
                     LauncherState.replayPending = true
                     startActivity(
-                        Intent(this, MainActivity::class.java)
+                        Intent(this@SettingsActivity, MainActivity::class.java)
                             .setAction(Intent.ACTION_MAIN)
                             .addCategory(Intent.CATEGORY_HOME)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     )
                 }
-            )
+                )
+                if (secret) {
+                    BackHandler { if (!busy) asking = 0 }
+                    PasswordSheet(
+                        remember { Palette(true) }.let { if (isSystemInDarkTheme()) it else Palette(false) }, new = asking == 1, wrong = wrong, busy = busy,
+                        onCancel = { asking = 0 }, onDone = { if (asking == 1) lockUp(it) else unlock(it) }
+                    )
+                }
+            }
         }
     }
 
@@ -243,7 +344,7 @@ fun Context.isDefaultHome(): Boolean = packageManager.resolveActivity(
 )?.activityInfo?.packageName == packageName
 
 /** iOS grouped-list colours for the phone's current light or dark mode. */
-private class Palette(dark: Boolean) {
+internal class Palette(dark: Boolean) {
     val page = if (dark) Color.Black else Color(0xFFF2F2F7)
     val group = if (dark) Color(0xFF1C1C1E) else Color.White
     val text = if (dark) Color.White else Color.Black
@@ -261,12 +362,24 @@ internal fun SettingsScreen(
     val prefs = LauncherState.prefs
     var page by remember { mutableStateOf(SettingsPage.Root) }
 
+    val context = LocalContext.current
+
+    /** Goes to [to], if its owner's finger agrees where one is needed. What is left is shut behind one. */
+    fun go(to: SettingsPage) {
+        val area = to.guard
+        if (area == null) page = to else Guard.pass(context, area) { page = to }
+    }
+    LaunchedEffect(page) { listOf(Area.Hidden, Area.Settings).forEach { if (page.guard != it) Guard.lock(it) } }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        // Out of sight, a guarded page is shut, except while it waits for a file to be chosen.
+        if (page.guard != null && !SettingsActivity.choosing) page = page.up
+    }
+
     val wanted = SettingsActivity.wanted
     LaunchedEffect(wanted) {
-        if (wanted != null) page = wanted
+        if (wanted != null) go(wanted)
         SettingsActivity.wanted = null
     }
-    val context = LocalContext.current
     // Looked up again when listening is switched, which is when it can have changed.
     val voice = remember(prefs, HeySiri.status) { HeySiri.taught(context) }
     // Permissions change on Android's own screens, so their state is read again while this page shows.
@@ -343,9 +456,11 @@ internal fun SettingsScreen(
                         NavRow(colors, "Motion & Touch", Icons.Rounded.TouchApp, Color(0xFF34C759)) { page = SettingsPage.Motion }
                     }
                     Group(colors) {
+                        NavRow(colors, "Fingerprint & Security", Icons.Rounded.Fingerprint, Color(0xFF34C759)) { go(SettingsPage.Security) }
+                        Line(colors)
                         NavRow(colors, "Permissions", Icons.Rounded.Security, Color(0xFF0A84FF)) { page = SettingsPage.Access }
                         Line(colors)
-                        NavRow(colors, "Backup", Icons.Rounded.CloudUpload, Color(0xFF8E8E93)) { page = SettingsPage.Backup }
+                        NavRow(colors, "Backup", Icons.Rounded.CloudUpload, Color(0xFF8E8E93)) { go(SettingsPage.Backup) }
                         Line(colors)
                         NavRow(colors, "Default Home App", Icons.Rounded.Home, Color(0xFF8E8E93), if (access.home) "SKUI" else "Not Set", onSetDefault)
                     }
@@ -532,15 +647,17 @@ internal fun SettingsScreen(
                     Footer(
                         colors,
                         "Hold an empty spot to edit: drag icons and widgets, pull a widget's corner to resize it, and use Edit for more widgets, hiding " +
-                            "pages, undo and redo. Hold a widget for Edit Widget. The clock is a widget like the others now."
+                            "pages, undo and redo. While you carry an app, tap others with a second finger to take them along, or swipe with it to turn the page."
                     )
                     GroupTitle(colors, "GESTURES")
                     Group(colors) {
                         StepRow(colors, "Pull Down", listOf("Search or Ask", "Notifications", "Nothing"), prefs.homePull) { LauncherState.update(prefs.copy(homePull = it)) }
                         Line(colors)
                         StepRow(colors, "Double-Tap", listOf("Nothing", "Lock Phone", "Siri"), prefs.doubleTap) { LauncherState.update(prefs.copy(doubleTap = it)) }
+                        Line(colors)
+                        SwitchRow(colors, "Today View", prefs.todayView) { LauncherState.update(prefs.copy(todayView = it)) }
                     }
-                    Footer(colors, "Double-tap an empty spot. Locking the phone needs SKUI Panels.")
+                    Footer(colors, "Double-tap an empty spot. Locking the phone needs SKUI Panels. Today View is a page of widgets: swipe right on the first page.")
                     GroupTitle(colors, "NEW APPS")
                     Group(colors) {
                         ChoiceRow(colors, "Add to Home Screen", prefs.newAppsHome) { LauncherState.update(prefs.copy(newAppsHome = true)) }
@@ -560,7 +677,7 @@ internal fun SettingsScreen(
                         Line(colors)
                         SwitchRow(colors, "iPad App Library Animation", prefs.libraryFlight) { LauncherState.update(prefs.copy(libraryFlight = it)) }
                         Line(colors)
-                        NavRow(colors, "Hidden Apps", Icons.Rounded.VisibilityOff, Color(0xFF636366), "${prefs.hiddenApps.size}") { page = SettingsPage.Hidden }
+                        NavRow(colors, "Hidden Apps", Icons.Rounded.VisibilityOff, Color(0xFF636366)) { go(SettingsPage.Hidden) }
                     }
                     Group(colors) {
                         ActionRow(
@@ -594,7 +711,8 @@ internal fun SettingsScreen(
                     Footer(
                         colors,
                         (if (gone.isEmpty()) "No app is hidden. " else "") + "Hold an app and choose Hide App. It then shows neither on the Home Screen nor in the App Library, " +
-                            "in Search or to Siri. This only puts it out of sight: it can still notify you, and it is not locked."
+                            "in Search or to Siri, and its notifications stay out of SKUI. You find it in the Hidden folder at the end of the App Library, behind your fingerprint. Android's own " +
+                            "list of open apps and Samsung's notifications still show it."
                     )
                 }
 
@@ -631,7 +749,8 @@ internal fun SettingsScreen(
                         "Android lets no app switch Wi-Fi, Bluetooth, mobile data, the hotspot or airplane mode. Without this, SKUI opens the page they are on. With it, " +
                             "SKUI has Samsung's panel do it behind a still picture of the screen, so that you never see it. Turn it on under Accessibility, Installed apps, SKUI " +
                             "Quick Panel Buttons. Android then says that SKUI can read the screen, because it cannot be allowed less. SKUI looks only at the phone's own panels " +
-                            "and only when you tap such a control, and the picture is gone a second later. It is off unless you turn it on, and some banking apps refuse to open while it is on."
+                            "and only when you tap such a control, and the picture is gone a second later. It takes such a picture also when you pull Control Center down over an app, " +
+                            "to blur the app behind it, and for the status bar if you have that match your apps. No picture is ever stored or sent. It is off unless you turn it on, and some banking apps refuse to open while it is on."
                     )
                     GroupTitle(colors, "SCREEN RECORDING")
                     Group(colors) {
@@ -722,7 +841,26 @@ internal fun SettingsScreen(
                         Line(colors)
                         SwitchRow(colors, "Battery Percentage", prefs.batteryPercent) { LauncherState.update(prefs.copy(batteryPercent = it)) }
                     }
-                    Footer(colors, "The status bar is SKUI's own only on its Home Screen, its lock screen and its panels. Over other apps Samsung's stays.")
+                    Group(colors) {
+                        StepRow(colors, "In Other Apps", listOf("Samsung's", "SKUI, Black", "SKUI, Matched"), prefs.appBar) {
+                            LauncherState.update(prefs.copy(appBar = it, barTipDismissed = true))
+                        }
+                        if (prefs.appBar > 0 && !access.edge) {
+                            Line(colors)
+                            ChoiceRow(colors, "Needs SKUI Panels", false) { context.open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                        }
+                        if (prefs.appBar == 2 && !access.hands) {
+                            Line(colors)
+                            ChoiceRow(colors, "Needs SKUI Quick Panel Buttons", false) { context.open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                        }
+                    }
+                    Footer(
+                        colors,
+                        "Android draws the status bar in other apps and lets nobody take it away, so SKUI lays its own over it. Black needs nothing more. Matched takes the " +
+                            "app's own color: after each touch, and every few seconds, SKUI looks at a picture of the screen, reads the few lines right under the bar and drops it. " +
+                            "It is never stored or sent. A green or orange dot shows that an app uses the camera or the microphone, since Android's own mark is covered. " +
+                            "Full-screen apps have no bar, and keep only the island."
+                    )
                 }
 
                 SettingsPage.Notices -> {
@@ -759,13 +897,19 @@ internal fun SettingsScreen(
                         Line(colors)
                         ActionRow("Customize Lock Screens", colors.link) { Studio.open(context) }
                         Line(colors)
-                        SwitchRow(colors, "Show Previews When Locked", prefs.lockPreviews) {
-                            LauncherState.update(prefs.copy(lockPreviews = it))
+                        SwitchRow(colors, "Show Previews When Locked", prefs.lockPreviews) { on ->
+                            // More to be seen on a locked phone is its owner's choice.
+                            val next = { LauncherState.update(LauncherState.prefs.copy(lockPreviews = on)) }
+                            if (on) Guard.pass(context, Area.Settings, then = next) else next()
                         }
                         Line(colors)
                         SwitchRow(colors, "SKUI Panels in Every App", prefs.edgePanels) {
                             LauncherState.update(prefs.copy(edgePanels = it))
                         }
+                        Line(colors)
+                        SwitchRow(colors, "Keep Samsung’s Panel Closed", prefs.shutSamsung) { LauncherState.update(prefs.copy(shutSamsung = it)) }
+                        Line(colors)
+                        SwitchRow(colors, "SKUI Banners", prefs.banners) { LauncherState.update(prefs.copy(banners = it)) }
                         Line(colors)
                         StepRow(colors, "Display As", listOf("Stacks", "List"), if (prefs.noticeList) 1 else 0) { LauncherState.update(prefs.copy(noticeList = it == 1)) }
                     }
@@ -773,6 +917,11 @@ internal fun SettingsScreen(
                         colors,
                         "SKUI's lock screen covers Samsung's, which stays on underneath. Swipe up and Android asks for your " +
                             "fingerprint or PIN as usual. Hold it to customize it. With previews off, a locked phone shows only which app sent something."
+                    )
+                    Footer(
+                        colors,
+                        "Android gives no app a way to switch Samsung's pop-ups off, so SKUI's banners lie over them, and its panels take the place of Samsung's. Both need SKUI Panels and " +
+                            "SKUI Quick Panel Buttons in Accessibility. Calls and alarms stay Samsung's, so that you cannot miss one. Samsung's own panel is still there: add its button to Control Center."
                     )
                     Group(colors) { ActionRow("Preview Lock Screen", colors.link) { LockScreen.open(context) } }
                 }
@@ -971,7 +1120,10 @@ internal fun SettingsScreen(
                                 HeySiri.release(prefs)
                             }
                             Line(colors)
-                            SwitchRow(colors, "Allow Siri When Locked", prefs.siriLocked) { LauncherState.update(prefs.copy(siriLocked = it)) }
+                            SwitchRow(colors, "Allow Siri When Locked", prefs.siriLocked) { on ->
+                                val next = { LauncherState.update(LauncherState.prefs.copy(siriLocked = on)) }
+                                if (on) Guard.pass(context, Area.Settings, then = next) else next()
+                            }
                         }
                         if (voice) {
                             Line(colors)
@@ -1065,6 +1217,8 @@ internal fun SettingsScreen(
                     Group(colors) { ActionRow("App Info", colors.link) { context.openAppInfo() } }
                 }
 
+                SettingsPage.Security -> SecuritySettings(colors)
+
                 SettingsPage.Backup -> {
                     Group(colors) {
                         ActionRow("Save a Backup", colors.link, onBackup)
@@ -1073,8 +1227,9 @@ internal fun SettingsScreen(
                     }
                     Footer(
                         colors,
-                        "One file with your Home Screen, folders, Control Center and all settings, kept where you choose. It holds no notifications, no messages and nothing you " +
-                            "asked Siri. The wallpaper is not in it. On another phone, widgets of other apps have to be added again."
+                        "One file with your Home Screen, folders, Control Center and settings, kept where you choose and encrypted with a password of yours (AES-256). It holds no " +
+                            "notifications, no messages and nothing you asked Siri. The wallpaper is not in it. Nor is anything that protects the phone: a file can never switch off a " +
+                            "fingerprint check or let a locked phone show more. On another phone, widgets of other apps have to be added again."
                     )
                 }
             }
@@ -1084,7 +1239,7 @@ internal fun SettingsScreen(
 }
 
 @Composable
-private fun Group(colors: Palette, content: @Composable ColumnScope.() -> Unit) {
+internal fun Group(colors: Palette, content: @Composable ColumnScope.() -> Unit) {
     Column(
         modifier = Modifier.fillMaxWidth().clip(ContinuousShape(24.dp)).background(colors.group),
         content = content
@@ -1093,12 +1248,12 @@ private fun Group(colors: Palette, content: @Composable ColumnScope.() -> Unit) 
 }
 
 @Composable
-private fun GroupTitle(colors: Palette, text: String) {
+internal fun GroupTitle(colors: Palette, text: String) {
     Text(text, color = colors.secondary, fontSize = 13.sp, modifier = Modifier.padding(start = 16.dp, bottom = 6.dp))
 }
 
 @Composable
-private fun Footer(colors: Palette, text: String) {
+internal fun Footer(colors: Palette, text: String) {
     Text(
         text,
         color = colors.secondary,
@@ -1109,12 +1264,12 @@ private fun Footer(colors: Palette, text: String) {
 }
 
 @Composable
-private fun Line(colors: Palette) {
+internal fun Line(colors: Palette) {
     Box(Modifier.padding(start = 16.dp).fillMaxWidth().height(0.5.dp).background(colors.line))
 }
 
 @Composable
-private fun NavRow(colors: Palette, label: String, icon: ImageVector, tint: Color, value: String = "", onClick: () -> Unit) {
+internal fun NavRow(colors: Palette, label: String, icon: ImageVector, tint: Color, value: String = "", onClick: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1133,7 +1288,7 @@ private fun NavRow(colors: Palette, label: String, icon: ImageVector, tint: Colo
 }
 
 @Composable
-private fun ActionRow(label: String, color: Color, onClick: () -> Unit) {
+internal fun ActionRow(label: String, color: Color, onClick: () -> Unit) {
     Text(
         label,
         color = color,
@@ -1143,7 +1298,7 @@ private fun ActionRow(label: String, color: Color, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ChoiceRow(colors: Palette, label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun ChoiceRow(colors: Palette, label: String, selected: Boolean, onClick: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1158,7 +1313,7 @@ private fun ChoiceRow(colors: Palette, label: String, selected: Boolean, onClick
 }
 
 @Composable
-private fun SwitchRow(colors: Palette, label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(colors: Palette, label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically

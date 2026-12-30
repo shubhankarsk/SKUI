@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- No screen content. The only thing reported is that Bixby has opened, so the island can show Siri. -->
+<!-- No screen content. What is reported is that one of these has opened: Bixby, so that the island can show Siri, and a store or the installer, so that SKUI can ask for the
+     owner's fingerprint first. SKUI narrows the list to what is switched on, and adds Android's settings
+     only if they are to be guarded, too, and the system interface only while SKUI's panel is to take the place of Samsung's. -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeWindowStateChanged"
-    android:packageNames="com.samsung.android.bixby.agent,com.samsung.android.bixby.wakeup"
+    android:packageNames="com.samsung.android.bixby.agent,com.samsung.android.bixby.wakeup,com.android.vending,com.sec.android.app.samsungapps,com.google.android.packageinstaller,com.samsung.android.packageinstaller,com.android.packageinstaller"
     android:notificationTimeout="50"
     android:canRetrieveWindowContent="false"
     android:description="@string/edge_description"

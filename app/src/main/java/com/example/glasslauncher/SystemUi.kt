@@ -68,11 +68,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -94,7 +96,9 @@ fun Context.open(intent: Intent) {
 }
 
 /** Opens an app from anywhere, in whichever profile it lives. */
-internal fun Context.startApp(app: InstalledApp) {
+internal fun Context.startApp(app: InstalledApp) = Arrivals.open(this, app) { startAppNow(app) }
+
+private fun Context.startAppNow(app: InstalledApp) {
     LauncherState.noteLaunch(app.key)
     if (app.user != null) {
         runCatching {
@@ -137,13 +141,20 @@ internal data class Battery(val level: Int, val charging: Boolean, val known: Bo
 @Composable
 internal fun rememberBattery(): Battery {
     val context = LocalContext.current
-    var battery by remember { mutableStateOf(Battery(100, false, known = false)) }
+    fun read(intent: Intent): Battery {
+        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, 0)
+        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+        return Battery(level * 100 / scale, intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0)
+    }
+    // Android keeps the last word about it for whoever asks, so the first picture is right already.
+    var battery by remember {
+        val last = runCatching { context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }.getOrNull()
+        mutableStateOf(last?.let { read(it) } ?: Battery(100, false, known = false))
+    }
     DisposableEffect(Unit) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context, intent: Intent) {
-                val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, 0)
-                val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
-                battery = Battery(level * 100 / scale, intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0)
+                battery = read(intent)
             }
         }
         context.registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
@@ -170,6 +181,9 @@ internal data class Connectivity(
     /** The names of what is connected by Bluetooth. */
     val devices: List<String> = emptyList()
 )
+
+/** What was read last, so that a bar that has only just come does not begin without a signal. */
+private var lastKnown = Connectivity()
 
 /** [closely] also asks for what only Control Center shows. */
 private fun readConnectivity(context: Context, closely: Boolean): Connectivity {
@@ -207,10 +221,11 @@ private fun readConnectivity(context: Context, closely: Boolean): Connectivity {
 @Composable
 internal fun rememberConnectivity(everyMillis: Long, active: Boolean = true, closely: Boolean = false): Connectivity {
     val context = LocalContext.current
-    var state by remember { mutableStateOf(Connectivity()) }
+    var state by remember { mutableStateOf(lastKnown) }
     LaunchedEffect(everyMillis, active) {
         while (active) {
             state = withContext(Dispatchers.IO) { readConnectivity(context, closely) }
+            lastKnown = if (closely) state else state.copy(wifiName = lastKnown.wifiName, hotspot = lastKnown.hotspot, devices = lastKnown.devices)
             delay(everyMillis)
         }
     }
@@ -230,13 +245,13 @@ internal fun rememberNetworkName(): String {
 }
 
 @Composable
-internal fun SignalBars(bars: Int) {
+internal fun SignalBars(bars: Int, ink: Color = Color.White) {
     Canvas(Modifier.width(18.dp).height(12.dp).semantics { contentDescription = "Signal $bars of 4" }) {
         val bar = size.width / 5.5f
         repeat(4) { index ->
             val tall = size.height * (0.4f + 0.2f * index)
             drawRoundRect(
-                Color.White.copy(alpha = if (index < bars) 1f else 0.35f),
+                ink.copy(alpha = if (index < bars) 1f else 0.35f),
                 topLeft = Offset(index * bar * 1.5f, size.height - tall),
                 size = Size(bar, tall),
                 cornerRadius = CornerRadius(bar / 3f)
@@ -303,7 +318,11 @@ fun IosStatusBar(
     height: Dp, onNotifications: () -> Unit, onControls: () -> Unit, modifier: Modifier = Modifier,
     lead: StatusLead = StatusLead.Time, grabber: Boolean = false,
     /** The island is wider by a padlock, and what stands beside it gives way. */
-    wide: Boolean = false
+    wide: Boolean = false,
+    /** White, but black over a light app. */
+    ink: Color = Color.White,
+    /** Also marks the microphone and the camera being used, where Android's own mark cannot be seen. */
+    watched: Boolean = false
 ) {
     val aside by animateFloatAsState(if (wide) 8.5f else 0f, iosFloat(0.4f, 1f), label = "aside")
     val network = rememberNetworkName()
@@ -341,53 +360,64 @@ fun IosStatusBar(
             AnimatedContent(lead, transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(110)) }, label = "lead") { now ->
                 val shown = if (now == StatusLead.Time) time else network
                 Text(
-                    shown, color = Color.White, fontSize = ptText(if (now == StatusLead.Time) 17f else 15f),
+                    shown, color = ink, fontSize = ptText(if (now == StatusLead.Time) 17f else 15f),
                     fontWeight = FontWeight.SemiBold, maxLines = 1
                 )
             }
         }
         Spacer(Modifier.weight(1f))
+        if (watched) {
+            WatchDot()
+            Spacer(Modifier.width(6.dp))
+        }
         // Beside an island at work iOS leaves out the signal, and beside a wide one only the battery still fits.
         val roomy = IslandRoom.taken < 2
         if (roomy && connection.airplane) {
-            Icon(Icons.Rounded.AirplanemodeActive, "Airplane mode", Modifier.size(17.dp), Color.White)
+            Icon(Icons.Rounded.AirplanemodeActive, "Airplane mode", Modifier.size(17.dp), ink)
         } else if (IslandRoom.taken == 0) {
-            SignalBars(connection.bars)
+            SignalBars(connection.bars, ink)
         }
         if (roomy && connection.wifi) {
             Spacer(Modifier.width(5.dp))
-            Icon(Icons.Rounded.Wifi, "Wi-Fi", Modifier.size(18.dp), Color.White)
+            Icon(Icons.Rounded.Wifi, "Wi-Fi", Modifier.size(18.dp), ink)
         }
         Spacer(Modifier.width(6.dp))
         Box(contentAlignment = Alignment.Center) {
             Canvas(Modifier.width(28.dp).height(13.dp)) {
                 val body = size.width - 3.dp.toPx()
                 val corner = CornerRadius(4.dp.toPx())
-                drawRoundRect(Color.White.copy(alpha = 0.4f), size = Size(body, size.height), cornerRadius = corner)
+                drawRoundRect(ink.copy(alpha = 0.4f), size = Size(body, size.height), cornerRadius = corner)
+                // The full part ends in a straight edge, however little it is.
+                clipRect(right = body * battery.level / 100f) {
+                    drawRoundRect(
+                        when {
+                            battery.charging -> Green
+                            battery.level <= 20 -> Color(0xFFFF453A)
+                            else -> ink
+                        },
+                        size = Size(body, size.height), cornerRadius = corner
+                    )
+                }
                 drawRoundRect(
-                    when {
-                        battery.charging -> Green
-                        battery.level <= 20 -> Color(0xFFFF453A)
-                        else -> Color.White
-                    },
-                    size = Size(body * battery.level / 100f, size.height),
-                    cornerRadius = corner
-                )
-                drawRoundRect(
-                    Color.White.copy(alpha = 0.5f),
+                    ink.copy(alpha = 0.5f),
                     topLeft = Offset(body + 1.dp.toPx(), size.height * 0.33f),
                     size = Size(2.dp.toPx(), size.height * 0.34f),
                     cornerRadius = CornerRadius(1.dp.toPx())
                 )
             }
-            if (LauncherState.prefs.batteryPercent) Text(
-                "${battery.level}",
-                color = if (battery.level > 50 && !battery.charging) Color.Black else Color.White,
-                fontSize = 10.sp,
-                lineHeight = 10.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(end = 3.dp)
-            )
+            if (LauncherState.prefs.batteryPercent) {
+                // Over the full part the digits take the other colour, so that none of them disappears in it.
+                val full = if (battery.charging || battery.level <= 20) Color.White else if (ink.red > 0.5f) Color.Black else Color.White
+                listOf(false to ink, true to full).forEach { (inside, colour) ->
+                    Box(
+                        Modifier.width(28.dp).height(13.dp).drawWithContent {
+                            val edge = (size.width - 3.dp.toPx()) * battery.level / 100f
+                            clipRect(left = if (inside) 0f else edge, right = if (inside) edge else size.width) { this@drawWithContent.drawContent() }
+                        }.padding(end = 3.dp),
+                        contentAlignment = Alignment.Center
+                    ) { Text("${battery.level}", color = colour, fontSize = 10.sp, lineHeight = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+                }
+            }
         }
     }
 }

@@ -122,6 +122,7 @@ internal class Microphone(@Volatile private var each: (ShortArray) -> Unit, priv
         }.getOrNull() ?: return false
         val runs = made.state == AudioRecord.STATE_INITIALIZED && runCatching { made.startRecording() }.isSuccess &&
             made.recordingState == AudioRecord.RECORDSTATE_RECORDING
+        if (runs) Trace.note(Trace.Kind.Microphone, "Hey Siri")
         if (!runs) {
             made.release()
             return false

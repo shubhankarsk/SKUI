@@ -137,8 +137,8 @@ fun SiriStage(host: SiriFace, live: GraphicsLayer?, islandTop: Dp) {
         Holds.Nothing -> Pose.Gone
         Holds.Talk -> if (screen > 0f) Pose.Full(screen / unit) else null
         Holds.Dots -> Pose.Thinking
-        // Its lower half is glass.
-        Holds.Field -> if (fieldTall > 0f) Pose.Card(fieldTall / unit, minOf(fieldTall / unit * 0.5f, 62f)) else null
+        // Its foot is glass. On an iPhone that is the lower half, but icons bent in it look like scraps, so here it is only the rim.
+        Holds.Field -> if (fieldTall > 0f) Pose.Card(fieldTall / unit, minOf(fieldTall / unit * 0.24f, 26f)) else null
         Holds.Card -> if (cardTall > 0f) (cardTall / unit).let { Pose.Card(it, minOf(it * 0.4f, 90f), host.phase == SiriPhase.Listening) } else null
         Holds.Voice -> Pose.Drop
     }

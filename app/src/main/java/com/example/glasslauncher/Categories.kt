@@ -7,7 +7,7 @@ private val byName = listOf(
         "dominos|jfl|pizza|food|grocer|bigbasket|meesho|lenskart|ebay",
     "Travel" to "uber|\\bola\\b|rapido|irctc|railone|railway|indigo|goindigo|airline|flight|makemytrip|agoda|booking|airbnb|" +
         "\\.maps|earth|travel|whereismytrain|metro",
-    "Productivity & Finance" to "bank|\\bpay|pay\\b|paytm|phonepe|payzapp|paisa|wallet|kuvera|zerodha|groww|invest|" +
+    "Productivity & Finance" to "chatgpt|openai|anthropic|\\bclaude\\b|\\bgemini\\b|apps\\.bard|copilot|perplexity|\\bgrok\\b|deepseek|mistral|bank|\\bpay|pay\\b|paytm|phonepe|payzapp|paisa|wallet|kuvera|zerodha|groww|invest|" +
         "mutual|finance|hdfc|\\bsbi|icici|cards|docs|sheets|excel|\\bword\\b|powerpoint|office|\\bnotes?\\b|\\bkeep|calendar|onedrive|" +
         "drive|outlook|gmail|email|\\bgm\\b|teams|slack|linkedin|naukri|notebook|reminder|acrobat|adobe\\.reader|scanner",
     "Social" to "whatsapp|telegram|instagram|facebook|messeng|discord|reddit|twitter|snapchat|signal|messaging|dialer|" +

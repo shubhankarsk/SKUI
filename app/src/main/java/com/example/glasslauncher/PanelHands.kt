@@ -1,9 +1,12 @@
 package com.example.glasslauncher
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.os.Build
 import android.provider.Settings
 import android.view.Display
@@ -11,6 +14,7 @@ import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.ImageView
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -20,6 +24,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -132,6 +137,63 @@ internal fun netSwitchIn(roots: List<AccessibilityNodeInfo>, wifi: Boolean, name
         }
     }
     return found
+}
+
+/** Whether a window of the system interface at that [place] is its panel, on a screen that is [tall] pixels high. */
+internal fun isShade(place: Rect, tall: Int): Boolean = place.height() > tall * 0.55f && place.top < tall * 0.2f
+
+private val panelParts = Regex("notification_(panel|stack|shade)|quick_(qs|settings|panel)|qs_(frame|panel|container|root)|shade_|noti_")
+private val otherParts = Regex("biometric|fingerprint|global_action|power|volume|screenshot|bouncer|credential|recents|dialog", RegexOption.IGNORE_CASE)
+
+/** Whether a large window of the system interface with that [title] and with parts of those [names] is Samsung's panel, and nothing else. When in doubt it is not. */
+internal fun isPanel(title: String, names: List<String>): Boolean {
+    if (otherParts.containsMatchIn(title)) return false
+    if (names.count { panelParts.containsMatchIn(it) } == 0) {
+        val told = title.lowercase().replace(" ", "")
+        return names.none { otherParts.containsMatchIn(it) } && ("notificationshade" in told || "quicksettings" in told || "quickpanel" in told || "notificationpanel" in told)
+    }
+    return names.none { "biometric" in it || "global_action" in it || "credential" in it }
+}
+
+/** Whether it is a notification that has popped up, and not the bar with the clock, which is there all the time. */
+internal fun isPopUp(place: Rect, wide: Int, tall: Int, density: Float): Boolean =
+    place.width() > wide * 0.5f && place.top < 90 * density && place.bottom > 66 * density && place.height() < tall * 0.5f
+
+/** Android's Internet window among the windows of the system interface: it has a switch of its own for Wi-Fi or mobile data and a button to be done. */
+internal fun internetIn(roots: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? = roots.firstOrNull { root ->
+    var switch = false
+    var sign = false
+    walk(root) { node ->
+        val place = node.viewIdResourceName.orEmpty().substringAfter('/')
+        if (isSwitch(node)) switch = true
+        if (place.startsWith("internet_") || place == "wifi_toggle" || place == "mobile_toggle" || place == "done_button" || node.text?.toString() == "Internet") sign = true
+    }
+    // The panel itself also has buttons that are switches, but nothing to be done with.
+    switch && sign && doneIn(root) != null
+}
+
+/** The button that shuts such a window. */
+internal fun doneIn(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+    var found: AccessibilityNodeInfo? = null
+    walk(root) { node ->
+        val place = node.viewIdResourceName.orEmpty().substringAfter('/')
+        if (place == "done_button" || (found == null && node.text?.toString().equals("Done", ignoreCase = true))) found = button(node)?.first ?: found
+    }
+    return found
+}
+
+/** The button that agrees, in a question of the system interface that has no switches in it. */
+internal fun yesIn(roots: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? {
+    roots.forEach { root ->
+        var yes: AccessibilityNodeInfo? = null
+        var plain = true
+        walk(root) { node ->
+            if (isSwitch(node)) plain = false
+            if (node.viewIdResourceName == "android:id/button1" && node.isClickable) yes = node
+        }
+        if (plain && yes != null) return yes
+    }
+    return null
 }
 
 /** The main switch at the top of a page of the phone's settings: the first one that is no part of a list row with another name. */
@@ -265,24 +327,52 @@ class PanelHands : AccessibilityService() {
 
     private var curtain: View? = null
 
-    /** A picture of the screen as it is, if this phone gives one. */
-    private suspend fun shoot(): Bitmap? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
-        val shot = CompletableDeferred<Bitmap?>()
-        runCatching {
-            takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
-                override fun onSuccess(screenshot: ScreenshotResult) {
-                    val buffer = screenshot.hardwareBuffer
-                    shot.complete(runCatching { Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace) }.getOrNull())
-                    buffer.close()
-                }
+    /** Whether a control is being pressed out of sight right now. */
+    internal val busy: Boolean get() = job?.isActive == true
 
-                override fun onFailure(errorCode: Int) {
-                    shot.complete(null)
+    /** For Control Center and the status bar over other apps: what is on the screen, to be looked at in memory and dropped. */
+    internal suspend fun picture(): Bitmap? = if (busy) null else shoot()
+
+    /** The same of nothing but the app in front, without what SKUI has laid over it already. */
+    internal suspend fun appPicture(): Bitmap? {
+        if (busy || Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return null
+        val app = withContext(Dispatchers.Default) {
+            runCatching { windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.let { all -> all.firstOrNull { it.isActive } ?: all.maxByOrNull { it.layer } }?.id }.getOrNull()
+        } ?: return null
+        return shoot(app)
+    }
+
+    /** A picture of the screen as it is, if this phone gives one. Android gives only a few in a second, so a second one may have to wait. */
+    private suspend fun shoot(window: Int? = null): Bitmap? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        Trace.note(Trace.Kind.Screen)
+        repeat(4) {
+            val shot = CompletableDeferred<Bitmap?>()
+            var early = false
+            runCatching {
+                val told = object : TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: ScreenshotResult) {
+                        val buffer = screenshot.hardwareBuffer
+                        val picture = runCatching { Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace) }.getOrNull()
+                        buffer.close()
+                        // Nobody waits for it any more.
+                        if (!shot.complete(picture)) picture?.recycle()
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        early = errorCode == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT
+                        shot.complete(null)
+                    }
                 }
-            })
-        }.onFailure { shot.complete(null) }
-        return withTimeoutOrNull(700L) { shot.await() }
+                if (window != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) takeScreenshotOfWindow(window, mainExecutor, told)
+                else takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, told)
+            }.onFailure { shot.complete(null) }
+            val picture = withTimeoutOrNull(700L) { shot.await() }
+            if (picture == null) shot.cancel()
+            if (picture != null || !early) return picture
+            delay(130L)
+        }
+        return null
     }
 
     /** Lays such a picture over everything. False when there is none. */
@@ -320,7 +410,11 @@ class PanelHands : AccessibilityService() {
     private fun unseen(leave: () -> Unit, what: suspend () -> Unit) {
         // One thing at a time. The picture is in the way of any second tap anyway.
         if (job?.isActive == true) return
+        Trace.note(Trace.Kind.Panel)
         job = scope.launch {
+            // The button that was touched shows what is wanted of it, and the picture should have that, too.
+            delay(50L)
+            EdgeService.running?.standAside(true)
             // Without a picture SKUI's own panel has to be out of the way, because it lies above Samsung's.
             if (!cover()) {
                 leave()
@@ -329,8 +423,63 @@ class PanelHands : AccessibilityService() {
             try {
                 withTimeoutOrNull(6500L) { what() }
             } finally {
+                // Also when time has run out in the middle of it.
+                withContext(NonCancellable) { withTimeoutOrNull(2000L) { tidyUp() } }
+                EdgeService.running?.standAside(false)
                 uncover()
             }
+        }
+    }
+
+    /**
+     * Samsung's own windows that lie over the screen right now. Only where they are is asked, not what is in them. Android names a window by the part of it
+     * that can be touched, so a panel that is shut has none.
+     */
+    private fun samsungs(): List<Pair<Rect, AccessibilityWindowInfo>> = runCatching {
+        windows.filter { it.type == AccessibilityWindowInfo.TYPE_SYSTEM && it.root?.packageName?.toString() == SYSTEM }.map { one -> Rect().also { one.getBoundsInScreen(it) } to one }
+    }.getOrDefault(emptyList())
+
+    /**
+     * Whether Samsung's panel with its buttons or notifications covers the screen. The question for a fingerprint, the power menu and others are as large and
+     * come from the system interface, too, and must never be taken for it.
+     */
+    internal suspend fun shadeOpen(): Boolean = withContext(Dispatchers.Default) {
+        samsungs().any { (place, window) -> isShade(place, resources.displayMetrics.heightPixels) && isPanel(window.title?.toString().orEmpty(), namesOf(window.root)) }
+    }
+
+    /** The names of the parts of a window, as far as its upper levels go. */
+    private fun namesOf(root: AccessibilityNodeInfo?): List<String> {
+        val names = ArrayList<String>()
+        var level = listOfNotNull(root)
+        var left = 90
+        while (level.isNotEmpty() && left > 0) {
+            level.forEach { node -> node.viewIdResourceName?.let { names.add(it.substringAfter('/')) } }
+            left -= level.size
+            level = level.take(24).flatMap { node -> (0 until node.childCount.coerceAtMost(12)).mapNotNull { node.getChild(it) } }
+        }
+        return names
+    }
+
+    /** Where Samsung shows a notification that has just come, or null. */
+    internal suspend fun popUp(): Rect? = withContext(Dispatchers.Default) {
+        samsungs().map { it.first }.firstOrNull { isPopUp(it, resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels, resources.displayMetrics.density) }
+    }
+
+    /** Sends that notification back up, the way a finger would. It stays in the list. Whatever lies over it has to let touches through by then. */
+    internal fun flick(place: Rect) {
+        val way = Path().apply {
+            moveTo(place.exactCenterX(), place.exactCenterY())
+            lineTo(place.exactCenterX(), 2f)
+        }
+        runCatching { dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(way, 0L, 70L)).build(), null, null) }
+    }
+
+    /** Leaves nothing of Android's standing that was opened for this. */
+    private suspend fun tidyUp() {
+        finishInternet()
+        if (shadeOpen()) {
+            shut()
+            delay(240L)
         }
     }
 
@@ -379,11 +528,16 @@ class PanelHands : AccessibilityService() {
             delay(330L)
             button = withContext(Dispatchers.Default) { tileIn(roots(), all) }
         }
-        val pressed = button?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+        var pressed = button?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
         if (!pressed) seen += "Looked for $all in Samsung's panel, ${pages + 1} pages. Found: " + met.joinToString().ifEmpty { "nothing at all" }
         if (pressed) delay(220L)
         shut()
         delay(380L)
+        // Some buttons do not switch anything but open Android's Internet window, and what was wanted is a switch in there.
+        if (pressed && (id == "data" || id == "wifi") && internetOpen()) {
+            pressed = flip(id == "wifi", listOf("Wi-Fi", "WLAN") + ownNames("wifi"), 400L)
+            finishInternet()
+        }
         done(pressed)
     }
 
@@ -395,17 +549,48 @@ class PanelHands : AccessibilityService() {
         val names = listOf("Wi-Fi", "WLAN") + ownNames("wifi")
         val window = Intent(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Settings.Panel.ACTION_INTERNET_CONNECTIVITY else Settings.ACTION_WIFI_SETTINGS)
         val opened = runCatching { startActivity(window.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
-        val target = if (!opened) null else await(if (network == null) 1800L else 3200L) {
-            if (network == null) netSwitchIn(roots(pages = true), wifi, names) else network(network)
+        if (network == null) {
+            val switched = opened && flip(wifi, names, 1800L)
+            if (!switched) seen += "\nIn the Internet window: " + if (!opened) "it did not open" else withContext(Dispatchers.Default) { switches(roots(pages = true)) }
+            if (opened && !finishInternet()) performGlobalAction(GLOBAL_ACTION_BACK)
+            delay(160L)
+            done(switched)
+            return@unseen
         }
+        val target = if (!opened) null else await(3200L) { network(network) }
         val pressed = target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
-        if (!pressed && network == null) seen += "\nIn the Internet window: " + if (!opened) "it did not open" else withContext(Dispatchers.Default) { switches(roots(pages = true)) }
-        delay(if (network == null) 260L else 700L)
+        delay(700L)
         // Joining may have opened a window of another app that asks for the password. Going back would shut that one.
-        val ours = roots(pages = true).any { root -> words(root).contains("Internet") || network(network.orEmpty()) != null }
-        if (opened && (network == null || ours)) performGlobalAction(GLOBAL_ACTION_BACK)
+        val ours = roots(pages = true).any { root -> words(root).contains("Internet") || network(network) != null }
+        // Only the owner can type a password, so SKUI's panel makes room for that.
+        if (opened && ours) performGlobalAction(GLOBAL_ACTION_BACK) else if (opened && pressed) leave()
         delay(320L)
         done(pressed)
+    }
+
+    /** Presses the switch for Wi-Fi or mobile data in Android's Internet window, and says yes if Android asks whether that is really meant. */
+    private suspend fun flip(wifi: Boolean, names: List<String>, wait: Long): Boolean {
+        val target = await(wait) { netSwitchIn(roots(pages = true), wifi, names) } ?: return false
+        if (!target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return false
+        // "Turn off mobile data?" comes up the first time, in a small window of its own.
+        if (!wifi) await(560L) { yesIn(roots()) }?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        delay(180L)
+        return true
+    }
+
+    private fun internetOpen(): Boolean = internetIn(roots()) != null
+
+    /** Shuts the Internet window, by its own button or by going back. False if none of its kind was there. */
+    private suspend fun finishInternet(): Boolean {
+        var met = false
+        repeat(5) { turn ->
+            val window = withContext(Dispatchers.Default) { internetIn(roots()) } ?: return met
+            met = true
+            val done = if (turn < 2) doneIn(window) else null
+            if (done?.performAction(AccessibilityNodeInfo.ACTION_CLICK) != true) performGlobalAction(GLOBAL_ACTION_BACK)
+            delay(240L)
+        }
+        return met
     }
 
     /** The last way: the main switch on the phone's own settings page that [page] opens, for a control called one of [names]. */

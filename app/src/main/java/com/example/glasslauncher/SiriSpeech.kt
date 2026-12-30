@@ -133,6 +133,7 @@ internal class Ear(
         runCatching {
             made.setRecognitionListener(this)
             made.startListening(ask)
+            Trace.note(Trace.Kind.Microphone, "Siri")
         }.onFailure { return next(Deaf.Trouble) }
         watch(9000L)
     }

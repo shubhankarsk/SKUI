@@ -1293,7 +1293,7 @@ internal fun rememberControls(visible: Boolean, onClose: () -> Unit, onDetail: (
         visible = visible,
         vibrating = vibrating,
         on = { id ->
-            when (id) {
+            PhoneControls.pending[id] ?: when (id) {
                 "airplane" -> connection.airplane
                 "wifi" -> connection.wifiOn
                 "bluetooth" -> connection.bluetooth
@@ -1382,7 +1382,7 @@ internal fun rememberControls(visible: Boolean, onClose: () -> Unit, onDetail: (
             }
         },
         said = { id ->
-            when (id) {
+            PhoneControls.pending[id]?.let { if (it) "Turning On…" else "Turning Off…" } ?: when (id) {
                 "timeout" -> staysOn
                 "record" -> if (ScreenRecorder.on) "Recording" else "Off"
                 "wifi" -> if (connection.wifiOn) connection.wifiName.ifEmpty { if (connection.wifi) "Connected" else "Not Connected" } else "Off"

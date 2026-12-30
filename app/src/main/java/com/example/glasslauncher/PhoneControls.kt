@@ -9,14 +9,19 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.location.LocationManager
 import android.media.AudioManager
 import android.net.Uri
+import android.net.wifi.WifiManager
+import android.nfc.NfcAdapter
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.AlarmClock
 import android.provider.MediaStore
 import android.provider.Settings
+import android.telephony.TelephonyManager
 import android.widget.Toast
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessibilityNew
@@ -77,6 +82,7 @@ import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -204,10 +210,40 @@ internal object PhoneControls {
 
     var note by mutableStateOf<Note?>(null)
 
+    /** What has been asked for and has not happened yet. The buttons show it at once, as Samsung's panel takes a second or two. */
+    val pending = mutableStateMapOf<String, Boolean>()
+
+    private fun wish(id: String, on: Boolean) {
+        pending[id] = on
+        // Whatever became of it, after this time the phone's own word counts again.
+        val mine = ++wishes
+        lastWish[id] = mine
+        main.postDelayed({ if (lastWish[id] == mine) pending.remove(id) }, 12_000L)
+    }
+
+    private var wishes = 0
+    private val lastWish = HashMap<String, Int>()
+
+    /** Whether the phone itself says that [id] is on, or null for what it does not tell. */
+    private fun real(context: Context, id: String): Boolean? = runCatching {
+        when (id) {
+            "wifi" -> context.applicationContext.getSystemService(WifiManager::class.java).isWifiEnabled
+            "data" -> context.getSystemService(TelephonyManager::class.java).isDataEnabled
+            "bluetooth" -> Settings.Global.getInt(context.contentResolver, "bluetooth_on", 0) != 0
+            "airplane" -> Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) != 0
+            "nfc" -> NfcAdapter.getDefaultAdapter(context)?.isEnabled
+            "location" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) context.getSystemService(LocationManager::class.java).isLocationEnabled else null
+            "saver" -> context.getSystemService(PowerManager::class.java).isPowerSaveMode
+            "hotspot" -> hotspotOn(context)
+            else -> null
+        }
+    }.getOrNull()
+
     /** SKUI's hand in Samsung's panel, if its owner has let it in there. */
     private val hands: PanelHands? get() = PanelHands.running?.takeIf { LauncherState.prefs.panelButtons }
 
     private fun missing(id: String) {
+        pending.remove(id)
         val name = kindOf(id)?.label ?: "this"
         note = Note(
             if (id in mains) "SKUI could not find the $name switch anywhere on this phone." else "SKUI found no $name button in Samsung’s panel. If it is not there, add it once.", id
@@ -217,25 +253,41 @@ internal object PhoneControls {
     /** Controls that have a page of the phone's settings with one main switch on it, which is the last way to them. */
     private val mains = mapOf("wifi" to Settings.ACTION_WIFI_SETTINGS, "bluetooth" to Settings.ACTION_BLUETOOTH_SETTINGS, "location" to Settings.ACTION_LOCATION_SOURCE_SETTINGS)
 
-    /** The way that last led to a control, which is the one to begin with the next time. */
-    private val known = HashMap<String, Int>()
-
     /** Presses Samsung's button for [id], or its switch in Android's Internet window or on its settings page, all of it unseen. */
-    private fun pressed(id: String, tiles: List<String>, by: PanelHands, leave: () -> Unit) {
+    private fun pressed(context: Context, id: String, tiles: List<String>, by: PanelHands, leave: () -> Unit) {
+        if (by.busy) return
+        val before = real(context, id)
+        if (before != null) wish(id, !before)
         val ways = ArrayList<((Boolean) -> Unit) -> Unit>()
         ways += { done -> by.press(id, tiles, leave, done) }
         if (id == "wifi" || id == "data") ways += { done -> by.net(id == "wifi", null, leave, done) }
         mains[id]?.let { page -> ways += { done -> by.main(id, tiles, Intent(page), leave, done) } }
-        val order = ways.indices.sortedBy { if (it == known[id]) -1 else it }
+        // Android's own window comes first for these two: it is the same on every phone, and no pages have to be leafed through.
+        val first = LauncherState.store.wayTo(id).takeIf { it >= 0 } ?: if (id == "wifi" || id == "data") 1 else 0
+        val order = ways.indices.sortedBy { if (it == first) -1 else it }
         fun next(at: Int) {
             val way = order.getOrNull(at) ?: return missing(id)
             ways[way] { worked ->
-                // One way has to be over before the next begins.
-                if (worked) known[id] = way else main.postDelayed({ next(at + 1) }, 60L)
+                // One way has to be over before the next begins. A button may also have been there and done nothing, which only the phone can tell.
+                if (!worked) main.postDelayed({ next(at + 1) }, 60L) else happened(context, id, before, 0) { yes ->
+                    if (yes) {
+                        LauncherState.store.setWayTo(id, way)
+                        pending.remove(id)
+                    } else {
+                        next(at + 1)
+                    }
+                }
             }
         }
         PanelHands.seen = ""
         next(0)
+    }
+
+    /** Waits up to three seconds for the phone to say that [id] is no longer as it was [before]. */
+    private fun happened(context: Context, id: String, before: Boolean?, waited: Int, then: (Boolean) -> Unit) {
+        val now = real(context, id)
+        if (before == null || now == null || now != before) then(true) else if (waited >= 3000) then(false)
+        else main.postDelayed({ happened(context, id, before, waited + 150, then) }, 150L)
     }
 
     /** Joins a Wi-Fi network. Android lets only its own window do that, so SKUI taps the name there. */
@@ -310,7 +362,10 @@ internal object PhoneControls {
             "lock" -> service(context, AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN, 200L, leave)
             "power" -> service(context, AccessibilityService.GLOBAL_ACTION_POWER_DIALOG, 200L, leave)
             "recents" -> service(context, AccessibilityService.GLOBAL_ACTION_RECENTS, 250L, leave)
-            "samsung" -> service(context, AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS, 250L, leave)
+            "samsung" -> {
+                EdgeService.running?.letSamsung()
+                service(context, AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS, 250L, leave)
+            }
             "focus" -> focus(context, !on)
             "dark" -> dark(context, !on, leave)
             "mute" -> runCatching { audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, 0) }
@@ -321,7 +376,7 @@ internal object PhoneControls {
                 val kind = kindOf(id) ?: return
                 val by = hands
                 if (kind.tiles.isNotEmpty() && by != null) {
-                    pressed(id, kind.tiles, by, leave)
+                    pressed(context, id, kind.tiles, by, leave)
                     return
                 }
                 leave()
@@ -339,6 +394,7 @@ internal object PhoneControls {
             return
         }
         leave()
+        if (action == AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT) IslandRoom.stepOut()
         main.postDelayed({ runCatching { panels.performGlobalAction(action) } }, wait)
     }
 
@@ -365,7 +421,7 @@ internal object PhoneControls {
         main.postDelayed({
             if (isDark(context) != on) {
                 val by = hands
-                if (by != null) pressed("dark", kindOf("dark")!!.tiles, by, leave) else {
+                if (by != null) pressed(context, "dark", kindOf("dark")!!.tiles, by, leave) else {
                     leave()
                     page(context, "dark")
                 }

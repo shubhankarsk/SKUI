@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -55,6 +56,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -289,7 +291,7 @@ fun AppCard(app: InstalledApp, wide: Boolean, enabled: Boolean, onOpen: () -> Un
     val notices = PhoneFeed.notices.filter { it.owner == ownerOf(app.key) }
     val latest = notices.firstOrNull()
     val shortcuts = remember(app.key, wide) { if (wide) shortcutsFor(context, app) else emptyList() }
-    GlassCard(26, Modifier.fillMaxSize()) {
+    GlassCard(26, Modifier.fillMaxSize(), frost = true) {
         // Keeps white text readable over a bright photo.
         Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.22f)))
         Row(Modifier.fillMaxSize().clickable(enabled = enabled, onClick = onOpen).padding(14.dp)) {
@@ -436,6 +438,7 @@ fun WidgetGallery(
 private fun OfferCard(offer: WidgetOffer, app: InstalledApp?, onAdd: (WidgetOffer, Pair<Int, Int>) -> Unit) {
     val context = LocalContext.current
     var preview by remember(offer) { mutableStateOf<ImageBitmap?>(null) }
+    var pick by remember(offer) { mutableStateOf(offer.sizes.firstOrNull { it == 4 to 2 } ?: offer.sizes.firstOrNull() ?: (2 to 2)) }
     LaunchedEffect(offer) {
         preview = offer.info?.let { withContext(Dispatchers.IO) { Widgets.preview(context, it) } }
     }
@@ -444,9 +447,17 @@ private fun OfferCard(offer: WidgetOffer, app: InstalledApp?, onAdd: (WidgetOffe
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (offer.own != null) {
-            // The widget itself, with what it knows right now.
-            val sample = remember(offer) { offer.own.entry(4 to 2) }
-            Box(Modifier.fillMaxWidth().height(150.dp)) { OwnCard(sample, enabled = false) }
+            // The widget itself, with what it knows right now, in the size that is chosen below.
+            val sample = remember(offer, pick) { offer.own.entry(pick) }
+            val tall = if (pick.second > 4) 540.dp else if (pick.second > 2) 354.dp else 158.dp
+            // The largest ones are shown smaller, so that the button stays in view.
+            val scale = if (pick.second > 4) 0.62f else if (pick.second > 2) 0.8f else 0.94f
+            Box(Modifier.fillMaxWidth().height(tall * scale), contentAlignment = Alignment.Center) {
+                Box(Modifier.requiredSize(if (pick.first > 2) 338.dp else 158.dp, tall).graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }) { OwnCard(sample, enabled = false) }
+            }
         } else Box(Modifier.fillMaxWidth().height(132.dp), contentAlignment = Alignment.Center) {
             val picture = preview
             if (picture != null) {
@@ -459,7 +470,20 @@ private fun OfferCard(offer: WidgetOffer, app: InstalledApp?, onAdd: (WidgetOffe
         if (offer.words.isNotBlank()) {
             Text(offer.words, color = Color.White.copy(alpha = 0.6f), fontSize = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (offer.own != null) {
+            Row(Modifier.fillMaxWidth().clip(CircleShape).background(Color.White.copy(alpha = 0.1f)).padding(3.dp)) {
+                offer.sizes.forEach { size ->
+                    Text(
+                        sizeName(size), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f).clip(CircleShape).background(if (size == pick) Color.White.copy(alpha = 0.24f) else Color.Transparent).clickable { pick = size }.padding(vertical = 8.dp)
+                    )
+                }
+            }
+            Text(
+                "Add Widget", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().clip(CircleShape).background(Color(0xFF0A84FF)).clickable { onAdd(offer, pick) }.padding(vertical = 12.dp)
+            )
+        } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             offer.sizes.forEach { size ->
                 Text(
                     "+ " + sizeName(size), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,

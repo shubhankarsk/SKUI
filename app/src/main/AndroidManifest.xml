@@ -31,6 +31,10 @@
     <uses-permission android:name="android.permission.READ_SYNC_SETTINGS" />
     <uses-permission android:name="android.permission.WRITE_SYNC_SETTINGS" />
 
+    <!-- The owner's fingerprint, and keeping other apps' windows off the pages that ask for it. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
+
     <!-- Focus as a switch, and the screen recorder. -->
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -59,6 +63,8 @@
         </intent>
         <!-- What the phone itself calls the buttons of its panel. -->
         <package android:name="com.android.systemui" />
+        <package android:name="com.android.vending" />
+        <package android:name="com.sec.android.app.samsungapps" />
         <package android:name="com.samsung.android.bixby.agent" />
         <package android:name="com.google.android.tts" />
         <package android:name="com.whatsapp" />
@@ -87,11 +93,16 @@
     </queries>
 
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/no_copies"
+        android:fullBackupContent="false"
+        android:networkSecurityConfig="@xml/network"
+        android:usesCleartextTraffic="false"
         android:icon="@mipmap/ic_launcher"
         android:label="SKUI"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.DeviceDefault.Wallpaper.NoTitleBar">
+        android:theme="@android:style/Theme.DeviceDefault.Wallpaper.NoTitleBar"
+        tools:targetApi="s">
 
         <activity
             android:name=".MainActivity"
@@ -165,6 +176,17 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+
+        <!-- Stands in front of stores, the installer and, if wanted, Android's settings until the owner's fingerprint has opened them. -->
+        <activity
+            android:name=".GuardActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|fontScale"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:resizeableActivity="false"
+            android:taskAffinity="com.example.glasslauncher.guard"
+            android:theme="@style/Clear" />
 
         <service
             android:name=".SkuiNotificationService"

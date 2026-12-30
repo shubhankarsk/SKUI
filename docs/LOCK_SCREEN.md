@@ -46,3 +46,7 @@ There was no phone and no Android emulator. Instead, the real source code ran on
 - The subject finder agrees with the original network to 0.001 to 0.004 on average on four photos.
 
 The stand-in does not have Android's shaders, keyguard, photo picker or keyboard, so those parts have only been read through.
+
+## The clock (0.24)
+
+The digits were a flat, milky fill with the same thin line all around, and the hole of a 4 was filled in by mistake. Now they are glass with thickness. The photo is a little larger behind the flat of a digit and more and more so toward its rim. Each piece of an edge is lit by how it faces a lamp above and to the left, with light shining through at the far side. Corners are a little round. Notifications and the player are frosted, so that their words can be read over any photo.

@@ -1,0 +1,59 @@
+# Security (0.24)
+
+What SKUI checks, what it keeps to itself, and what no launcher can prevent. Everything here ran on a test bench with the real source, not on a phone.
+
+## When it asks for the fingerprint
+
+| What | From the start | How |
+|---|---|---|
+| Installing apps: Google Play, the Galaxy Store, Android's installer | on | From Home, Siri, the App Library and shortcuts SKUI asks before the store opens. Reached any other way, for example through a link, a page of SKUI's covers it until the owner is recognised. Needs SKUI Panels |
+| An app that arrived without the finger: from a computer, a website, another store | on | It stands on Home with a padlock and opens only once the owner has agreed. Works without SKUI Panels |
+| The Hidden folder, hiding an app and showing it again | on | As iOS does with Face ID. Hidden apps are also left out of search, Siri, suggestions and SKUI's notifications |
+| Whatever weakens the protection, and making or restoring a backup | on | Making it stronger needs no finger |
+| Deleting apps | off | iOS asks for no Face ID there. A choice |
+| Android's settings | off | See "Limits" |
+
+One look counts for a visit: five minutes without use end it in a store, and 45 seconds after it was left. Everything shuts when the screen goes off.
+
+"Fingerprint Only" refuses the PIN, for the case that somebody has seen it being typed, like Stolen Device Protection on an iPhone. Without a screen lock on the phone there is nobody to ask, and nothing is held back.
+
+Android asks the question and SKUI hears yes or no. No fingerprint and no PIN ever reaches SKUI.
+
+## Holes that were found and closed
+
+| Hole | Now |
+|---|---|
+| Hidden apps were in an open list, and their notifications still came | A folder that opens for the finger, and silence |
+| Backups were plain text, with names, places and notes for Siri in them | AES-256-GCM. The key comes from a password through PBKDF2 with 600,000 rounds, and the file cannot be changed unnoticed |
+| A backup from somebody else could change any setting, also what protects the phone, or stop SKUI from starting | Only known settings of the right kind are taken over, and none that protect |
+| Android could copy SKUI's data to the cloud or to another phone | Switched off |
+| Another app could open Siri and have it call somebody | A call then needs a tap on the screen |
+| Recording the screen could be started from the locked corner | Only when unlocked |
+| Windows of other apps could lie over the settings, the question and the password | Android takes them away there (Android 12 and later) |
+| Siri could be led to any address on the internet | A fixed list of sources, only encrypted, no redirects, and a limit on size |
+| The page of notifications could be photographed with a password on it | Pictures are refused while a password is on the screen |
+
+## Security Check
+
+SKUI Settings, Fingerprint & Security shows the screen lock, the fingerprint, the age of Android's last security update, USB debugging, which apps can read the screen or the notifications, and which are device admins. Below it stands what SKUI itself has used in the last seven days: the microphone, pictures of the screen, contacts, the calendar, the internet. The log stays on the phone.
+
+## What the two accessibility services may do since 0.24
+
+SKUI Panels is also told that a window of the system interface has opened. It still cannot read any screen. SKUI Quick Panel Buttons looks where Samsung's panel and pop-ups are and what their parts are called, and may make gestures. It makes a single one: it flicks a pop-up away. Both can be avoided by switching off "Keep Samsung's Panel Closed" and "SKUI Banners".
+
+## The key that signs SKUI
+
+Android installs an update over SKUI only if it is signed with the same key. That key lay unencrypted in the build cache of this public repository. GitHub's documentation warns against secrets in a cache, because a pull request from a stranger can read it. With the key and a trick to have a file installed, somebody could replace SKUI.
+
+The build file that goes with 0.24 locks the key with the repository secret `SIGNING_PASSWORD` (AES-256, a million rounds), puts it into `signing/skui.key`, and deletes the open copy. It stays the same key, so updates still install. Two further changes: the job that runs Gradle can change nothing in the repository, and every action is pinned to one exact version. The steps for the key ran on the bench: without a password, with one that is too short, with the wrong one and with the right one.
+
+The key may have been read before. There is no sign that it was, and no way to tell. A new key would close that too, but means removing SKUI and installing it anew.
+
+## Limits
+
+- **SKUI can be switched off** on an unlocked phone, in Android's settings. No launcher can prevent that. Guarding Android's settings makes it harder, and Samsung's own Identity Check is stronger.
+- **Without SKUI Panels** stores open unasked. New apps still get their padlock.
+- **Split screen and small windows.** Nothing can cover an app there. SKUI goes Home instead.
+- **Android's app switcher** shows a picture of a store that was open.
+- **The padlock holds on SKUI's Home.** The new app can still be opened from Android's settings or a store.
+- SKUI is not a virus scanner. Google Play Protect is, and should stay on.

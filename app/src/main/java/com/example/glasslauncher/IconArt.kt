@@ -6,6 +6,11 @@ import kotlin.math.roundToInt
 
 private fun alpha(c: Int) = c ushr 24
 
+/** Points a hair inside iOS's outline of an icon, from -0.5 to 0.5. */
+private val outline: List<Pair<Float, Float>> by lazy {
+    continuousPoints(1f, 1f, Ios.ICON_CORNER)!!.flatten().map { (x, y) -> (x - 0.5f) * 0.985f to (y - 0.5f) * 0.985f }
+}
+
 /**
  * Whether an icon arrives already cut to One UI's own shape, which is rounder than an iOS icon: solid at
  * the middle of its sides, but open a tenth of the way in from its corners, where an iOS icon is solid.
@@ -24,7 +29,7 @@ fun cutByOneUi(pixels: IntArray, size: Int): Boolean {
  * and its rim colours are carried on into the corners. A bare logo is set on a white tile, as on iOS, or
  * on a dark one if it is itself white.
  */
-fun squareOff(pixels: IntArray, size: Int): IntArray {
+fun squareOff(pixels: IntArray, size: Int, drawn: Boolean = false): IntArray {
     if (pixels.all { alpha(it) >= 250 }) return pixels
     var left = size
     var top = size
@@ -74,6 +79,12 @@ fun squareOff(pixels: IntArray, size: Int): IntArray {
     }
 
     val out = IntArray(size * size)
+    if (body && !drawn) {
+        // Colours at its rim that differ from place to place cannot be carried on into the corners without being seen. Such a picture is enlarged a little instead.
+        val filled = IntArray(size * size) { i -> blend(left + (i % size) * (w - 1f) / (size - 1f), top + (i / size) * (h - 1f) / (size - 1f)) }
+        val rim = outline.map { (x, y) -> Triple(x * 0.9f, y * 0.9f, filled[((y * 0.9f + 0.5f) * (size - 1)).roundToInt() * size + ((x * 0.9f + 0.5f) * (size - 1)).roundToInt()]) }
+        if (groundOf(rim) == null) return squareOff(grown(filled, size, growthOf(filled, size, outline)), size, drawn = true)
+    }
     if (body) {
         // An icon that already reaches its edges is not resampled, so it stays sharp.
         val fills = left <= 1 && top <= 1 && right >= size - 2 && bottom >= size - 2

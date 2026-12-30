@@ -1,0 +1,45 @@
+# Icons, widgets and glass (0.24)
+
+## Icons
+
+Apple's icons are layers: a ground that gets slightly darker toward its foot, and a symbol of glass on it with a soft shadow and light along its upper edge. `IconGlass.kt` makes that of any Android icon.
+
+1. **Shape.** Every icon fills Apple's rounded square. Nothing sits on a white plate, and no round or freely shaped icon is left.
+2. **Taking apart.** Newer icons come in two layers. From an older one, a single picture, the symbol is lifted off if its ground is one colour or an even run of two. A picture that fills its tile stays the picture it is.
+3. **Size.** Symbols are measured and brought to one optical size. Before, Android's own margins made some look small and others large.
+4. **Glass.** The symbol gets its shadow and its lit edge, the tile its rim.
+5. **Dark, Clear and Tinted** are drawn from the layers. Dark puts the coloured symbol on a dark ground. Before, the finished picture was only dimmed.
+
+An app that is being downloaded stands on Home with a ring that fills. A new app has a blue dot before its name until it is opened, and one that came without the owner's finger has a padlock.
+
+Checked with the icons that can be seen in a recording of the owner's phone. Those of other apps were not tested.
+
+## Widgets
+
+All of SKUI's own were redrawn on coloured glass: the wallpaper is bent and softened below, light falls from above, and the edge catches it. With Clear or Tinted icons they go along.
+
+| Widget | Sizes | New |
+|---|---|---|
+| Clock | small, wide | Hands or figures, up to four cities, by day white and by night black, the next alarm |
+| Calendar | small, wide, large, extra large | What is next on panes in the colour of its calendar, and the month with a dot under each busy day |
+| Weather | small, wide, large, extra large | The sky of the place by its weather and hour, the coming hours and days |
+| Batteries | small, wide | The phone and what is connected, with rings, and when it will be full |
+| Now Playing | small, wide, large, extra large | The cover, its colours, how far the song is |
+| Suggestions | small, wide | Four or eight apps, learned on the phone from when they are opened |
+| Smart Stack | small, wide | Several widgets in one place, to leaf through. It turns to what matters: a song that plays, an event that begins, a battery that runs low |
+
+The gallery shows each one as it will look, in every size, with what is true at the moment. Nothing in them is made up: without access or data they say what is missing.
+
+Widgets of other apps draw themselves. SKUI rounds their corners and cannot give them glass.
+
+## Today View and carrying several apps
+
+Swipe right on the first page for a column of widgets, with the search above it. Hold a widget there, or use Edit, to move, resize, remove and add them. SKUI Settings, Home Screen switches it off.
+
+While an icon is being carried, a tap with a second finger takes other apps along, and a swipe with it turns the page. They land one after the other, or together in a folder.
+
+## Frosted glass
+
+From the owner's sixth recording: the card under "Search or Ask", the edit menu and folders were only dark, and the icons behind them stood there sharp. The picture was compared with the bare Home Screen point by point: 0.175 of its colour came through everywhere, neither blurred nor bent. Android's blur and SKUI's lens had been joined into one effect, and on this phone that draws nothing, although each of them works alone. Now a small copy of Home is blurred first, the way Control Center has always done it, and the lens only adds its light.
+
+Glass with words on it, which is widgets, menus, notifications and the player, now lies on the softened wallpaper. A clear lens bends the edge of a mountain into smears behind them.

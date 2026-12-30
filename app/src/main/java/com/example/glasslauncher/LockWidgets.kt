@@ -1,6 +1,7 @@
 package com.example.glasslauncher
 
 import android.app.AlarmManager
+import android.app.KeyguardManager
 import android.content.Context
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -108,8 +109,10 @@ internal fun rememberLockFacts(designs: List<LockDesign>): LockFacts {
     val minute = rememberMinute()
     val kinds = remember(designs) { designs.flatMap { one -> one.widgets.map { kindOfWidget(it) } + one.line }.toSet() }
     val sky = rememberSky(LauncherState.prefs.siriCity, kinds.any { it in skyKinds } || designs.any { it.scene == Scene.Weather })
-    val events by produceState<List<DayEvent>?>(emptyList(), "event" in kinds, minute) {
-        if ("event" in kinds) value = withContext(Dispatchers.IO) { context.planned() }
+    // On a locked phone the time of an event may show without what it is.
+    val named = LauncherState.prefs.lockEvents || !context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+    val events by produceState<List<DayEvent>?>(emptyList(), "event" in kinds, minute, named) {
+        if ("event" in kinds) value = withContext(Dispatchers.IO) { context.planned() }?.map { if (named) it else it.unnamed() }
     }
     val buds by produceState(-1, "buds" in kinds || "battery" in kinds) {
         while ("buds" in kinds || "battery" in kinds) {

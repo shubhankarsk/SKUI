@@ -50,16 +50,41 @@ fun skyWords(code: Int): String = when (code) {
  * question is about is sent. All of these wait for the network, so none may run on the main thread.
  */
 object SiriWeb {
-    private const val AGENT = "SKUI/0.23 (https://github.com/shubhankarsk/SKUI)"
+    private const val AGENT = "SKUI/0.24 (https://github.com/shubhankarsk/SKUI)"
+
+    /** The only places SKUI ever talks to. */
+    private val places = listOf("open-meteo.com", "wikipedia.org", "wikimedia.org", "er-api.com")
+    private const val MOST = 6 * 1024 * 1024
+
+    /** Whether [address] is one of those, by an encrypted connection. Answers from there may name other addresses. */
+    internal fun allowed(address: URL): Boolean = address.protocol == "https" && (address.port == -1 || address.port == 443) && address.userInfo == null &&
+        places.any { address.host == it || address.host.endsWith(".$it") }
+
+    /** No answer is ever so long that it could fill the phone's memory. */
+    private class Short(from: java.io.InputStream) : java.io.FilterInputStream(from) {
+        private var left = MOST
+
+        override fun read(): Int = if (left <= 0) throw java.io.IOException("too long") else super.read().also { if (it >= 0) left-- }
+
+        override fun read(into: ByteArray, at: Int, most: Int): Int {
+            if (left <= 0) throw java.io.IOException("too long")
+            return super.read(into, at, minOf(most, left)).also { if (it > 0) left -= it }
+        }
+    }
 
     private fun <T> reach(address: String, read: (java.io.InputStream) -> T): T? = runCatching {
-        val line = URL(address).openConnection() as HttpURLConnection
+        val place = URL(address)
+        if (!allowed(place)) return null
+        Trace.note(Trace.Kind.Internet, places.first { place.host.endsWith(it) })
+        val line = place.openConnection() as HttpURLConnection
+        // A place that sends SKUI on somewhere else is not followed.
+        line.instanceFollowRedirects = false
         try {
             line.connectTimeout = 6000
             line.readTimeout = 8000
             line.setRequestProperty("User-Agent", AGENT)
             line.setRequestProperty("Accept", "*/*")
-            if (line.responseCode in 200..299) line.inputStream.use(read) else null
+            if (line.responseCode in 200..299) Short(line.inputStream).use(read) else null
         } finally {
             line.disconnect()
         }

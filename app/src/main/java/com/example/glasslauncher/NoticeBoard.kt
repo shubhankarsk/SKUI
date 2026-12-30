@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -37,12 +38,19 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +65,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
@@ -69,15 +78,19 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.time.ZonedDateTime
 import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -154,7 +167,7 @@ fun NoticeBoard(
         val seen = if (locked) all.filter { !it.secret } else all
         if (singly) seen.sortedByDescending { it.time }.map { listOf(it) } else groupNotices(seen)
     }
-    val media = PhoneFeed.media
+    val media = PhoneFeed.media.takeIf { !locked || LauncherState.prefs.lockPlayer }
     // Over another app there is only the dark film behind the words.
     val plain = LocalGlassPlain.current
     val design = LockDesigns.now.let { if (plain) it.copy(color = LockDesign.WHITE, strength = 1f, solid = false) else it }
@@ -165,7 +178,9 @@ fun NoticeBoard(
     val tall = animateFloatAsState(if (nothing) 1f else 0f, iosFloat(0.5f, 0.9f), label = "clock_height")
     val side = pt(Ios.CARD_SIDE)
 
-    LazyColumn(
+    // The cards are frosted, as on iOS. Clear ones bend a photo with hard edges into smears that no word can be read on.
+    val frosted = (LocalGlassPhoto.current?.frosted ?: LauncherState.frosted) != null
+    CompositionLocalProvider(LocalGlassOnFrost provides frosted) { LazyColumn(
         state = state,
         flingBehavior = iosFling(),
         modifier = Modifier.fillMaxSize(),
@@ -214,11 +229,11 @@ fun NoticeBoard(
                 )
             }
         }
-    }
+    } }
 }
 
 /** What a corner button does without the phone's owner. Everything else first has the phone opened. */
-private val harmless = setOf("torch", "focus", "ringer", "mute", "dark", "record", "assistant")
+private val harmless = setOf("torch", "focus", "ringer", "mute", "dark", "assistant")
 
 /** The two buttons in the bottom corners, on the lock screen and in Notification Center. [guarded] opens the phone before it runs something. */
 @Composable
@@ -232,7 +247,7 @@ internal fun CornerButtons(modifier: Modifier = Modifier, guarded: (() -> Unit) 
         when (id) {
             "torch" -> torch.toggle()
             "camera" -> onCamera()
-            else -> if (id in harmless) controls?.act?.invoke(id) else guarded { controls?.act?.invoke(id) }
+            else -> if (id in harmless && LauncherState.prefs.lockControls) controls?.act?.invoke(id) else guarded { controls?.act?.invoke(id) }
         }
     }
 }
@@ -328,6 +343,8 @@ private fun NoticeGroup(
     val context = LocalContext.current
     val first = group.first()
     val stacked = group.size > 1 && !spread
+    // The card whose Options are open, by its key.
+    var asking by remember { mutableStateOf<String?>(null) }
     Column(modifier.fillMaxWidth().animateContentSize(iosSpring(0.36f, 0.9f))) {
         if (group.size > 1 && spread) {
             Row(
@@ -353,7 +370,7 @@ private fun NoticeGroup(
                 if (index > 0) Spacer(Modifier.height(pt(Ios.CARD_GAP)))
                 Swipeable(
                     clearable = if (stacked) group.any { it.clearable } else notice.clearable,
-                    onOptions = { onAction { context.openNoticeSettings(notice.packageName) } },
+                    onOptions = { asking = if (asking == notice.key) null else notice.key },
                     onGone = { if (stacked) PhoneFeed.clear(group) else PhoneFeed.clear(notice) }
                 ) {
                     NoticeCard(
@@ -361,6 +378,9 @@ private fun NoticeGroup(
                         onTap = { if (stacked) onSpread() else onOpen(notice) }, onAction = onAction
                     )
                 }
+                if (asking == notice.key) NoticeOptions(
+                    notice, later = (if (stacked) group else listOf(notice)).filter { it.clearable }, onSettings = { onAction { context.openNoticeSettings(notice.packageName) } }
+                ) { asking = null }
             }
         }
         if (stacked) {
@@ -383,6 +403,71 @@ private fun NoticeGroup(
             }
         }
     }
+}
+
+/** What iOS offers behind Options. Later means later everywhere: Android itself keeps the notification back and brings it again. */
+@Composable
+private fun NoticeOptions(notice: Notice, later: List<Notice>, onSettings: () -> Unit, onDone: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = pt(Ios.CARD_GAP)).glass(pt(Ios.CARD_CORNER), gel = false).cardFilm(glassLight())) {
+        buildList<Pair<String, () -> Unit>> {
+            if (later.isNotEmpty()) {
+                add("Remind Me in 1 Hour" to { PhoneFeed.later(later, 60 * 60_000L) })
+                add("Remind Me Tomorrow Morning" to { PhoneFeed.later(later, untilMorning(ZonedDateTime.now())) })
+            }
+            add("${notice.appName} Notification Settings" to onSettings)
+        }.forEachIndexed { index, (words, act) ->
+            if (index > 0) Box(Modifier.fillMaxWidth().padding(start = pt(18f)).height(pt(0.5f)).background(Color.White.copy(alpha = 0.22f)))
+            Text(
+                words, color = Color.White, fontSize = ptText(16f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().clickable {
+                    onDone()
+                    act()
+                }.padding(horizontal = pt(18f), vertical = pt(13f))
+            )
+        }
+    }
+}
+
+/** A line to answer in, as an iPhone's opened notification has. */
+@Composable
+private fun ReplyField(way: ReplyWay, onSent: () -> Unit) {
+    val context = LocalContext.current
+    val focus = LocalFocusManager.current
+    var words by remember { mutableStateOf("") }
+    var state by remember { mutableStateOf<Boolean?>(null) }
+    fun send() {
+        val typed = words.trim()
+        if (typed.isEmpty() || state == true) return
+        state = PhoneFeed.reply(context, way, typed)
+        if (state == true) focus.clearFocus()
+    }
+    LaunchedEffect(state) {
+        if (state != true) return@LaunchedEffect
+        delay(1100L)
+        onSent()
+    }
+    if (state == true) {
+        Text("Sent", color = Color.White.copy(alpha = 0.7f), fontSize = ptText(14f), textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = pt(12f)))
+        return
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(top = pt(11f)).clip(RoundedCornerShape(pt(20f))).background(Color.White.copy(alpha = 0.16f)).padding(start = pt(14f), end = pt(4f), top = pt(4f), bottom = pt(4f)),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.weight(1f).padding(vertical = pt(5f))) {
+            if (words.isEmpty()) Text(way.label.ifBlank { "Message" }, color = Color.White.copy(alpha = 0.5f), fontSize = ptText(16f), lineHeight = ptText(20f), maxLines = 1)
+            BasicTextField(
+                words, { words = it.take(2000) }, Modifier.fillMaxWidth().semantics { contentDescription = "Reply" }, textStyle = TextStyle(color = Color.White, fontSize = ptText(16f), lineHeight = ptText(20f)),
+                maxLines = 5, cursorBrush = SolidColor(Color(0xFF0A84FF)), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send), keyboardActions = KeyboardActions(onSend = { send() })
+            )
+        }
+        val ready = words.isNotBlank()
+        Box(
+            Modifier.size(pt(32f)).clip(CircleShape).background(if (ready) Color(0xFF0A84FF) else Color.White.copy(alpha = 0.14f)).clickable(enabled = ready) { send() },
+            contentAlignment = Alignment.Center
+        ) { Icon(Icons.Rounded.ArrowUpward, "Send", Modifier.size(pt(20f)), Color.White.copy(alpha = if (ready) 1f else 0.5f)) }
+    }
+    if (state == false) Text("${way.label.ifBlank { "The answer" }} did not go through. Open the app instead.", color = Color(0xFFFF6961), fontSize = ptText(13f), modifier = Modifier.padding(top = pt(6f)))
 }
 
 /**
@@ -481,20 +566,25 @@ private fun SwipeButton(label: String, modifier: Modifier, enabled: Boolean, onC
 }
 
 @Composable
-private fun NoticeCard(
+internal fun NoticeCard(
     notice: Notice, now: Long, previews: Boolean, count: Int, actions: Boolean,
-    onTap: () -> Unit, onAction: (() -> Unit) -> Unit
+    onTap: () -> Unit, onAction: (() -> Unit) -> Unit,
+    /** Whether it is opened up, if somebody else has a say in that, too. */
+    opened: MutableState<Boolean>? = null, least: Dp = 0.dp,
+    /** What it is made of where there is no picture for glass to bend. */
+    solid: Color? = null
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val latestTap by rememberUpdatedState(onTap)
     val canOpenUp by rememberUpdatedState(actions && count == 1)
-    var large by remember { mutableStateOf(false) }
+    val own = remember { mutableStateOf(false) }
+    var large by (opened ?: own)
     val iconShape = ContinuousShape(pt(Ios.CARD_ICON * Ios.ICON_CORNER))
     val iconPlace = Modifier.size(pt(Ios.CARD_ICON)).clip(iconShape)
     val shape = ContinuousShape(pt(Ios.CARD_CORNER))
     Box(
-        Modifier.fillMaxWidth().glass(pt(Ios.CARD_CORNER), gel = false).rim(shape).pointerInput(Unit) {
+        Modifier.fillMaxWidth().heightIn(min = least).then(if (solid != null) Modifier.clip(shape).background(solid) else Modifier.glass(pt(Ios.CARD_CORNER), gel = false)).rim(shape).pointerInput(Unit) {
             detectTapGestures(
                 onLongPress = {
                     if (canOpenUp) {
@@ -504,7 +594,8 @@ private fun NoticeCard(
                 },
                 onTap = { latestTap() }
             )
-        }
+        },
+        contentAlignment = Alignment.CenterStart
     ) {
         Box(Modifier.matchParentSize().cardFilm(glassLight()))
         Column(Modifier.padding(start = pt(Ios.CARD_INSET), end = pt(15f), top = pt(13.5f), bottom = pt(13.5f))) {
@@ -564,6 +655,7 @@ private fun NoticeCard(
                 }
             }
             if (large && actions) {
+                notice.reply?.let { ReplyField(it) { large = false } }
                 notice.actions.forEach { (label, intent) ->
                     Text(
                         label, color = Color.White, fontSize = 16.sp, textAlign = TextAlign.Center,

@@ -14,7 +14,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import kotlin.math.PI
 import kotlin.math.sin
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * The way between a whole screen and the island. As on an iPhone, an app that is left while it plays, counts down or
@@ -58,9 +60,18 @@ object IslandGate {
     /** Whether Settings lets the island show this kind of activity. */
     fun shows(kind: LiveKind): Boolean = LauncherState.prefs.islandHides and (1 shl kind.ordinal) == 0
 
+    /** What the island over the apps shows at the moment. */
+    var showing: String? = null
+
+    /** The island comes down for the app that is closing, instead of only waiting for it. */
+    var gulps = false
+        private set
+
     /** Lets activity [id] in, whose app is closing. */
     fun take(id: String) {
-        coming = id
+        gulps = EdgeService.running?.ready == true
+        // Already there to be seen, it stays where it is, and the app goes in behind it.
+        coming = id.takeUnless { gulps && showing == id }
         landing = id
         since = SystemClock.uptimeMillis()
         taken++
@@ -71,6 +82,19 @@ object IslandGate {
 
     fun through(id: String) {
         if (coming == id) coming = null
+    }
+
+    /** The app in front is being left, or the open apps are being looked at. What it does stays out of the island until it has gone in, as on an iPhone. */
+    fun leaving(scope: CoroutineScope) {
+        val was = inFront ?: return
+        if (activityOf(was) == null) {
+            inFront = null
+            return
+        }
+        scope.launch {
+            delay(900L)
+            if (inFront == was) inFront = null
+        }
     }
 
     fun landed(id: String) {
@@ -90,21 +114,27 @@ internal class Swallow {
         }
 }
 
-/** Meets every app that is let in, on the Home Screen only, and tells which activity to bring to the front. */
+/** Meets every app that is let in, on the Home Screen and over the apps, and tells which activity to bring to the front. */
 @Composable
-internal fun rememberSwallow(home: Boolean, onFront: (String) -> Unit): Swallow {
+internal fun rememberSwallow(meets: Boolean, onFront: (String) -> Unit): Swallow {
     val swallow = remember { Swallow() }
     val seen = remember { intArrayOf(IslandGate.taken) }
     LaunchedEffect(IslandGate.taken) {
-        if (!home || seen[0] == IslandGate.taken) return@LaunchedEffect
+        if (!meets || seen[0] == IslandGate.taken) return@LaunchedEffect
         seen[0] = IslandGate.taken
-        val id = IslandGate.coming ?: return@LaunchedEffect
+        val id = IslandGate.landing ?: return@LaunchedEffect
         try {
             onFront(id)
-            withFrameNanos { }
-            IslandGate.through(id)
-            // The window needs about an eighth of a second from when Home is first seen until it is as small as the island.
-            delay(80L)
+            if (IslandGate.gulps) {
+                // Empty until the app is in. Only then does it widen for what the app is doing, as an iPhone's does.
+                delay(Gulp.DOWN)
+                IslandGate.through(id)
+            } else {
+                withFrameNanos { }
+                IslandGate.through(id)
+                // The window needs about an eighth of a second from when Home is first seen until it is as small as the island.
+                delay(80L)
+            }
             swallow.progress.snapTo(0f)
             swallow.progress.animateTo(1f, tween(300, easing = LinearEasing))
         } finally {

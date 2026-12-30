@@ -263,9 +263,40 @@ fun sizeName(size: Pair<Int, Int>): String = when (size) {
     else -> "${size.first} × ${size.second}"
 }
 
-/** [away] are apps taken off the Home Screen, which stay in the App Library. [shelf] holds the pages that are hidden. */
+/** What Today View shows until it is edited. */
+private val firstToday = listOf(OwnWidget.Apps to (4 to 2), OwnWidget.Weather to (4 to 2), OwnWidget.Calendar to (2 to 2), OwnWidget.Battery to (2 to 2), OwnWidget.Music to (4 to 2))
+    .map { (kind, size) -> Entry.Widget("today:" + kind.name.lowercase(), 0, kind.key, kind.title, size.first, size.second) }
+
+/**
+ * Seats widgets one after the other in a column that is as wide as the Home Screen and as long as it has to be. A small one stands beside the small one
+ * before it, and everything keeps the order it was given.
+ */
+fun packToday(widgets: List<Entry.Widget>): List<Spot> {
+    val out = ArrayList<Spot>()
+    // How far down each column is filled.
+    val foot = IntArray(GRID_COLUMNS)
+    var line = 0
+    widgets.forEach { widget ->
+        val w = widget.w.coerceIn(1, GRID_COLUMNS)
+        val h = widget.h.coerceIn(1, GRID_ROWS)
+        fun top(x: Int) = (x until x + w).maxOf { foot[it] }.coerceAtLeast(line)
+        val x = (0..GRID_COLUMNS - w).minByOrNull { top(it) * GRID_COLUMNS + it } ?: 0
+        val y = top(x)
+        // Nothing goes back up past what came before it.
+        line = y
+        for (column in x until x + w) foot[column] = y + h
+        out.add(Spot(widget, 0, x, y))
+    }
+    return out
+}
+
+/**
+ * [away] are apps taken off the Home Screen, which stay in the App Library. [shelf] holds the pages that are hidden, and [today] the widgets left of the
+ * first page.
+ */
 data class HomeLayout(
-    val home: List<Entry>, val dock: List<Entry>, val away: Set<String> = emptySet(), val shelf: List<List<Entry>> = emptyList()
+    val home: List<Entry>, val dock: List<Entry>, val away: Set<String> = emptySet(), val shelf: List<List<Entry>> = emptyList(),
+    val today: List<Entry.Widget> = firstToday
 ) {
 
     fun find(id: String): Entry? = (home + dock).firstOrNull { it.id == id }
@@ -279,6 +310,36 @@ data class HomeLayout(
     }
 
     fun without(id: String): HomeLayout = copy(home = hole(id), dock = dock.filter { it.id != id })
+
+    /**
+     * Lays the apps that were carried along with [first] beside it, which has its place already: into its folder, next to it in the Dock while there is
+     * room, or into the cells after it.
+     */
+    fun follow(first: String, others: List<Entry.App>): HomeLayout {
+        if (others.isEmpty()) return this
+        fun into(list: List<Entry>) = list.map { if (it is Entry.Folder && first in it.keys) it.copy(keys = (it.keys + others.map { one -> one.key }).distinct()) else it }
+        if ((home + dock).any { it is Entry.Folder && first in it.keys }) return copy(home = into(home), dock = into(dock))
+        var next = this
+        var last = first
+        others.forEach { one ->
+            val slot = next.dock.indexOfFirst { it.id == last }
+            val seat = packHome(next.home).flatten().firstOrNull { it.entry.id == last }
+            next = when {
+                slot >= 0 && next.dock.size < DOCK_SIZE -> next.copy(dock = next.dock.toMutableList().also { it.add(slot + 1, one) })
+                seat != null -> {
+                    val cell = seat.y * GRID_COLUMNS + seat.x + 1
+                    val page = seat.page + cell / CELLS
+                    next.copy(home = placeAt(next.home, one, page, cell % GRID_COLUMNS, cell % CELLS / GRID_COLUMNS))
+                }
+                else -> next.copy(home = placeOn(next.home, one, 0))
+            }
+            last = one.id
+        }
+        return next
+    }
+
+    /** Changes the widgets of Today View. */
+    fun today(change: (List<Entry.Widget>) -> List<Entry.Widget>): HomeLayout = copy(today = change(today))
 
     /** Puts an entry, wherever it is now, at a cell of a page. */
     fun place(id: String, page: Int, x: Int, y: Int): HomeLayout {
@@ -406,7 +467,11 @@ data class HomeLayout(
         val seen = mutableSetOf<String>()
         fun clean(entry: Entry): Entry? = when (entry) {
             is Entry.Break, is Entry.Gap -> entry
-            is Entry.App -> entry.takeIf { it.key in available && seen.add(it.key) }
+            is Entry.App -> {
+                // An app that was still on its way has no screen in its name. Once it is there, it takes the place that was kept for it.
+                val key = if (entry.key.endsWith("/") && entry.key !in available) installed.firstOrNull { it.startsWith(entry.key) } ?: entry.key else entry.key
+                Entry.App(key).takeIf { key in available && seen.add(key) }
+            }
             // Some widgets come from packages with no app to open; their key names no screen.
             is Entry.Widget -> entry.takeIf { it.key in here || it.key.startsWith(OWN_WIDGET) || it.key.substringBefore('#').endsWith("/") }
             is Entry.Folder -> {
@@ -435,7 +500,7 @@ data class HomeLayout(
         val newShelf = shelf.map { cleanPages(it) }.filter { page -> page.any { it !is Entry.Gap && it !is Entry.Break } }
         // An app that has gone from the phone is forgotten, so that it is new again if it returns.
         val left = away.filter { it in here && it !in seen }.toSet() + shy.filter { it in here && it !in seen }
-        return HomeLayout(newHome + installed.filter { it !in seen && it !in left }.map { Entry.App(it) }, newDock, left, newShelf)
+        return HomeLayout(newHome + installed.filter { it !in seen && it !in left }.map { Entry.App(it) }, newDock, left, newShelf, today.filter { clean(it) != null })
     }
 
     fun toJson(): String {
@@ -465,7 +530,7 @@ data class HomeLayout(
             }
         }
         return JSONObject().put("home", array(home)).put("dock", array(dock)).put("away", JSONArray(away.toList()))
-            .put("shelf", JSONArray().also { out -> shelf.forEach { out.put(array(it)) } }).toString()
+            .put("shelf", JSONArray().also { out -> shelf.forEach { out.put(array(it)) } }).put("today", array(today)).toString()
     }
 
     companion object {
@@ -498,7 +563,9 @@ data class HomeLayout(
             HomeLayout(
                 list(root.getJSONArray("home")), list(root.getJSONArray("dock")),
                 if (away == null) emptySet() else (0 until away.length()).map { away.getString(it) }.toSet(),
-                if (shelf == null) emptyList() else (0 until shelf.length()).map { list(shelf.getJSONArray(it)) }
+                if (shelf == null) emptyList() else (0 until shelf.length()).map { list(shelf.getJSONArray(it)) },
+                // Layouts from before 0.24 have none.
+                root.optJSONArray("today")?.let { list(it).filterIsInstance<Entry.Widget>() } ?: firstToday
             )
         }.getOrNull()
 

@@ -447,7 +447,7 @@ internal fun SheetCard(title: String, onClose: () -> Unit, most: Float = 460f, e
 
 /** A row of colored dots, the one that is on with a ring around it. */
 @Composable
-private fun Swatches(colors: List<Int>, chosen: Int, onChoose: (Int) -> Unit) {
+internal fun Swatches(colors: List<Int>, chosen: Int, onChoose: (Int) -> Unit) {
     val haptics = LocalHapticFeedback.current
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(pt(10f))) {
         colors.distinct().forEach { color ->
@@ -464,7 +464,7 @@ private fun Swatches(colors: List<Int>, chosen: Int, onChoose: (Int) -> Unit) {
 
 /** Two or three words of which one is chosen. */
 @Composable
-private fun Choice(options: List<String>, chosen: Int, onChoose: (Int) -> Unit) {
+internal fun Choice(options: List<String>, chosen: Int, onChoose: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth().clip(CircleShape).background(Color.White.copy(alpha = 0.1f)).padding(pt(3f))) {
         options.forEachIndexed { index, words ->
             Box(

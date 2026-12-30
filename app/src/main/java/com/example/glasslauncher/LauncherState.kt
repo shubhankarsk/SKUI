@@ -29,7 +29,13 @@ const val ICON_STYLE_CLEAR = 3
 private const val GLASS_VERSION = 3
 
 /** What a backup leaves out, because it says something about this phone alone. */
-private val ownToThisPhone = setOf("wallpaper_path", "matched_wallpaper", "aims_at_icons", "started_at", "recent_apps")
+private val ownToThisPhone = setOf(
+    "wallpaper_path", "matched_wallpaper", "aims_at_icons", "started_at", "recent_apps",
+    // What protects the phone is never changed by a file. Whoever made the file may not be its owner.
+    "guards", "guard_strict", "lock_previews", "lock_player", "lock_events", "lock_controls", "siri_locked", "lock_screen", "app_bar", "panel_buttons", "hey_siri", "siri_engine", "siri_voice"
+)
+
+private fun String.ownToThisPhone() = this in ownToThisPhone || startsWith("way_")
 
 data class LauncherPreferencesState(
     val darkGlassTint: Boolean = true,
@@ -102,12 +108,18 @@ data class LauncherPreferencesState(
     val islandGlass: Boolean = true,
     val islandEverywhere: Boolean = true,
     val edgePanels: Boolean = true,
+    /** Notifications come in as SKUI's own banners, over Samsung's. */
+    val banners: Boolean = true,
+    /** Samsung's panel is shut as soon as it opens, and SKUI's comes instead. */
+    val shutSamsung: Boolean = true,
     /** Icons stay where they are put, with gaps between them, as since iOS 18. Off, they close up. */
     val freePlacement: Boolean = true,
     /** Holding an empty spot does not start editing, and nothing can be dragged by accident. */
     val lockLayout: Boolean = false,
     /** New apps get an icon on Home, not only a place in the App Library. */
     val newAppsHome: Boolean = true,
+    /** The page of widgets left of the first one. */
+    val todayView: Boolean = true,
     /** The Search button over the Dock. Without it the page dots stay there. */
     val searchPill: Boolean = true,
     /** Badges in the App Library as well as on Home. */
@@ -142,7 +154,18 @@ data class LauncherPreferencesState(
     val recordCountdown: Boolean = true,
     /** Lets the second accessibility service, when it is on, press the buttons of Samsung's own panel. */
     val panelButtons: Boolean = true,
-    val panelsTipDismissed: Boolean = false
+    val panelsTipDismissed: Boolean = false,
+    /** SKUI's status bar over other apps: 0 for Samsung's own, 1 on black, 2 in the colours of the app. */
+    val appBar: Int = 0,
+    val barTipDismissed: Boolean = false,
+    /** What needs its owner's fingerprint, one bit for each [Area]. */
+    val guards: Int = firstGuards,
+    /** Only a fingerprint counts, and not the PIN. */
+    val guardStrict: Boolean = false,
+    /** What the locked phone still shows and does: music, the names of events, and the buttons in the corners. */
+    val lockPlayer: Boolean = true,
+    val lockEvents: Boolean = true,
+    val lockControls: Boolean = true
 )
 
 class LauncherPrefsStore(context: Context) {
@@ -205,9 +228,12 @@ class LauncherPrefsStore(context: Context) {
             islandGlass = prefs.getBoolean("island_glass", d.islandGlass),
             islandEverywhere = prefs.getBoolean("island_everywhere", d.islandEverywhere),
             edgePanels = prefs.getBoolean("edge_panels", d.edgePanels),
+            banners = prefs.getBoolean("banners", d.banners),
+            shutSamsung = prefs.getBoolean("shut_samsung", d.shutSamsung),
             freePlacement = prefs.getBoolean("free_placement", d.freePlacement),
             lockLayout = prefs.getBoolean("lock_layout", d.lockLayout),
             newAppsHome = prefs.getBoolean("new_apps_home", d.newAppsHome),
+            todayView = prefs.getBoolean("today_view", d.todayView),
             searchPill = prefs.getBoolean("search_pill", d.searchPill),
             libraryBadges = prefs.getBoolean("library_badges", d.libraryBadges),
             homePull = prefs.getInt("home_pull", d.homePull),
@@ -227,7 +253,14 @@ class LauncherPrefsStore(context: Context) {
             recordFull = prefs.getBoolean("record_full", d.recordFull),
             recordCountdown = prefs.getBoolean("record_countdown", d.recordCountdown),
             panelButtons = prefs.getBoolean("panel_buttons", d.panelButtons),
-            panelsTipDismissed = prefs.getBoolean("panels_tip_dismissed", d.panelsTipDismissed)
+            panelsTipDismissed = prefs.getBoolean("panels_tip_dismissed", d.panelsTipDismissed),
+            appBar = prefs.getInt("app_bar", d.appBar),
+            barTipDismissed = prefs.getBoolean("bar_tip_dismissed", d.barTipDismissed),
+            guards = prefs.getInt("guards", d.guards),
+            guardStrict = prefs.getBoolean("guard_strict", d.guardStrict),
+            lockPlayer = prefs.getBoolean("lock_player", d.lockPlayer),
+            lockEvents = prefs.getBoolean("lock_events", d.lockEvents),
+            lockControls = prefs.getBoolean("lock_controls", d.lockControls)
         )
     }
 
@@ -286,9 +319,12 @@ class LauncherPrefsStore(context: Context) {
             .putBoolean("island_glass", state.islandGlass)
             .putBoolean("island_everywhere", state.islandEverywhere)
             .putBoolean("edge_panels", state.edgePanels)
+            .putBoolean("banners", state.banners)
+            .putBoolean("shut_samsung", state.shutSamsung)
             .putBoolean("free_placement", state.freePlacement)
             .putBoolean("lock_layout", state.lockLayout)
             .putBoolean("new_apps_home", state.newAppsHome)
+            .putBoolean("today_view", state.todayView)
             .putBoolean("search_pill", state.searchPill)
             .putBoolean("library_badges", state.libraryBadges)
             .putInt("home_pull", state.homePull)
@@ -309,6 +345,13 @@ class LauncherPrefsStore(context: Context) {
             .putBoolean("record_countdown", state.recordCountdown)
             .putBoolean("panel_buttons", state.panelButtons)
             .putBoolean("panels_tip_dismissed", state.panelsTipDismissed)
+            .putInt("app_bar", state.appBar)
+            .putBoolean("bar_tip_dismissed", state.barTipDismissed)
+            .putInt("guards", state.guards)
+            .putBoolean("guard_strict", state.guardStrict)
+            .putBoolean("lock_player", state.lockPlayer)
+            .putBoolean("lock_events", state.lockEvents)
+            .putBoolean("lock_controls", state.lockControls)
             .apply()
     }
 
@@ -320,11 +363,14 @@ class LauncherPrefsStore(context: Context) {
             return System.currentTimeMillis().also { prefs.edit().putLong("started_at", it).apply() }
         }
 
+    /** What is kept as text of its own beside the settings. */
+    private val texts = setOf("layout_v1", "controls_v2", "panel_tiles")
+
     /** Everything that is worth keeping when the phone is reset or changed, as text. */
     fun toBackup(): String {
         val all = JSONObject()
         prefs.all.forEach { (name, value) ->
-            if (name in ownToThisPhone) return@forEach
+            if (name.ownToThisPhone()) return@forEach
             when (value) {
                 is Set<*> -> all.put(name, JSONObject().put("set", JSONArray(value.toList())))
                 is Boolean -> all.put(name, JSONObject().put("yes", value))
@@ -340,11 +386,24 @@ class LauncherPrefsStore(context: Context) {
     /** Puts a backup back. Returns false, and changes nothing, when [text] is not one. */
     fun fromBackup(text: String): Boolean {
         val all = runCatching { JSONObject(text).takeIf { it.optInt("skui") == 1 }?.getJSONObject("saved") }.getOrNull() ?: return false
+        // Every setting is written once, so that what kind of thing belongs where is known. A file may only fill places that exist, each with its own
+        // kind, and anything else in it is left out. Whoever made it may not be this phone's owner.
+        save(load())
+        val before = prefs.all.toMap()
+        fun fits(name: String, value: JSONObject): Boolean = when (before[name]) {
+            is Set<*> -> value.has("set")
+            is Boolean -> value.has("yes")
+            is Int -> value.has("whole")
+            is Long -> value.has("long")
+            is Float -> value.has("part")
+            is String -> value.has("text")
+            else -> name in texts && value.has("text")
+        }
         val edit = prefs.edit()
         val worked = runCatching {
             all.keys().forEach { name ->
-                if (name in ownToThisPhone) return@forEach
                 val value = all.getJSONObject(name)
+                if (name.ownToThisPhone() || !fits(name, value)) return@forEach
                 when {
                     value.has("set") -> value.getJSONArray("set").let { list -> edit.putStringSet(name, (0 until list.length()).map { list.getString(it) }.toSet()) }
                     value.has("yes") -> edit.putBoolean(name, value.getBoolean("yes"))
@@ -356,7 +415,7 @@ class LauncherPrefsStore(context: Context) {
             }
         }.isSuccess
         if (worked) edit.apply()
-        return worked
+        return worked && runCatching { load() }.isSuccess
     }
 
     var layoutJson: String?
@@ -367,6 +426,11 @@ class LauncherPrefsStore(context: Context) {
     var aimsAtIcons: Boolean
         get() = prefs.getBoolean("aims_at_icons", false)
         set(value) = prefs.edit().putBoolean("aims_at_icons", value).apply()
+
+    /** The way that last led to the control [id] in Samsung's panel or around it, or -1. */
+    fun wayTo(id: String): Int = prefs.getInt("way_$id", -1)
+
+    fun setWayTo(id: String, way: Int) = prefs.edit().putInt("way_$id", way).apply()
 
     var controlsJson: String?
         get() = prefs.getString("controls_v2", null)
@@ -448,6 +512,8 @@ object LauncherState {
         tiles = store.tiles
         store.wallpaperPath?.let { path -> thread { showWallpaper(path) } }
         LockDesigns.init(context)
+        Arrivals.init(context)
+        Trace.init(context)
     }
 
     fun update(next: LauncherPreferencesState) {
@@ -482,6 +548,7 @@ object LauncherState {
     }
 
     fun noteLaunch(key: String) {
+        Arrivals.opened(key)
         recent = (listOf(key) + recent.filter { it != key }).take(24)
         store.recent = recent
     }

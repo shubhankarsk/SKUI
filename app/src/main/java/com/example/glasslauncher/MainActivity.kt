@@ -26,6 +26,7 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import android.os.UserHandle
@@ -41,12 +42,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import java.util.Optional
+import java.util.stream.Collectors
 import kotlin.concurrent.thread
 import kotlin.math.PI
 import kotlin.math.abs
@@ -60,13 +64,18 @@ data class InstalledApp(
     val icon: ImageBitmap,
     val category: Int = -1,
     val installedAt: Long = 0L,
-    /** White symbol on transparency, made only for the Clear icon style. */
+    /** White symbol on transparency, made only for the Clear and Tinted icon styles. */
     val glyph: ImageBitmap? = null,
+    /** The icon on its dark tile, made only for the Dark style. */
+    val night: ImageBitmap? = null,
     /** The work (or second) profile this copy lives in, or null for the owner's own apps. */
     val user: UserHandle? = null,
     val profile: Long = 0L
 ) {
     val key: String get() = "$packageName/$activityName" + if (user == null) "" else "#$profile"
+
+    /** Still being downloaded or installed, and so nothing to open yet. */
+    val coming: Boolean get() = activityName.isEmpty()
 }
 
 /** Tells an app's notifications apart from those of its copy in the work profile. */
@@ -85,6 +94,8 @@ class MainActivity : ComponentActivity() {
     private var homeSignal by mutableIntStateOf(0)
     private var returnSignal by mutableIntStateOf(0)
     private var wasStopped = false
+    /** Home was already out of sight, behind an app, when the screen went off. */
+    private var leftForApp = false
     private var resumed = false
     private var unlockedAt = 0L
     private lateinit var siri: SiriHost
@@ -97,6 +108,7 @@ class MainActivity : ComponentActivity() {
             } else {
                 unlockedAt = 0L
                 screenWasOff = true
+                Guard.lockAll()
                 // The notification service does this when it is running, which it is even in other apps.
                 if (!PhoneFeed.connected) LockScreen.show(context)
             }
@@ -142,6 +154,7 @@ class MainActivity : ComponentActivity() {
             addAction(Intent.ACTION_USER_PRESENT)
         })
         getSystemService(LauncherApps::class.java).registerCallback(appsChanged)
+        Downloads.watch(this)
         registerReceiver(profileReceiver, IntentFilter(Intent.ACTION_MANAGED_PROFILE_ADDED).apply {
             addAction(Intent.ACTION_MANAGED_PROFILE_REMOVED)
             addAction(Intent.ACTION_MANAGED_PROFILE_UNLOCKED)
@@ -149,12 +162,13 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             // Loads the apps at start, and again whenever a setting needs new icon art.
-            LaunchedEffect(LauncherState.prefs.uniformIcons, LauncherState.prefs.iconStyle == ICON_STYLE_CLEAR) {
+            LaunchedEffect(LauncherState.prefs.uniformIcons, LauncherState.prefs.iconStyle) {
                 reloadApps()
             }
             Feel {
+                val coming = Downloads.list
                 IosExactLauncherScreen(
-                    everyApp = apps,
+                    everyApp = remember(apps, coming.map { it.packageName to it.icon }) { apps + Downloads.waiting(apps) },
                     defaultDockPackages = defaultDock,
                     unlockCycle = unlockCycle,
                     unlockFrom = unlockFrom,
@@ -282,12 +296,18 @@ class MainActivity : ComponentActivity() {
         Widgets.listen(false)
         siri.stop()
         wasStopped = true
+        if (getSystemService(PowerManager::class.java).isInteractive && !LockScreen.visible) leftForApp = true
     }
 
     override fun onResume() {
         super.onResume()
         resumed = true
+        // Back on Home, whatever the finger had opened is left.
+        Guard.left(Area.Installs)
+        Guard.left(Area.System)
         IslandGate.inFront = null
+        // Android tells only the Home app that is in use, which SKUI may have become just now.
+        Downloads.watch(this)
         SiriHost.atHome = siri
         // With SKUI Panels on, touches along the top come through its strip, so that they never reach Samsung's bar.
         Front.touches = { event -> window.decorView.dispatchTouchEvent(event) }
@@ -308,10 +328,14 @@ class MainActivity : ComponentActivity() {
             LauncherState.replayPending = false
             unlockFrom = 0f
             unlockCycle++
-        } else if (wasStopped && !screenWasOff) {
+        } else if (wasStopped && (!screenWasOff || (leftForApp && !Crossing.busy && !getSystemService(KeyguardManager::class.java).isKeyguardLocked))) {
+            // Also after a phone call at the ear, or after the phone was locked and opened again in an app: Home comes back from
+            // that app, and has not been unlocked just now.
+            screenWasOff = false
             returnSignal++
         }
         wasStopped = false
+        leftForApp = false
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -353,10 +377,11 @@ class MainActivity : ComponentActivity() {
 
     private fun reloadApps() {
         val uniform = LauncherState.prefs.uniformIcons
-        val clear = LauncherState.prefs.iconStyle == ICON_STYLE_CLEAR
+        val style = LauncherState.prefs.iconStyle
         thread {
-            val loaded = loadInstalledApps(uniform, clear)
+            val loaded = loadInstalledApps(uniform, style)
             val dock = findDefaultDockPackages()
+            runCatching { Arrivals.look(this, loaded) }
             runOnUiThread {
                 defaultDock = dock
                 apps = loaded
@@ -374,31 +399,32 @@ class MainActivity : ComponentActivity() {
         packageManager.resolveActivity(it, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
     }
 
-    private fun loadInstalledApps(uniform: Boolean, clear: Boolean): List<InstalledApp> {
+    private fun loadInstalledApps(uniform: Boolean, style: Int): List<InstalledApp> {
         val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         return packageManager.queryIntentActivities(query, 0)
             .filter { it.activityInfo.name != MainActivity::class.java.name }
-            .mapNotNull { info ->
-                val icon = runCatching { info.loadIcon(packageManager).undimmed(info.activityInfo.applicationInfo, info.iconResource).toIcon(uniform) }.getOrNull()
-                    ?: return@mapNotNull null
+            .onAllHands { info ->
+                val icon = runCatching { info.loadIcon(packageManager).undimmed(info.activityInfo.applicationInfo, info.iconResource).toIcons(uniform, style) }.getOrNull()
+                    ?: return@onAllHands null
                 InstalledApp(
                     packageName = info.activityInfo.packageName,
                     activityName = info.activityInfo.name,
                     label = info.loadLabel(packageManager).toString(),
-                    icon = icon.asImageBitmap(),
-                    glyph = if (clear) clearGlyph(icon).asImageBitmap() else null,
+                    icon = icon.day.asImageBitmap(),
+                    glyph = icon.glyph?.asImageBitmap(),
+                    night = icon.night?.asImageBitmap(),
                     category = info.activityInfo.applicationInfo.category,
                     installedAt = runCatching {
                         packageManager.getPackageInfo(info.activityInfo.packageName, 0).firstInstallTime
                     }.getOrDefault(0L)
                 )
             }
-            .plus(loadProfileApps(uniform, clear))
+            .plus(loadProfileApps(uniform, style))
             .sortedBy { it.label.lowercase() }
     }
 
     /** Apps in the work profile, or in a second copy such as Dual Messenger, marked with a small badge. */
-    private fun loadProfileApps(uniform: Boolean, clear: Boolean): List<InstalledApp> {
+    private fun loadProfileApps(uniform: Boolean, style: Int): List<InstalledApp> {
         val launcher = getSystemService(LauncherApps::class.java)
         val users = getSystemService(UserManager::class.java)
         val profiles = runCatching { launcher.profiles }.getOrDefault(emptyList()).filter { it != Process.myUserHandle() }
@@ -407,16 +433,17 @@ class MainActivity : ComponentActivity() {
             runCatching { launcher.getActivityList(null, user) }.getOrDefault(emptyList())
                 // Android invents this entry for apps that have no screen to open.
                 .filter { it.componentName.className != "android.app.AppDetailsActivity" }
-                .mapNotNull { info ->
-                    val plain = runCatching {
-                        info.getIcon(0).undimmed(info.applicationInfo, info.applicationInfo.icon).toIcon(uniform)
-                    }.getOrNull() ?: return@mapNotNull null
+                .onAllHands { info ->
+                    val art = runCatching {
+                        info.getIcon(0).undimmed(info.applicationInfo, info.applicationInfo.icon).toIcons(uniform, style)
+                    }.getOrNull() ?: return@onAllHands null
                     InstalledApp(
                         packageName = info.componentName.packageName,
                         activityName = info.componentName.className,
                         label = info.label.toString(),
-                        icon = plain.withWorkBadge().asImageBitmap(),
-                        glyph = if (clear) clearGlyph(plain).withWorkBadge().asImageBitmap() else null,
+                        icon = art.day.withWorkBadge().asImageBitmap(),
+                        glyph = art.glyph?.withWorkBadge()?.asImageBitmap(),
+                        night = art.night?.withWorkBadge()?.asImageBitmap(),
                         category = info.applicationInfo.category,
                         installedAt = info.firstInstallTime,
                         user = user,
@@ -479,6 +506,9 @@ private val squircle: Path by lazy {
         close()
     }
 }
+
+/** Makes something of each one, on as many cores as the phone has to spare. Drawing a hundred icons one after another would keep Home waiting. */
+private fun <T, R : Any> List<T>.onAllHands(make: (T) -> R?): List<R> = parallelStream().map { Optional.ofNullable(make(it)) }.collect(Collectors.toList()).mapNotNull { it.orElse(null) }
 
 /** Looks at the finished picture, since nothing else says where it came from. */
 private fun Drawable.isCutByOneUi(): Boolean {
@@ -543,28 +573,66 @@ fun glyphPixels(pixels: IntArray, size: Int): IntArray {
     }
 }
 
-internal fun Drawable.toIcon(uniform: Boolean): Bitmap {
+/** Draws a layer of an icon that is 108 units wide with the middle 72 visible. */
+private fun Drawable?.layer(): IntArray {
+    val pixels = IntArray(ICON_PX * ICON_PX)
+    if (this == null) return pixels
     val art = Bitmap.createBitmap(ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(art)
-    if (!uniform || this !is AdaptiveIconDrawable) {
-        setBounds(0, 0, ICON_PX, ICON_PX)
-        draw(canvas)
-        if (!uniform) return art
-    } else {
-        // Adaptive layers are 108 units wide with the middle 72 visible.
-        val bleed = ICON_PX / 4
-        listOf(background, foreground).forEach { layer: Drawable? ->
-            layer?.setBounds(-bleed, -bleed, ICON_PX + bleed, ICON_PX + bleed)
-            layer?.draw(canvas)
-        }
+    val bleed = ICON_PX / 4
+    setBounds(-bleed, -bleed, ICON_PX + bleed, ICON_PX + bleed)
+    draw(Canvas(art))
+    art.getPixels(pixels, 0, ICON_PX, 0, 0, ICON_PX, ICON_PX)
+    art.recycle()
+    return pixels
+}
+
+/** The parts this icon is made of, whatever kind it is. */
+internal fun Drawable.parts(): IconLayers {
+    if (this is AdaptiveIconDrawable) {
+        val ground = background.layer()
+        // A ground that is see-through somewhere has no colour of its own there, and stands on white.
+        return layersOf(IntArray(ground.size) { over(ground[it]) }, foreground.layer(), ICON_PX)
     }
-    // Whatever outline the artwork came with is filled out first, so that only the one below can be seen.
+    val art = Bitmap.createBitmap(ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888)
+    setBounds(0, 0, ICON_PX, ICON_PX)
+    draw(Canvas(art))
     val pixels = IntArray(ICON_PX * ICON_PX)
     art.getPixels(pixels, 0, ICON_PX, 0, 0, ICON_PX, ICON_PX)
-    art.setPixels(squareOff(pixels, ICON_PX), 0, ICON_PX, 0, 0, ICON_PX, ICON_PX)
+    art.recycle()
+    // Whatever outline the artwork came with is filled out first, so that only the one below can be seen.
+    return layersOf(squareOff(pixels, ICON_PX), ICON_PX)
+}
+
+private fun over(c: Int): Int = if (c ushr 24 == 255) c else toned(0xFFFFFFFF.toInt(), c or (0xFF shl 24), (c ushr 24) / 255f)
+
+/** Cuts a full square to iOS's outline, and lets its edge catch the light. */
+internal fun IntArray.cut(glass: Boolean = true): Bitmap {
+    val art = Bitmap.createBitmap(this, ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888)
     val masked = Bitmap.createBitmap(ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     paint.shader = BitmapShader(art, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
     Canvas(masked).drawPath(squircle, paint)
-    return masked
+    if (!glass) return masked
+    val pixels = IntArray(ICON_PX * ICON_PX)
+    masked.getPixels(pixels, 0, ICON_PX, 0, 0, ICON_PX, ICON_PX)
+    return Bitmap.createBitmap(rimmed(pixels, ICON_PX), ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888)
 }
+
+/** An icon for [style]: in its own colours always, and as that style needs it. */
+internal class IconArt(val day: Bitmap, val night: Bitmap?, val glyph: Bitmap?)
+
+internal fun Drawable.toIcons(uniform: Boolean, style: Int): IconArt {
+    if (!uniform) {
+        val own = Bitmap.createBitmap(ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888)
+        setBounds(0, 0, ICON_PX, ICON_PX)
+        draw(Canvas(own))
+        return IconArt(own, null, if (style == ICON_STYLE_CLEAR) clearGlyph(own) else null)
+    }
+    val parts = parts()
+    return IconArt(
+        dayIcon(parts).cut(), if (style == ICON_STYLE_DARK) nightIcon(parts).cut() else null,
+        if (style == ICON_STYLE_CLEAR || style == ICON_STYLE_TINTED) glyphOf(parts).cut(glass = false) else null
+    )
+}
+
+internal fun Drawable.toIcon(uniform: Boolean): Bitmap = toIcons(uniform, ICON_STYLE_DEFAULT).day

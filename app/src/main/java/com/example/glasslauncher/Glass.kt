@@ -2,7 +2,6 @@ package com.example.glasslauncher
 
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
-import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
@@ -29,14 +28,14 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Paint
-import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.ShaderBrush
-import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.scale
@@ -209,6 +208,8 @@ val LocalGlassModule = staticCompositionLocalOf { false }
  */
 class Mist {
     var layer by mutableStateOf<GraphicsLayer?>(null)
+    /** The picture behind it is whole, also where Home has no photo of its own. */
+    var whole = false
 
     companion object {
         /** The blurred picture is this many times smaller than the screen. */
@@ -217,6 +218,9 @@ class Mist {
 }
 
 val LocalMist = staticCompositionLocalOf<Mist?> { null }
+
+/** How much a panel darkens what is behind it, where that is not Home. */
+val LocalPanelDim = staticCompositionLocalOf<Float?> { null }
 
 /**
  * What an iPhone's modules do to the screen behind them, taken from a hundred pairs of points just inside and just
@@ -280,15 +284,6 @@ private class Lens {
         set(shape, origin, imageOffset, imageScale)
         return ShaderBrush(shader)
     }
-
-    /** Softens and then bends whatever a layer has drawn. */
-    fun effect(shape: LensShape, blur: Float): RenderEffect {
-        set(shape, Offset.Zero, Offset.Zero, 1f)
-        return AndroidRenderEffect.createChainEffect(
-            AndroidRenderEffect.createRuntimeShaderEffect(shader, "backdrop"),
-            AndroidRenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP)
-        ).asComposeRenderEffect()
-    }
 }
 
 /** Null when this phone runs the lens, otherwise why it cannot. Shown in SKUI Settings. */
@@ -302,17 +297,18 @@ val lensProblem: String? by lazy {
 
 /**
  * Liquid Glass. On the Home Screen it bends the SKUI wallpaper photo; in panels it bends the Home
- * Screen itself. [lucid] glass has no tint and hardly any blur. Touching it lights it from the fingertip and makes it swell and stretch like gel.
+ * Screen itself, softened by [haze]. [frost] softens the photo as well, for glass with words on it: a clear lens would bend whatever has hard edges into smears
+ * behind them. [lucid] glass has no tint and hardly any blur. Touching it lights it from the fingertip and makes it swell and stretch like gel.
  */
 @Composable
-fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false): Modifier {
+fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false, haze: Dp = 8.dp, frost: Boolean = false): Modifier {
     val prefs = LauncherState.prefs
     val onFrost = LocalGlassOnFrost.current
     val other = LocalGlassPhoto.current
     val backdrop = when {
         LocalGlassPlain.current -> null
-        other != null -> if (onFrost) other.frosted else other.backdrop
-        else -> if (onFrost) LauncherState.frosted else LauncherState.backdrop
+        other != null -> if (onFrost) other.frosted else if (frost) other.frosted ?: other.backdrop else other.backdrop
+        else -> if (onFrost) LauncherState.frosted else if (frost) LauncherState.frosted ?: LauncherState.backdrop else LauncherState.backdrop
     }
     val live = LocalGlassSource.current
     val presence = LocalGlassPresence.current
@@ -320,7 +316,7 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false): Mod
     val module = LocalGlassModule.current
     val plain = LocalGlassPlain.current
     val mist = LocalMist.current
-    val dim = if (module) Ios.panelDim else 0f
+    val dim = if (module) LocalPanelDim.current ?: Ios.panelDim else 0f
     val material = remember(dim) { Paint().apply { colorFilter = ColorFilter.colorMatrix(ColorMatrix(moduleMatrix(dim))) } }
     var origin by remember { mutableStateOf(Offset.Zero) }
     var root by remember { mutableStateOf(IntSize.Zero) }
@@ -329,6 +325,8 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false): Mod
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) runCatching { Lens() }.getOrNull() else null
     }
     val behind = if (live != null && lens != null) rememberGraphicsLayer() else null
+    // Soft glass needs no more than a quarter of the picture. Clear glass keeps all of it.
+    val smaller = if (haze >= 6.dp && !lucid) 4f else 1f
     val base = if (prefs.darkGlassTint) Color(0xFF0B0E14) else Color.White
     // With no photo there is nothing opaque to look through, so the glass gets a little body of its own.
     // Over live icons it is a little denser, so that labels on it stay readable.
@@ -387,7 +385,7 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false): Mod
         .clip(shape)
         .drawBehind {
             if (module) {
-                val behindPanel = if (plain || LauncherState.wallpaper == null) null else mist?.layer
+                val behindPanel = if (plain || (LauncherState.wallpaper == null && mist?.whole != true)) null else mist?.layer
                 if (behindPanel != null && root.width > 0) {
                     drawIntoCanvas { canvas ->
                         canvas.saveLayer(Rect(0f, 0f, size.width, size.height), material)
@@ -427,11 +425,15 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false): Mod
                 light = GlassLight.direction, touch = touch, glow = press.value.coerceIn(0f, 1f)
             )
             if (live != null && behind != null) {
-                behind.record(IntSize(ceil(size.width).toInt(), ceil(size.height).toInt())) {
-                    translate(-origin.x, -origin.y) { drawLayer(live) }
+                // Blur and lens as one effect draw nothing at all on a Galaxy, although each of them works by itself: Home was seen through the glass, sharp and
+                // only darkened. So a small copy is softened first, as it is behind Control Center, and the lens adds no more than its tint and its light.
+                behind.record(IntSize(ceil(size.width / smaller).toInt().coerceAtLeast(1), ceil(size.height / smaller).toInt().coerceAtLeast(1))) {
+                    scale(1f / smaller, 1f / smaller, Offset.Zero) { translate(-origin.x, -origin.y) { drawLayer(live) } }
                 }
-                behind.renderEffect = lens.effect(form, (if (lucid) 1.5f else 8f).dp.toPx())
-                drawLayer(behind)
+                val soft = ((if (lucid) 1.5.dp else haze).toPx() / smaller).coerceAtLeast(0.5f)
+                behind.renderEffect = BlurEffect(soft, soft, TileMode.Clamp)
+                scale(smaller, smaller, Offset.Zero) { drawLayer(behind) }
+                drawRect(lens.brush(null, form, origin, Offset.Zero, 1f))
             } else {
                 // Same mapping as ContentScale.Crop, so the glass lines up with the wallpaper behind it.
                 val scale = if (backdrop == null) 1f else coverScale(root, backdrop)
@@ -473,7 +475,8 @@ fun GlassCard(
     modifier: Modifier = Modifier,
     contentAlignment: Alignment = Alignment.TopStart,
     gel: Boolean = true,
+    frost: Boolean = false,
     content: @Composable BoxScope.() -> Unit
 ) {
-    Box(modifier = modifier.glass(radius.dp, gel), contentAlignment = contentAlignment, content = content)
+    Box(modifier = modifier.glass(radius.dp, gel, frost = frost), contentAlignment = contentAlignment, content = content)
 }

@@ -1,8 +1,11 @@
 package com.example.glasslauncher
 
 import android.app.ActivityOptions
+import android.app.KeyguardManager
 import android.app.Notification
+import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.RemoteInput
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -19,8 +22,10 @@ import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import android.os.UserHandle
@@ -33,6 +38,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import java.time.Duration
+import java.time.ZonedDateTime
 import java.util.concurrent.Executors
 
 /** One notification, ready to draw. */
@@ -56,8 +63,16 @@ class Notice(
     /** Set for calls, timers, directions and the like, which the Dynamic Island shows as they happen. */
     val live: LiveInfo? = null,
     /** The app keeps this one up for as long as something is going on. */
-    val lasting: Boolean = false
+    val lasting: Boolean = false,
+    /** Set when it can be answered with typed words, right where it stands. */
+    val reply: ReplyWay? = null
 )
+
+/** Where typed words have to go for the app behind a notification to take them as an answer. */
+class ReplyWay(val label: String, internal val intent: PendingIntent, internal val inputs: Array<RemoteInput>, internal val key: String)
+
+/** How long from [now] until eight in the morning of the next day. */
+internal fun untilMorning(now: ZonedDateTime): Long = Duration.between(now, now.toLocalDate().plusDays(1).atTime(8, 0).atZone(now.zone)).toMillis()
 
 /** One song that is still to come. */
 internal class QueueLine(val id: Long, val title: String, val artist: String, val art: ImageBitmap?)
@@ -180,6 +195,20 @@ object PhoneFeed {
         runCatching { service?.cancelNotification(notice.key) }
     }
 
+    /** Takes them away and has Android bring them back after [millis], here and in Samsung's own list. */
+    fun later(group: List<Notice>, millis: Long) = group.filter { it.clearable }.forEach { notice ->
+        notices = notices.filter { it.key != notice.key }
+        runCatching { service?.snoozeNotification(notice.key, millis) }
+    }
+
+    /** Hands [words] to the app as if they had been typed into Android's own notification. Returns whether Android took them. */
+    fun reply(context: Context, way: ReplyWay, words: String): Boolean = runCatching {
+        val filled = Intent().addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+        RemoteInput.addResultsToIntent(way.inputs, filled, Bundle().apply { putCharSequence(way.key, words) })
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) RemoteInput.setResultsSource(filled, RemoteInput.SOURCE_FREE_FORM_INPUT)
+        way.intent.send(context, 0, filled)
+    }.isSuccess
+
     fun clear(group: List<Notice>) = group.filter { it.clearable }.forEach { clear(it) }
 
     fun open(context: Context, notice: Notice) {
@@ -231,6 +260,20 @@ private val likeWords = Regex("like|favou?rite|heart|love|thumb.?up|save|add to 
 private val unlikeWords = Regex("unlike|un.?favou?rite|unheart|unsave|remove|liked\\b|un.?star", RegexOption.IGNORE_CASE)
 private val voiceRecorders = setOf("com.sec.android.app.voicenote", "com.google.android.apps.recorder")
 private val recorders = setOf("com.samsung.android.app.smartcapture", "com.samsung.android.app.screenrecorder")
+
+/**
+ * Whether Android lets a notification pop up over the screen. The same rules as its own, so that SKUI's banner is there whenever Samsung's is, and only then.
+ * Calls and alarms are left to Samsung: one that did not show would be missed. [group] says that it belongs to a group, and [alert] which of a group may speak up.
+ */
+internal fun popsUp(
+    importance: Int, muted: Int, heard: Boolean, flags: Int, category: String?, fullScreen: Boolean, group: Boolean, alert: Int, known: Boolean, music: Boolean
+): Boolean {
+    val summary = flags and Notification.FLAG_GROUP_SUMMARY != 0
+    return importance >= NotificationManager.IMPORTANCE_HIGH && muted and NotificationManager.Policy.SUPPRESSED_EFFECT_PEEK == 0 && heard && !fullScreen && !music &&
+        category != Notification.CATEGORY_CALL && category != Notification.CATEGORY_ALARM &&
+        !(known && flags and Notification.FLAG_ONLY_ALERT_ONCE != 0) &&
+        !(group && summary && alert == Notification.GROUP_ALERT_CHILDREN) && !(group && !summary && alert == Notification.GROUP_ALERT_SUMMARY)
+}
 
 /** Kinds of permanent notification worth showing, much as iOS shows Live Activities. */
 private val liveKinds = setOf(
@@ -287,6 +330,7 @@ class SkuiNotificationService : NotificationListenerService() {
     override fun onListenerConnected() {
         PhoneFeed.service = this
         PhoneFeed.connected = true
+        runCatching { here.addAll(activeNotifications.orEmpty().map { it.key }) }
         refresh()
         val manager = getSystemService(MediaSessionManager::class.java)
         val self = ComponentName(this, SkuiNotificationService::class.java)
@@ -301,7 +345,43 @@ class SkuiNotificationService : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) = refresh()
 
-    override fun onNotificationRemoved(sbn: StatusBarNotification?) = refresh()
+    override fun onNotificationPosted(sbn: StatusBarNotification?, order: RankingMap?) {
+        if (sbn != null) runCatching { pop(sbn, order) }
+        refresh()
+    }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        if (sbn != null) {
+            here.remove(sbn.key)
+            Banners.gone(sbn.key)
+        }
+        refresh()
+    }
+
+    /** What has been there before, since Android pops some up only the first time. */
+    private val here = HashSet<String>()
+
+    /** Shows it as a banner if Samsung would now let it pop up. */
+    private fun pop(sbn: StatusBarNotification, order: RankingMap?) {
+        val known = !here.add(sbn.key)
+        if (!LauncherState.prefs.banners || !Banners.ready || sbn.packageName == packageName) return
+        if (ownerName(sbn.packageName, sbn.user.takeIf { it != Process.myUserHandle() }) in LauncherState.prefs.hiddenApps.map { ownerOf(it) }) return
+        val rank = Ranking()
+        if (order?.getRanking(sbn.key, rank) != true) return
+        val note = sbn.notification
+        val pops = popsUp(
+            rank.importance, rank.suppressedVisualEffects, !rank.isAmbient && rank.matchesInterruptionFilter() && (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !rank.isSuspended),
+            note.flags, note.category, note.fullScreenIntent != null, note.group != null, note.groupAlertBehavior, known, note.extras.containsKey(Notification.EXTRA_MEDIA_SESSION)
+        )
+        if (!pops || getSystemService(KeyguardManager::class.java).isKeyguardLocked || !getSystemService(PowerManager::class.java).isInteractive) return
+        val secret = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && rank.lockscreenVisibilityOverride == Notification.VISIBILITY_SECRET
+        runCatching {
+            work.execute {
+                val notice = runCatching { build(sbn, secret) }.getOrNull()?.takeIf { it.title.isNotBlank() || it.text.isNotBlank() } ?: return@execute
+                main.post { Banners.show(notice) }
+            }
+        }
+    }
 
     private fun stopFeed() {
         runCatching { sessions?.removeOnActiveSessionsChangedListener(sessionsChanged) }
@@ -326,9 +406,12 @@ class SkuiNotificationService : NotificationListenerService() {
     private fun load() {
         val active = runCatching { activeNotifications.orEmpty().toList() }.getOrDefault(emptyList())
         val order = runCatching { currentRanking }.getOrNull()
+        val hiddenOwners = LauncherState.prefs.hiddenApps.map { ownerOf(it) }.toSet()
         val children = active.filter { it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0 }
             .map { it.groupKey }.toSet()
         val shown = active.mapNotNull { sbn ->
+            // As on iOS, an app that is hidden does not show itself here either.
+            if (hiddenOwners.isNotEmpty() && ownerName(sbn.packageName, sbn.user.takeIf { it != Process.myUserHandle() }) in hiddenOwners) return@mapNotNull null
             // SKUI's own recording is in the island already.
             if (sbn.packageName == packageName && sbn.isOngoing) return@mapNotNull null
             val note = sbn.notification
@@ -369,7 +452,11 @@ class SkuiNotificationService : NotificationListenerService() {
             time = if (note.`when` > 0L) note.`when` else sbn.postTime,
             picture = draw(note.getLargeIcon()?.loadDrawable(this)),
             open = note.contentIntent,
-            // Buttons that want typed text open the app instead.
+            reply = note.actions.orEmpty().firstNotNullOfOrNull { button ->
+                val typed = button.remoteInputs?.firstOrNull { it.allowFreeFormInput }
+                if (typed == null || button.actionIntent == null) null else ReplyWay(button.title?.toString().orEmpty(), button.actionIntent, button.remoteInputs, typed.resultKey)
+            },
+            // The button that wants typed words has a field of its own instead.
             actions = note.actions.orEmpty().filter { it.remoteInputs.isNullOrEmpty() && it.actionIntent != null }
                 .take(3).map { it.title.toString() to it.actionIntent },
             clearable = sbn.isClearable,

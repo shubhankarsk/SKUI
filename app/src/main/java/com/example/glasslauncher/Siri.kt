@@ -114,6 +114,7 @@ fun Context.openSiri(typed: Boolean = false, overLock: Boolean = false, apart: B
     val home = SiriHost.atHome
     if (home != null && !overLock && !apart) return home.begin(typed)
     SiriActivity.overLock = overLock
+    SiriActivity.ours = true
     open(Intent(this, SiriActivity::class.java).putExtra(TYPED, typed).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION))
 }
 
@@ -173,6 +174,22 @@ class SiriActivity : ComponentActivity() {
     internal companion object {
         /** Set by SKUI itself just before it opens Siri. Other apps can open this window, but not over the lock. */
         var overLock = false
+        /** Set along with it. Without it somebody else has opened this window. */
+        var ours = false
+
+        /** The parts of Android that open an assistant when its owner presses the side button. */
+        private val phone = setOf("android", "com.android.systemui")
+    }
+
+    /** Whether this was opened by the owner's hand, as far as Android says: by SKUI, or by the phone itself. */
+    private fun trusted(from: Intent): Boolean {
+        val mine = ours
+        ours = false
+        if (mine) return true
+        // An app may name anybody here as the one who sent it. Without that claim Android tells the truth.
+        from.removeExtra(Intent.EXTRA_REFERRER)
+        from.removeExtra(Intent.EXTRA_REFERRER_NAME)
+        return referrer?.host in phone
     }
 
     /** Over the lock only when it was called there. */
@@ -203,13 +220,16 @@ class SiriActivity : ComponentActivity() {
             SiriStage(siri, null, ((inset - 34.dp) / 2).coerceAtLeast(2.dp))
         }
         hideBar()
+        siri.strange = !trusted(intent)
         siri.begin(intent.getBooleanExtra(TYPED, false))
     }
 
     /** Called again while it is up: the side button starts a new request. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         place()
+        siri.strange = !trusted(intent)
         siri.begin(intent.getBooleanExtra(TYPED, false))
     }
 

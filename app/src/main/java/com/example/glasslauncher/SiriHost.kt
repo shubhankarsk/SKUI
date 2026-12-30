@@ -65,7 +65,10 @@ enum class SiriPhase { Off, Listening, Thinking, Answer }
 class Person(val name: String, val number: String, val kind: String, val picture: ImageBitmap?)
 
 /** Something in the calendar. [end] is the same as [start] for a reminder. */
-class DayEvent(val title: String, val start: Long, val end: Long, val allDay: Boolean, val color: Int, val place: String)
+class DayEvent(val title: String, val start: Long, val end: Long, val allDay: Boolean, val color: Int, val place: String) {
+    /** The same without a word of what it is, for a phone that is locked. */
+    fun unnamed() = DayEvent("Event", start, end, allDay, color, "")
+}
 
 /** Everything Siri's screen shows and asks for, whoever does the thinking: SKUI itself, or Bixby behind it. */
 interface SiriFace {
@@ -493,6 +496,9 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
 
     private var unlocking = false
 
+    /** Another app has opened Siri, and not its owner. */
+    var strange = false
+
     /** Brings up the phone's own lock, when there is one, and tells whether it was opened. */
     private suspend fun unlocked(): Boolean {
         val guard = activity.getSystemService(KeyguardManager::class.java)
@@ -585,6 +591,7 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
     private fun readContacts(): List<Contact> {
         val found = LinkedHashMap<Long, Contact>()
         val phone = ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+        Trace.note(Trace.Kind.Contacts, "Siri")
         val columns = arrayOf("contact_id", "display_name", "data1", "data2", "data3", "is_super_primary", "starred", "photo_thumb_uri")
         activity.contentResolver.query(phone, columns, null, null, "display_name")?.use { row ->
             while (row.moveToNext()) {
@@ -657,6 +664,8 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
         }.getOrDefault(false)
         // Short numbers are only ever filled in. The person makes that call.
         if (emergency || !allowed(Manifest.permission.CALL_PHONE)) return go(Intent(Intent.ACTION_DIAL, number))
+        // Opened by another app, Siri might be hearing that app's voice. Then nobody is called without a tap.
+        if (strange) return SiriReply("Call ${person.name}?", buttons = listOf(SiriButton("Cancel") { end() }, SiriButton("Call", true) { callNow(person) }))
         return SiriReply(
             "Calling ${person.name}.", SiriCard.Calling(person, System.currentTimeMillis() + CALL_WAIT),
             buttons = listOf(SiriButton("Cancel") { end() }, SiriButton("Call Now", true) { callNow(person) })

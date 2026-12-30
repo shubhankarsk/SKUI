@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material.icons.rounded.ViewCarousel
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.Widgets
@@ -91,7 +92,7 @@ private val Danger = Color(0xFFFF3B30)
 /** Android asks before it deletes anything. Work apps can only be removed by the company that manages them. */
 internal fun Context.deleteApp(app: InstalledApp) {
     if (app.user != null) return openAppPage(app)
-    open(Intent(Intent.ACTION_DELETE, Uri.parse("package:${app.packageName}")))
+    Guard.pass(this, Area.Deletes, "Delete “${app.label}”") { open(Intent(Intent.ACTION_DELETE, Uri.parse("package:${app.packageName}"))) }
 }
 
 private fun Context.openAppPage(app: InstalledApp) {
@@ -188,7 +189,7 @@ internal fun QuickActions(
                     transformOrigin = TransformOrigin(if (onLeft) 0.12f else 0.88f, if (below) 0f else 1f)
                 }
                 .width(pt(Ios.MENU_WIDTH))
-                .glass(radius, gel = false)
+                .glass(radius, gel = false, haze = 24.dp)
         ) {
             Column(
                 Modifier.background(if (dark) Color(0xFF1E1E22).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.8f))
@@ -207,7 +208,10 @@ internal fun QuickActions(
                         context.shareApp(app)
                     }
                 }
-                if (app != null) MenuRow("Hide App", Icons.Rounded.VisibilityOff, ink) { onHide(app) }
+                if (app != null) {
+                    val gone = app.key in LauncherState.prefs.hiddenApps
+                    MenuRow(if (gone) "Don’t Hide App" else "Hide App", if (gone) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, ink) { onHide(app) }
+                }
                 if (!ask.inLibrary && !locked) MenuRow("Edit Home Screen", Icons.Rounded.Smartphone, ink, onEdit)
                 if (app != null) {
                     MenuRow("App Info", Icons.Rounded.Info, ink) {
@@ -222,7 +226,8 @@ internal fun QuickActions(
                     val art = rememberShortcutArt(shortcut)
                     MenuRow(shortcut.shortLabel?.toString().orEmpty(), null, ink, onClick = {
                         onClose()
-                        runCatching { context.getSystemService(LauncherApps::class.java).startShortcut(shortcut, null, null) }
+                        val start = { runCatching { context.getSystemService(LauncherApps::class.java).startShortcut(shortcut, null, null) } }
+                        if (app == null) start() else Arrivals.open(context, app) { start() }
                     }, art = art)
                 }
                 if (!ask.inLibrary) {
@@ -266,7 +271,7 @@ internal fun EditMenu(
     ) {
         // A touch anywhere else puts it away.
         Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { onClose() } }) {
-            Box(modifier.width(pt(Ios.MENU_WIDTH)).glass(pt(Ios.MENU_CORNER), gel = false)) {
+            Box(modifier.width(pt(Ios.MENU_WIDTH)).glass(pt(Ios.MENU_CORNER), gel = false, frost = true)) {
                 Column(
                     Modifier.background(if (dark) Color(0xFF1E1E22).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.8f))
                         .padding(vertical = pt(9f))

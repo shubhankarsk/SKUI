@@ -50,6 +50,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 object Bixby {
     /** All of Bixby's parts begin like this. */
     const val FAMILY = "com.samsung.android.bixby"
+    /** Those that put up a window when it is called. */
+    val apps = setOf("$FAMILY.agent", "$FAMILY.wakeup")
 
     private val rooms = Regex("setting|preference|onboard|provision|enrol|regist|training|labs|permission|license|agreement|history|webview|tutorial", RegexOption.IGNORE_CASE)
     private var quietUntil = 0L

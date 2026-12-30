@@ -18,6 +18,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -120,6 +122,8 @@ internal fun DetailCard(
                 }
             }
             .glass(if (away) corner else startCorner)
+            // Over an app whose picture there is none of, a list has to be on something of its own, or the app's words stand between its lines.
+            .then(if (LocalGlassPlain.current) Modifier.drawBehind { drawRect(Color(0xFF2A2A2D), alpha = (open.value * 1.6f).coerceIn(0f, 0.97f)) } else Modifier)
             // A touch on the card itself must not close it.
             .pointerInput(Unit) { detectTapGestures { } },
         contentAlignment = Alignment.Center
@@ -161,7 +165,7 @@ internal fun ConnectivityDetail(controls: Controls, onMore: (Detail) -> Unit) {
                     val kind = kindOf(id)!!
                     val on = controls.on(id)
                     val more = detailOf(id)
-                    val how = when (id) {
+                    val how = PhoneControls.pending[id]?.let { if (it) "Turning On…" else "Turning Off…" } ?: when (id) {
                         "wifi" -> if (!on) "Off" else links.wifiName.ifEmpty { if (links.wifi) "Connected" else "Not Connected" }
                         "bluetooth" -> if (!on) "Off" else links.devices.firstOrNull() ?: "On"
                         "data" -> if (!on) "Off" else rememberNetworkName().ifEmpty { "On" }
@@ -198,7 +202,9 @@ internal fun ConnectivityDetail(controls: Controls, onMore: (Detail) -> Unit) {
 @Composable
 private fun BigToggle(icon: ImageVector, told: String, on: Boolean, tint: Color, size: Float = 60f, onHold: (() -> Unit)? = null, onClick: () -> Unit) {
     Box(
-        Modifier.size(pt(size)).clip(CircleShape).background(if (on) tint else Ios.moduleButton).combinedClickable(onLongClick = onHold, onClick = onClick)
+        Modifier.size(pt(size)).clip(CircleShape).background(if (on) tint else Ios.moduleButton)
+            // The glass around it already lights up. Android's own grey over the button would look as if it could not be used.
+            .combinedClickable(remember { MutableInteractionSource() }, indication = null, onLongClick = onHold, onClick = onClick)
             .semantics { contentDescription = told },
         contentAlignment = Alignment.Center
     ) { Icon(icon, null, Modifier.size(pt(size * 0.47f)), Color.White) }

@@ -336,7 +336,8 @@ fun SongCard(media: Media, audio: AudioManager, active: Boolean) {
                 Cover(media, 12.dp, Modifier.size(58.dp))
                 Spacer(Modifier.width(12.dp))
                 SongName(media, media.playing, 16, Modifier.weight(1f))
-                SoundBars(media.playing && active, Color.White.copy(alpha = 0.85f), Modifier.width(22.dp).height(20.dp))
+                // At rest they were six dots that looked like a part of the title.
+                if (media.playing) SoundBars(active, Color.White.copy(alpha = 0.85f), Modifier.padding(start = 10.dp).width(22.dp).height(20.dp))
             }
             Scrubber(media, active)
             MediaControls(audio, media.playing, 36.dp)
