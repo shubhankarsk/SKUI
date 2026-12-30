@@ -38,9 +38,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.IosShare
+import androidx.compose.material.icons.rounded.Redo
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Undo
+import androidx.compose.material.icons.rounded.ViewCarousel
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -136,7 +141,9 @@ internal fun QuickActions(
     onEdit: () -> Unit,
     onSize: (Pair<Int, Int>) -> Unit,
     onWidgets: (String) -> Unit,
-    onConfigure: (Int) -> Unit,
+    onConfigure: (Entry.Widget) -> Unit,
+    onHide: (InstalledApp) -> Unit,
+    locked: Boolean,
     onRemoveApp: (InstalledApp) -> Unit,
     onRemoveWidget: (String) -> Unit,
     onClose: () -> Unit
@@ -200,15 +207,16 @@ internal fun QuickActions(
                         context.shareApp(app)
                     }
                 }
-                if (!ask.inLibrary) MenuRow("Edit Home Screen", Icons.Rounded.Smartphone, ink, onEdit)
+                if (app != null) MenuRow("Hide App", Icons.Rounded.VisibilityOff, ink) { onHide(app) }
+                if (!ask.inLibrary && !locked) MenuRow("Edit Home Screen", Icons.Rounded.Smartphone, ink, onEdit)
                 if (app != null) {
                     MenuRow("App Info", Icons.Rounded.Info, ink) {
                         onClose()
                         context.openAppPage(app)
                     }
                 }
-                if (widget != null && widget.widgetId != 0 && Widgets.canEdit(widget.widgetId)) {
-                    MenuRow("Edit Widget", Icons.Rounded.Tune, ink) { onConfigure(widget.widgetId) }
+                if (widget != null && (OwnWidget.of(widget.key)?.editable == true || (widget.widgetId != 0 && Widgets.canEdit(widget.widgetId)))) {
+                    MenuRow("Edit Widget", Icons.Rounded.Tune, ink) { onConfigure(widget) }
                 }
                 shortcuts.forEach { shortcut ->
                     val art = rememberShortcutArt(shortcut)
@@ -219,19 +227,13 @@ internal fun QuickActions(
                 }
                 if (!ask.inLibrary) {
                     // The last row turns an app into a widget and back, as pictures of the sizes.
-                    val sizes = remember(ask) {
-                        when {
-                            widget == null -> listOf(2 to 2, 4 to 2)
-                            widget.widgetId == 0 -> listOf(2 to 2, 4 to 2)
-                            else -> Widgets.info(widget.widgetId)?.let { Widgets.sizes(context, it) }.orEmpty()
-                        }
-                    }
+                    val sizes = remember(ask) { if (widget == null) listOf(2 to 2, 4 to 2) else sizesOf(context, widget) }
                     if (ask.entry !is Entry.Folder) {
                         Row(
                             Modifier.fillMaxWidth().height(pt(44f)).padding(horizontal = pt(14f)),
                             horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
                         ) {
-                            SizeMark(0 to 0, ink, chosen = widget == null) { if (widget != null) onRemoveWidget(widget.id) else onClose() }
+                            if (widget == null || OwnWidget.of(widget.key) == null) SizeMark(0 to 0, ink, chosen = widget == null) { if (widget != null) onRemoveWidget(widget.id) else onClose() }
                             sizes.forEach { size ->
                                 SizeMark(size, ink, chosen = widget != null && size == widget.w to widget.h) { onSize(size) }
                             }
@@ -251,7 +253,10 @@ internal fun QuickActions(
 
 /** What the Edit button opens: the same glass and rows as an icon's menu, growing out of the button. */
 @Composable
-internal fun EditMenu(shown: Boolean, onWidgets: () -> Unit, onCustomize: () -> Unit, onClose: () -> Unit, modifier: Modifier) {
+internal fun EditMenu(
+    shown: Boolean, onWidgets: () -> Unit, onCustomize: () -> Unit, onWallpaper: () -> Unit, onPages: () -> Unit, onUndo: (() -> Unit)?, onRedo: (() -> Unit)?,
+    onClose: () -> Unit, modifier: Modifier
+) {
     val dark = isSystemInDarkTheme()
     val ink = if (dark) Color.White else Color(0xFF1C1C1E)
     val origin = TransformOrigin(0.16f, 0f)
@@ -266,8 +271,20 @@ internal fun EditMenu(shown: Boolean, onWidgets: () -> Unit, onCustomize: () -> 
                     Modifier.background(if (dark) Color(0xFF1E1E22).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.8f))
                         .padding(vertical = pt(9f))
                 ) {
+                    // As on iOS 27, the last changes can be taken back, and made again.
+                    Row(Modifier.fillMaxWidth().padding(horizontal = pt(14f), vertical = pt(3f)), horizontalArrangement = Arrangement.spacedBy(pt(8f))) {
+                        listOf(Triple("Undo", Icons.Rounded.Undo, onUndo), Triple("Redo", Icons.Rounded.Redo, onRedo)).forEach { (name, sign, go) ->
+                            Box(
+                                Modifier.weight(1f).height(pt(38f)).clip(CircleShape).background(ink.copy(alpha = if (go == null) 0.04f else 0.1f))
+                                    .clickable(enabled = go != null) { go?.invoke() }.semantics { contentDescription = name },
+                                contentAlignment = Alignment.Center
+                            ) { Icon(sign, null, Modifier.size(pt(20f)), ink.copy(alpha = if (go == null) 0.3f else 1f)) }
+                        }
+                    }
                     MenuRow("Add Widget", Icons.Rounded.Widgets, ink, onWidgets)
                     MenuRow("Customize", Icons.Rounded.Tune, ink, onCustomize)
+                    MenuRow("Edit Wallpaper", Icons.Rounded.Wallpaper, ink, onWallpaper)
+                    MenuRow("Edit Pages", Icons.Rounded.ViewCarousel, ink, onPages)
                 }
             }
         }

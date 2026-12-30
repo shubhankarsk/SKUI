@@ -7,6 +7,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -17,6 +18,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.concurrent.thread
+import org.json.JSONArray
+import org.json.JSONObject
 
 const val ICON_STYLE_DEFAULT = 0
 const val ICON_STYLE_DARK = 1
@@ -25,6 +28,9 @@ const val ICON_STYLE_CLEAR = 3
 
 /** Raised when the glass is redesigned, so old saved slider values do not carry over to it. */
 private const val GLASS_VERSION = 3
+
+/** What a backup leaves out, because it says something about this phone alone. */
+private val ownToThisPhone = setOf("wallpaper_path", "matched_wallpaper", "aims_at_icons", "started_at", "recent_apps")
 
 data class LauncherPreferencesState(
     val darkGlassTint: Boolean = true,
@@ -79,6 +85,46 @@ data class LauncherPreferencesState(
     val islandGlass: Boolean = true,
     val islandEverywhere: Boolean = true,
     val edgePanels: Boolean = true,
+    /** Icons stay where they are put, with gaps between them, as since iOS 18. Off, they close up. */
+    val freePlacement: Boolean = true,
+    /** Holding an empty spot does not start editing, and nothing can be dragged by accident. */
+    val lockLayout: Boolean = false,
+    /** New apps get an icon on Home, not only a place in the App Library. */
+    val newAppsHome: Boolean = true,
+    /** The Search button over the Dock. Without it the page dots stay there. */
+    val searchPill: Boolean = true,
+    /** Badges in the App Library as well as on Home. */
+    val libraryBadges: Boolean = false,
+    /** What a pull down on Home opens: 0 for Search or Ask, 1 for Notification Center, 2 for nothing. */
+    val homePull: Int = 0,
+    /** What two taps on an empty spot do: 0 for nothing, 1 for locking the phone, 2 for Siri. */
+    val doubleTap: Int = 0,
+    /** Apps that show nowhere in SKUI but in its Settings. */
+    val hiddenApps: Set<String> = emptySet(),
+    /** The wallpaper out of focus behind the icons, as iOS offers for its Home Screen. */
+    val wallpaperBlur: Boolean = false,
+    val haptics: Boolean = true,
+    /** An app that is left while it plays or counts goes into the island, not into its icon. */
+    val islandTakesApps: Boolean = true,
+    /** An app's own activity is left out of the island while that app is on the screen, as on an iPhone. */
+    val islandYields: Boolean = true,
+    /** The kinds of activity the island leaves out, one bit for each [LiveKind]. */
+    val islandHides: Int = 0,
+    /** The announcements it leaves out: 1 for the battery, 2 for headphones, 4 for Focus, 8 for the ring switch. */
+    val islandQuiet: Int = 0,
+    /** A tap unfolds the island and holding it goes to the app, the other way round from iOS. */
+    val islandTapOpens: Boolean = false,
+    /** How long an open island stays open when it is left alone. */
+    val islandSeconds: Int = 8,
+    val batteryPercent: Boolean = true,
+    /** Every notification by itself instead of one stack for each app. */
+    val noticeList: Boolean = false,
+    val recordMic: Boolean = false,
+    /** Records at the full resolution of the screen instead of 1080 lines. */
+    val recordFull: Boolean = false,
+    val recordCountdown: Boolean = true,
+    /** Lets the second accessibility service, when it is on, press the buttons of Samsung's own panel. */
+    val panelButtons: Boolean = true,
     val panelsTipDismissed: Boolean = false
 )
 
@@ -131,6 +177,28 @@ class LauncherPrefsStore(context: Context) {
             islandGlass = prefs.getBoolean("island_glass", d.islandGlass),
             islandEverywhere = prefs.getBoolean("island_everywhere", d.islandEverywhere),
             edgePanels = prefs.getBoolean("edge_panels", d.edgePanels),
+            freePlacement = prefs.getBoolean("free_placement", d.freePlacement),
+            lockLayout = prefs.getBoolean("lock_layout", d.lockLayout),
+            newAppsHome = prefs.getBoolean("new_apps_home", d.newAppsHome),
+            searchPill = prefs.getBoolean("search_pill", d.searchPill),
+            libraryBadges = prefs.getBoolean("library_badges", d.libraryBadges),
+            homePull = prefs.getInt("home_pull", d.homePull),
+            doubleTap = prefs.getInt("double_tap", d.doubleTap),
+            hiddenApps = prefs.getStringSet("hidden_apps", null)?.toSet() ?: d.hiddenApps,
+            wallpaperBlur = prefs.getBoolean("wallpaper_blur", d.wallpaperBlur),
+            haptics = prefs.getBoolean("haptics", d.haptics),
+            islandTakesApps = prefs.getBoolean("island_takes_apps", d.islandTakesApps),
+            islandYields = prefs.getBoolean("island_yields", d.islandYields),
+            islandHides = prefs.getInt("island_hides", d.islandHides),
+            islandQuiet = prefs.getInt("island_quiet", d.islandQuiet),
+            islandTapOpens = prefs.getBoolean("island_tap_opens", d.islandTapOpens),
+            islandSeconds = prefs.getInt("island_seconds", d.islandSeconds),
+            batteryPercent = prefs.getBoolean("battery_percent", d.batteryPercent),
+            noticeList = prefs.getBoolean("notice_list", d.noticeList),
+            recordMic = prefs.getBoolean("record_mic", d.recordMic),
+            recordFull = prefs.getBoolean("record_full", d.recordFull),
+            recordCountdown = prefs.getBoolean("record_countdown", d.recordCountdown),
+            panelButtons = prefs.getBoolean("panel_buttons", d.panelButtons),
             panelsTipDismissed = prefs.getBoolean("panels_tip_dismissed", d.panelsTipDismissed)
         )
     }
@@ -179,8 +247,77 @@ class LauncherPrefsStore(context: Context) {
             .putBoolean("island_glass", state.islandGlass)
             .putBoolean("island_everywhere", state.islandEverywhere)
             .putBoolean("edge_panels", state.edgePanels)
+            .putBoolean("free_placement", state.freePlacement)
+            .putBoolean("lock_layout", state.lockLayout)
+            .putBoolean("new_apps_home", state.newAppsHome)
+            .putBoolean("search_pill", state.searchPill)
+            .putBoolean("library_badges", state.libraryBadges)
+            .putInt("home_pull", state.homePull)
+            .putInt("double_tap", state.doubleTap)
+            .putStringSet("hidden_apps", state.hiddenApps)
+            .putBoolean("wallpaper_blur", state.wallpaperBlur)
+            .putBoolean("haptics", state.haptics)
+            .putBoolean("island_takes_apps", state.islandTakesApps)
+            .putBoolean("island_yields", state.islandYields)
+            .putInt("island_hides", state.islandHides)
+            .putInt("island_quiet", state.islandQuiet)
+            .putBoolean("island_tap_opens", state.islandTapOpens)
+            .putInt("island_seconds", state.islandSeconds)
+            .putBoolean("battery_percent", state.batteryPercent)
+            .putBoolean("notice_list", state.noticeList)
+            .putBoolean("record_mic", state.recordMic)
+            .putBoolean("record_full", state.recordFull)
+            .putBoolean("record_countdown", state.recordCountdown)
+            .putBoolean("panel_buttons", state.panelButtons)
             .putBoolean("panels_tip_dismissed", state.panelsTipDismissed)
             .apply()
+    }
+
+    /** When SKUI first ran here, which tells new apps from those that were there before it. */
+    val startedAt: Long
+        get() {
+            val known = prefs.getLong("started_at", 0L)
+            if (known > 0L) return known
+            return System.currentTimeMillis().also { prefs.edit().putLong("started_at", it).apply() }
+        }
+
+    /** Everything that is worth keeping when the phone is reset or changed, as text. */
+    fun toBackup(): String {
+        val all = JSONObject()
+        prefs.all.forEach { (name, value) ->
+            if (name in ownToThisPhone) return@forEach
+            when (value) {
+                is Set<*> -> all.put(name, JSONObject().put("set", JSONArray(value.toList())))
+                is Boolean -> all.put(name, JSONObject().put("yes", value))
+                is Int -> all.put(name, JSONObject().put("whole", value))
+                is Long -> all.put(name, JSONObject().put("long", value))
+                is Float -> all.put(name, JSONObject().put("part", value.toDouble()))
+                is String -> all.put(name, JSONObject().put("text", value))
+            }
+        }
+        return JSONObject().put("skui", 1).put("saved", all).toString()
+    }
+
+    /** Puts a backup back. Returns false, and changes nothing, when [text] is not one. */
+    fun fromBackup(text: String): Boolean {
+        val all = runCatching { JSONObject(text).takeIf { it.optInt("skui") == 1 }?.getJSONObject("saved") }.getOrNull() ?: return false
+        val edit = prefs.edit()
+        val worked = runCatching {
+            all.keys().forEach { name ->
+                if (name in ownToThisPhone) return@forEach
+                val value = all.getJSONObject(name)
+                when {
+                    value.has("set") -> value.getJSONArray("set").let { list -> edit.putStringSet(name, (0 until list.length()).map { list.getString(it) }.toSet()) }
+                    value.has("yes") -> edit.putBoolean(name, value.getBoolean("yes"))
+                    value.has("whole") -> edit.putInt(name, value.getInt("whole"))
+                    value.has("long") -> edit.putLong(name, value.getLong("long"))
+                    value.has("part") -> edit.putFloat(name, value.getDouble("part").toFloat())
+                    value.has("text") -> edit.putString(name, value.getString("text"))
+                }
+            }
+        }.isSuccess
+        if (worked) edit.apply()
+        return worked
     }
 
     var layoutJson: String?
@@ -195,6 +332,11 @@ class LauncherPrefsStore(context: Context) {
     var controlsJson: String?
         get() = prefs.getString("controls_v2", null)
         set(value) = prefs.edit().putString("controls_v2", value).apply()
+
+    /** What the buttons of Samsung's panel are called, as last read there. */
+    var tiles: List<String>
+        get() = prefs.getString("panel_tiles", null).orEmpty().split('\n').filter { it.isNotEmpty() }
+        set(value) = prefs.edit().putString("panel_tiles", value.joinToString("\n")).apply()
 
     var recent: List<String>
         get() = prefs.getString("recent_apps", null).orEmpty().split('\n').filter { it.isNotEmpty() }
@@ -233,8 +375,11 @@ object LauncherState {
     var controls by mutableStateOf(defaultControls)
         private set
     /** Every app, as last loaded by the Home Screen, for the panels that open over other apps. */
-    var apps by mutableStateOf<List<InstalledApp>>(emptyList())
+    var everyApp by mutableStateOf<List<InstalledApp>>(emptyList())
         internal set
+
+    /** Without those that were hidden, for everything that lists or finds apps. */
+    val apps: List<InstalledApp> by derivedStateOf { everyApp.filter { it.key !in prefs.hiddenApps } }
 
     /** Apps opened from SKUI, latest first, for the suggestions in Search and the App Library. */
     var recent by mutableStateOf<List<String>>(emptyList())
@@ -261,6 +406,7 @@ object LauncherState {
         prefs = store.load()
         controls = store.controlsJson?.let { controlsFromJson(it) } ?: defaultControls
         recent = store.recent
+        tiles = store.tiles
         store.wallpaperPath?.let { path -> thread { showWallpaper(path) } }
     }
 
@@ -285,6 +431,16 @@ object LauncherState {
         store.controlsJson = controlsToJson(next)
     }
 
+    /** The buttons found in Samsung's own panel. */
+    var tiles by mutableStateOf<List<String>>(emptyList())
+        private set
+
+    fun updateTiles(next: List<String>) {
+        if (next.isEmpty()) return
+        tiles = next
+        store.tiles = next
+    }
+
     fun noteLaunch(key: String) {
         recent = (listOf(key) + recent.filter { it != key }).take(24)
         store.recent = recent
@@ -303,6 +459,19 @@ object LauncherState {
 
     fun resetLayout() {
         layoutResets++
+    }
+
+    /** Goes up when the saved layout was replaced by a backup, and the Home Screen has to read it again. */
+    var layoutLoads by mutableIntStateOf(0)
+        private set
+
+    fun restore(text: String): Boolean {
+        if (!store.fromBackup(text)) return false
+        update(store.load())
+        controls = store.controlsJson?.let { controlsFromJson(it) } ?: defaultControls
+        tiles = store.tiles
+        layoutLoads++
+        return true
     }
 
     fun importWallpaper(context: Context, uri: Uri) {

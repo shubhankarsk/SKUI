@@ -153,7 +153,11 @@ fun NoticeBoard(
     LaunchedEffect(active) { if (!active) spread = emptySet() }
     val previews = !locked || LauncherState.prefs.lockPreviews
     val all = PhoneFeed.notices
-    val groups = remember(all, locked) { groupNotices(if (locked) all.filter { !it.secret } else all) }
+    val singly = LauncherState.prefs.noticeList
+    val groups = remember(all, locked, singly) {
+        val seen = if (locked) all.filter { !it.secret } else all
+        if (singly) seen.sortedByDescending { it.time }.map { listOf(it) } else groupNotices(seen)
+    }
     val media = PhoneFeed.media
 
     val nothing = locked && groups.isEmpty() && media == null && PhoneFeed.connected
@@ -187,7 +191,7 @@ fun NoticeBoard(
                 }
             }
         }
-        items(groups, key = { it.first().owner }) { group ->
+        items(groups, key = { if (singly) it.first().key else it.first().owner }) { group ->
             val name = group.first().owner
             NoticeGroup(
                 group, minute * 60000L, previews, locked, name in spread, Modifier.animateItem(),

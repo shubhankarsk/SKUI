@@ -1,7 +1,6 @@
 package com.example.glasslauncher
 
 import android.content.ContentResolver
-import android.content.Context
 import android.content.Intent
 import android.location.LocationManager
 import android.media.AudioManager
@@ -10,8 +9,6 @@ import android.nfc.NfcAdapter
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
-import android.provider.AlarmClock
-import android.provider.MediaStore
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -22,6 +19,7 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
@@ -65,32 +63,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddCircle
-import androidx.compose.material.icons.rounded.AirplanemodeActive
-import androidx.compose.material.icons.rounded.Alarm
-import androidx.compose.material.icons.rounded.BatterySaver
-import androidx.compose.material.icons.rounded.Bluetooth
-import androidx.compose.material.icons.rounded.Calculate
-import androidx.compose.material.icons.rounded.WifiTethering
-import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FlashlightOn
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material.icons.rounded.LocationOn
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Nfc
-import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PowerSettingsNew
-import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.SignalCellularAlt
-import androidx.compose.material.icons.rounded.Sync
-import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -108,6 +90,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -173,7 +156,7 @@ val defaultControls = listOf(
     ControlSlot("ringer", 1, 2, 1, 1), ControlSlot("focus", 0, 3, 2, 1), ControlSlot("brightness", 2, 2, 1, 2),
     ControlSlot("volume", 3, 2, 1, 2), ControlSlot("torch", 0, 4, 1, 1), ControlSlot("timer", 1, 4, 1, 1),
     ControlSlot("calculator", 2, 4, 1, 1), ControlSlot("camera", 3, 4, 1, 1), ControlSlot("assistant", 0, 5, 1, 1),
-    ControlSlot("saver", 1, 5, 1, 1), ControlSlot("settings", 2, 5, 1, 1)
+    ControlSlot("saver", 1, 5, 1, 1), ControlSlot("settings", 2, 5, 1, 1), ControlSlot("record", 3, 5, 1, 1)
 )
 
 fun controlRows(slots: List<ControlSlot>): Int = slots.maxOfOrNull { it.y + it.h } ?: 0
@@ -239,38 +222,7 @@ fun controlsFromJson(text: String): List<ControlSlot>? = runCatching {
     }.distinctBy { it.id }
 }.getOrNull()
 
-private class ControlKind(
-    val id: String, val label: String, val icon: ImageVector, val sizes: List<Pair<Int, Int>> = listOf(1 to 1, 2 to 1, 2 to 2)
-)
-
-private val controlKinds = listOf(
-    ControlKind("connectivity", "Connectivity", Icons.Rounded.Wifi, listOf(2 to 2)),
-    ControlKind("media", "Now Playing", Icons.Rounded.MusicNote, listOf(2 to 1, 2 to 2, 4 to 1, 4 to 2)),
-    ControlKind("brightness", "Brightness", Icons.Rounded.LightMode, listOf(1 to 2, 1 to 3, 2 to 2)),
-    ControlKind("volume", "Volume", Icons.Rounded.VolumeUp, listOf(1 to 2, 1 to 3, 2 to 2)),
-    ControlKind("focus", "Focus", Icons.Rounded.DarkMode),
-    ControlKind("torch", "Flashlight", Icons.Rounded.FlashlightOn),
-    ControlKind("rotation", "Rotation Lock", Icons.Rounded.ScreenRotation),
-    ControlKind("ringer", "Ringer", Icons.Rounded.Notifications),
-    ControlKind("airplane", "Airplane Mode", Icons.Rounded.AirplanemodeActive),
-    ControlKind("wifi", "Wi-Fi", Icons.Rounded.Wifi),
-    ControlKind("bluetooth", "Bluetooth", Icons.Rounded.Bluetooth),
-    ControlKind("data", "Mobile Data", Icons.Rounded.SignalCellularAlt),
-    ControlKind("saver", "Low Power Mode", Icons.Rounded.BatterySaver),
-    ControlKind("location", "Location", Icons.Rounded.LocationOn),
-    ControlKind("nfc", "NFC", Icons.Rounded.Nfc),
-    ControlKind("sync", "Auto Sync", Icons.Rounded.Sync),
-    ControlKind("timer", "Timer", Icons.Rounded.Timer),
-    ControlKind("alarm", "Alarm", Icons.Rounded.Alarm),
-    ControlKind("calculator", "Calculator", Icons.Rounded.Calculate),
-    ControlKind("camera", "Camera", Icons.Rounded.PhotoCamera),
-    ControlKind("assistant", "Siri", Icons.Rounded.Mic),
-    ControlKind("settings", "Phone Settings", Icons.Rounded.Settings),
-    ControlKind("skui", "SKUI Settings", Icons.Rounded.Tune)
-)
-
-private fun sizesOf(id: String) =
-    controlKinds.firstOrNull { it.id == id }?.sizes ?: listOf(1 to 1, 2 to 1, 2 to 2)
+private fun sizesOf(id: String) = kindOf(id)?.sizes ?: listOf(1 to 1, 2 to 1, 2 to 2)
 
 /** Live values and actions shared by the tiles. */
 private class Controls(
@@ -284,7 +236,9 @@ private class Controls(
     val volume: Float,
     val setBrightness: (Float) -> Unit,
     val setVolume: (Float) -> Unit,
-    val act: (String) -> Unit
+    val act: (String) -> Unit,
+    /** The second line of a control that has more to say than on or off, or an empty one that has nothing. */
+    val said: (String) -> String?
 )
 
 /** One cell is a circle and one cell across a capsule; anything larger has the same corners, however large. */
@@ -512,7 +466,11 @@ fun ControlCenter(
                     editing = true
                 },
                 contentAlignment = Alignment.Center
-            ) { Icon(Icons.Rounded.Add, "Edit controls", Modifier.size(24.dp), Color.White) }
+            ) {
+                Box(Modifier.size(pt(29f)).background(Color.White.copy(alpha = 0.17f), CircleShape), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.Add, "Edit controls", Modifier.size(pt(20f)), Color.White)
+                }
+            }
             // Only the service that draws over the status bar may open the power menu.
             val service = EdgeService.running
             if (service != null) {
@@ -522,7 +480,11 @@ fun ControlCenter(
                         service.showPowerMenu()
                     },
                     contentAlignment = Alignment.Center
-                ) { Icon(Icons.Rounded.PowerSettingsNew, "Power", Modifier.size(22.dp), Color.White) }
+                ) {
+                    Box(Modifier.size(pt(29f)).background(Color.White.copy(alpha = 0.17f), CircleShape), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.PowerSettingsNew, "Power", Modifier.size(pt(18f)), Color.White)
+                    }
+                }
             }
         }
 
@@ -687,6 +649,18 @@ fun ControlCenter(
                 apps = apps,
                 used = slots.map { it.id }.toSet(),
                 topInset = topInset,
+                onSearchPanel = {
+                    latestClose()
+                    PanelHands.running?.look { found ->
+                        LauncherState.updateTiles(found)
+                        val words = if (found.isEmpty()) "SKUI could not read any buttons there" else "Found ${found.size} buttons. They are under Add a Control now."
+                        Toast.makeText(context.applicationContext, words, Toast.LENGTH_LONG).show()
+                    }
+                },
+                onSetUp = {
+                    latestClose()
+                    context.openSkuiSettings(SettingsPage.Controls)
+                },
                 onAdd = { id ->
                     val (w, h) = sizesOf(id).first()
                     val next = addControl(latestSlots, id, w, h)
@@ -787,7 +761,7 @@ private fun Tile(
     slot: ControlSlot, controls: Controls, app: InstalledApp?, cell: Dp, gap: Dp, onLaunchApp: (InstalledApp) -> Unit,
     onPlayer: () -> Unit
 ) {
-    val kind = controlKinds.firstOrNull { it.id == slot.id }
+    val kind = kindOf(slot.id)
     Box(Modifier.fillMaxSize().glass(cornerOf(slot.w, slot.h, cell)), contentAlignment = Alignment.Center) {
         when {
             app != null -> Launchable(
@@ -829,7 +803,7 @@ private fun Tile(
             kind != null -> {
                 val on = controls.on(slot.id)
                 val icon = if (slot.id == "ringer" && controls.vibrating) Icons.Rounded.Vibration else kind.icon
-                Launchable(slot, cell, kind.label, on, tintOf(slot.id), onClick = { controls.act(slot.id) }) { size ->
+                Launchable(slot, cell, kind.label, on, tintOf(slot.id), said = controls.said(slot.id), ring = slot.id == "focus", onClick = { controls.act(slot.id) }) { size ->
                     if (slot.id == "assistant") {
                         SiriOrb(size * 0.6f)
                     } else {
@@ -843,50 +817,56 @@ private fun Tile(
 }
 
 private fun tintOf(id: String): Color = when (id) {
-    "torch" -> Color(0xFF5E5CE6)
-    "focus" -> Color(0xFF5E5CE6)
+    "torch", "focus", "dark" -> Color(0xFF5E5CE6)
     "airplane" -> Color(0xFFFF9230)
-    "data" -> Color(0xFF30D158)
-    "saver" -> Color(0xFFFFCC00)
-    "rotation", "ringer" -> Color(0xFFFF453A)
+    "data", "hotspot" -> Color(0xFF30D158)
+    "saver", "autobright", "eyecomfort", "extradim" -> Color(0xFFFFB800)
+    "rotation", "ringer", "record", "mute" -> Color(0xFFFF453A)
     else -> Color(0xFF0A84FF)
 }
 
-/** A control as a circle, a pill with its name, or a large square, depending on its size. */
+/**
+ * A control as a circle, a pill with its name, or a large square, depending on its size. As on iOS 27 the whole of it turns white
+ * when it is on. Only Focus, with [ring], and apps keep a circle of their own inside. [said] is the second line.
+ */
 @Composable
 private fun Launchable(
-    slot: ControlSlot, cell: Dp, label: String, on: Boolean, tint: Color, onClick: () -> Unit, art: @Composable (Dp) -> Unit
+    slot: ControlSlot, cell: Dp, label: String, on: Boolean, tint: Color, said: String? = null, ring: Boolean = false, onClick: () -> Unit,
+    art: @Composable (Dp) -> Unit
 ) {
-    val described = Modifier.fillMaxSize().clickable(onClick = onClick)
+    val lit = on && !ring
+    val white = animateFloatAsState(if (lit) 1f else 0f, tween(if (lit) 110 else 200), label = "lit")
+    val described = Modifier.fillMaxSize().drawBehind { if (white.value > 0f) drawRect(Color.White.copy(alpha = white.value)) }.clickable(onClick = onClick)
         .semantics { contentDescription = if (on) "$label, on" else label }
     if (slot.w == 1 && slot.h == 1) {
-        Box(described.background(if (on) Color.White else Color.Transparent), contentAlignment = Alignment.Center) { art(cell * 0.8f) }
+        Box(described, contentAlignment = Alignment.Center) { art(cell * 0.8f) }
         return
     }
+    val app = tint == Color.Transparent
     // The symbol's circle keeps the same distance from the left, top and bottom of its module.
     val round = pt(41.5f)
     val inset = (cell - round) / 2
     val badge: @Composable () -> Unit = {
         Box(
-            Modifier.size(round).background(
-                if (on) Color.White else if (tint == Color.Transparent) tint else Ios.moduleButton, CircleShape
-            ),
+            Modifier.size(round).then(if (ring) Modifier.background(if (on) Color.White else Ios.moduleButton, CircleShape) else Modifier),
             contentAlignment = Alignment.Center
-        ) { art(round) }
+        ) { art(if (ring || app) round else round * 1.24f) }
     }
+    val ink = if (lit) Color.Black else Color.White
     val words: @Composable () -> Unit = {
         Column {
             Text(
-                label, color = Color.White, fontSize = ptText(15f), lineHeight = ptText(17f), fontWeight = FontWeight.SemiBold,
-                maxLines = 2, overflow = TextOverflow.Ellipsis
+                label, color = ink.copy(alpha = if (lit) 0.78f else 1f), fontSize = ptText(15f), lineHeight = ptText(17.5f), fontWeight = FontWeight.SemiBold,
+                maxLines = if (slot.h == 1 && !app) 2 else 2, overflow = TextOverflow.Ellipsis
             )
-            if (on) Text("On", color = Color.White.copy(alpha = 0.7f), fontSize = ptText(13f), lineHeight = ptText(16f))
+            val second = said ?: if (app || ring) null else if (on) "On" else "Off"
+            if (!second.isNullOrEmpty()) Text(second, color = ink.copy(alpha = 0.6f), fontSize = ptText(13f), lineHeight = ptText(15.5f), maxLines = 1)
         }
     }
     if (slot.h == 1) {
         Row(described.padding(start = inset, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             badge()
-            Spacer(Modifier.width(pt(9f)))
+            Spacer(Modifier.width(pt(8f)))
             words()
         }
     } else {
@@ -899,7 +879,7 @@ private fun Launchable(
 
 @Composable
 private fun Toggle(id: String, controls: Controls, size: Dp) {
-    val kind = controlKinds.first { it.id == id }
+    val kind = kindOf(id)!!
     val on = controls.on(id)
     Box(
         modifier = Modifier
@@ -916,7 +896,7 @@ private fun Toggle(id: String, controls: Controls, size: Dp) {
 /** One connection on the page that has them all: its button, its name and how things stand. */
 @Composable
 private fun ConnectionRow(id: String, controls: Controls, cell: Dp) {
-    val kind = controlKinds.first { it.id == id }
+    val kind = kindOf(id)!!
     val on = controls.on(id)
     val high = cell * 0.92f
     Row(
@@ -985,16 +965,23 @@ private fun Slider(cell: Dp, icon: ImageVector, label: String, value: Float, tin
     }
 }
 
-/** Everything that can be added, at the size it will have: built-in controls first, then any installed app. */
+/**
+ * Everything that can be added: SKUI's controls by kind, the buttons of Samsung's own panel, then any installed app. What is in the
+ * panel already stays in the list with a mark, so that nothing seems to be missing.
+ */
 @Composable
 private fun Gallery(
-    apps: List<InstalledApp>, used: Set<String>, topInset: Dp, onAdd: (String) -> Unit, onClose: () -> Unit
+    apps: List<InstalledApp>, used: Set<String>, topInset: Dp, onAdd: (String) -> Unit, onSearchPanel: () -> Unit, onSetUp: () -> Unit, onClose: () -> Unit
 ) {
+    val context = LocalContext.current
     var query by remember { mutableStateOf("") }
     val latestClose by rememberUpdatedState(onClose)
     val wanted = query.trim()
-    val kinds = controlKinds.filter { it.id !in used && it.label.contains(wanted, ignoreCase = true) }
-    val openable = apps.filter { APP_PREFIX + it.key !in used && it.label.contains(wanted, ignoreCase = true) }
+    val here = remember { controlKinds.filter { kind -> kind.app == null || context.packageManager.getLaunchIntentForPackage(kind.app) != null } }
+    val kinds = here.filter { it.answers(wanted) }
+    val known = remember { controlKinds.flatMap { kind -> kind.tiles.map { it.lowercase() } }.toSet() }
+    val tiles = LauncherState.tiles.filter { it.lowercase() !in known && it.contains(wanted, ignoreCase = true) }
+    val openable = apps.filter { it.label.contains(wanted, ignoreCase = true) }
     Column(
         Modifier
             .fillMaxSize()
@@ -1013,49 +1000,83 @@ private fun Gallery(
         ) { Box(Modifier.width(pt(36f)).height(5.dp).background(Color.White.copy(alpha = 0.35f), CircleShape)) }
         CompositionLocalProvider(LocalGlassModule provides true) {
             SearchField(query, "Search Controls", centred = true, onChange = { query = it }, onGo = {
-                kinds.firstOrNull()?.let { onAdd(it.id) } ?: openable.firstOrNull()?.let { onAdd(APP_PREFIX + it.key) }
+                val first = kinds.firstOrNull { it.id !in used }?.id ?: tiles.firstOrNull()?.let { TILE_PREFIX + it } ?: openable.firstOrNull()?.let { APP_PREFIX + it.key }
+                if (first != null) onAdd(first)
             })
         }
         Bouncy(Modifier.fillMaxSize()) { LazyVerticalGrid(
             columns = GridCells.Fixed(CONTROL_COLUMNS),
             flingBehavior = iosFling(),
             verticalArrangement = Arrangement.spacedBy(pt(20f)),
-            contentPadding = PaddingValues(top = pt(26f), bottom = 60.dp),
+            contentPadding = PaddingValues(top = pt(22f), bottom = 60.dp),
             modifier = Modifier.fillMaxSize()
         ) {
-            items(kinds, key = { it.id }) { kind ->
-                GalleryItem(kind.label, onClick = { onAdd(kind.id) }) {
-                    Box(
-                        Modifier.size(pt(62f)).background(Color.White.copy(alpha = 0.1f), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) { Icon(kind.icon, null, Modifier.size(pt(27f)), Color.White) }
+            ControlGroup.entries.forEach { group ->
+                val shown = kinds.filter { it.group == group }
+                if (shown.isEmpty()) return@forEach
+                item(key = "group " + group.name, span = { GridItemSpan(maxLineSpan) }) { GalleryTitle(group.title) }
+                items(shown, key = { it.id }) { kind ->
+                    GalleryItem(kind.label, kind.id in used, onClick = { onAdd(kind.id) }) {
+                        Box(
+                            Modifier.size(pt(62f)).background(Color.White.copy(alpha = 0.1f), CircleShape), contentAlignment = Alignment.Center
+                        ) { if (kind.id == "assistant") SiriOrb(pt(32f)) else Icon(kind.icon, null, Modifier.size(pt(27f)), Color.White) }
+                    }
                 }
             }
-            if (kinds.isNotEmpty() && openable.isNotEmpty()) {
-                item(key = "line", span = { GridItemSpan(maxLineSpan) }) {
-                    Column {
-                        Box(Modifier.fillMaxWidth().height(0.5.dp).background(Color.White.copy(alpha = 0.2f)))
+            if (wanted.isEmpty() || tiles.isNotEmpty() || kinds.isEmpty()) {
+                item(key = "samsung title", span = { GridItemSpan(maxLineSpan) }) { GalleryTitle("Samsung's Own Buttons") }
+                items(tiles, key = { TILE_PREFIX + it }) { name ->
+                    GalleryItem(name, TILE_PREFIX + name in used, onClick = { onAdd(TILE_PREFIX + name) }) {
+                        Box(Modifier.size(pt(62f)).background(Color.White.copy(alpha = 0.1f), CircleShape), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.GridView, null, Modifier.size(pt(27f)), Color.White)
+                        }
+                    }
+                }
+                item(key = "samsung words", span = { GridItemSpan(maxLineSpan) }) {
+                    val ready = PanelHands.running != null
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(pt(22f))).background(Color.White.copy(alpha = 0.08f))
+                            .clickable { if (ready) onSearchPanel() else onSetUp() }.padding(horizontal = pt(18f), vertical = pt(13f))
+                    ) {
                         Text(
-                            "Apps", color = Color.White, fontSize = ptText(16f), fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(top = pt(14f), start = pt(6f))
+                            if (!ready) "Use Every Button of Samsung's Panel" else if (LauncherState.tiles.isEmpty()) "Find Samsung's Buttons" else "Look Again",
+                            color = Color(0xFF64B5FF), fontSize = ptText(16f), fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            if (ready) "Opens Samsung's panel for a moment and lists every button in it here, by its own name."
+                            else "Android lets no app switch Wi-Fi, mobile data or the hotspot. With one more permission SKUI presses Samsung's own buttons for you.",
+                            color = Color.White.copy(alpha = 0.62f), fontSize = ptText(13f), lineHeight = ptText(17f)
                         )
                     }
                 }
             }
+            if (openable.isNotEmpty()) {
+                item(key = "apps title", span = { GridItemSpan(maxLineSpan) }) { GalleryTitle("Apps") }
+            }
             items(openable, key = { APP_PREFIX + it.key }) { app ->
-                GalleryItem(app.label, onClick = { onAdd(APP_PREFIX + app.key) }) { AppArt(app, pt(62f)) }
+                GalleryItem(app.label, APP_PREFIX + app.key in used, onClick = { onAdd(APP_PREFIX + app.key) }) { AppArt(app, pt(62f)) }
             }
         } }
     }
 }
 
 @Composable
-private fun GalleryItem(label: String, onClick: () -> Unit, art: @Composable () -> Unit) {
+private fun GalleryTitle(words: String) {
+    Text(words, color = Color.White, fontSize = ptText(16f), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = pt(4f), start = pt(6f)))
+}
+
+@Composable
+private fun GalleryItem(label: String, added: Boolean, onClick: () -> Unit, art: @Composable () -> Unit) {
     Column(
-        Modifier.fillMaxWidth().clickable(onClick = onClick),
+        Modifier.fillMaxWidth().clickable(enabled = !added, onClick = onClick).semantics { if (added) contentDescription = "$label, in Control Center" },
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        art()
+        Box {
+            Box(Modifier.graphicsLayer { alpha = if (added) 0.45f else 1f }) { art() }
+            if (added) Box(
+                Modifier.align(Alignment.TopEnd).size(pt(20f)).background(Color(0xFF30D158), CircleShape), contentAlignment = Alignment.Center
+            ) { Icon(Icons.Rounded.Check, null, Modifier.size(pt(14f)), Color.White) }
+        }
         Spacer(Modifier.height(6.dp))
         Text(
             label, color = Color.White, fontSize = 12.sp, maxLines = 2, textAlign = TextAlign.Center,
@@ -1077,6 +1098,8 @@ private fun rememberControls(visible: Boolean, onClose: () -> Unit): Controls {
     var syncing by remember { mutableStateOf(false) }
     var located by remember { mutableStateOf(false) }
     var touching by remember { mutableStateOf(false) }
+    var others by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var staysOn by remember { mutableStateOf("") }
     val maxVolume = remember { audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
     var volume by remember { mutableFloatStateOf(0.5f) }
     var brightness by remember { mutableFloatStateOf(0.5f) }
@@ -1098,6 +1121,8 @@ private fun rememberControls(visible: Boolean, onClose: () -> Unit): Controls {
             located = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
                 runCatching { context.getSystemService(LocationManager::class.java).isLocationEnabled }.getOrDefault(false)
             touching = runCatching { NfcAdapter.getDefaultAdapter(context)?.isEnabled == true }.getOrDefault(false)
+            others = LauncherState.controls.map { it.id }.filter { PhoneControls.isOn(context, it, audio) }.toSet()
+            staysOn = PhoneControls.timeout(context)
             delay(500L)
         }
     }
@@ -1133,7 +1158,7 @@ private fun rememberControls(visible: Boolean, onClose: () -> Unit): Controls {
                 "sync" -> syncing
                 "location" -> located
                 "nfc" -> touching
-                else -> false
+                else -> id in others
             }
         },
         brightness = brightness,
@@ -1183,34 +1208,41 @@ private fun rememberControls(visible: Boolean, onClose: () -> Unit): Controls {
                     if (!Front.any) onClose()
                     IslandTimer.open()
                 } else {
-                    context.openControl(id)
+                    PhoneControls.page(context, id)
                 }
-                else -> context.openControl(id)
+                "timeout" -> changeSystem {
+                    PhoneControls.nextTimeout(context)
+                    staysOn = PhoneControls.timeout(context)
+                }
+                "autobright" -> changeSystem {
+                    val on = "autobright" !in others
+                    PhoneControls.autoBrightness(context, on)
+                    others = if (on) others + id else others - id
+                }
+                else -> {
+                    val on = when (id) {
+                        "focus" -> connection.focus
+                        "saver" -> saving
+                        "location" -> located
+                        else -> id in others
+                    }
+                    PhoneControls.act(context, id, on, audio, onClose)
+                }
+            }
+        },
+        said = { id ->
+            when (id) {
+                "timeout" -> staysOn
+                "record" -> if (ScreenRecorder.on) "Recording" else "Off"
+                in switches -> null
+                else -> ""
             }
         }
     )
 }
 
-private fun Context.openControl(id: String) {
-    val intent = when (id) {
-        "airplane" -> Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS)
-        "wifi", "data" -> Intent(
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                Settings.Panel.ACTION_INTERNET_CONNECTIVITY
-            } else {
-                Settings.ACTION_WIFI_SETTINGS
-            }
-        )
-        "bluetooth" -> Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
-        "focus" -> Intent("android.settings.ZEN_MODE_SETTINGS")
-        "saver" -> Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)
-        "location" -> Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
-        "nfc" -> Intent(Settings.ACTION_NFC_SETTINGS)
-        "timer" -> Intent(AlarmClock.ACTION_SHOW_TIMERS)
-        "alarm" -> Intent(AlarmClock.ACTION_SHOW_ALARMS)
-        "calculator" -> Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALCULATOR)
-        "camera" -> Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
-        else -> Intent(Settings.ACTION_SETTINGS)
-    }
-    open(intent)
-}
+/** The controls that are on or off, and whose state the phone tells. */
+private val switches = setOf(
+    "airplane", "wifi", "bluetooth", "data", "torch", "rotation", "ringer", "saver", "sync", "location", "nfc", "dark", "autobright", "extradim", "invert",
+    "colorfix", "mute", "eyecomfort", "aod"
+)

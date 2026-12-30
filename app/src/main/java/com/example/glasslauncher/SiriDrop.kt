@@ -295,6 +295,12 @@ internal class Swing {
         private set
     var level = 0f
         private set
+
+    /** The drop's own body, which follows the voice like jelly: a little late, a little too far, and back. */
+    var body = 0f
+        private set
+    private var rate = 0f
+    private val hearing = Hearing()
     private var last = 0L
 
     /** Moves on to [now], in nanoseconds, while the microphone hears [loud], from 0 to 1. */
@@ -303,22 +309,54 @@ internal class Swing {
         last = now
         time += step
         // Quiet is not dead: the line breathes, so that it is plain that Siri is there.
-        val wanted = maxOf(loud.coerceIn(0f, 1f), 0.05f + 0.04f * sin(time * 2.4f))
-        val pace = if (wanted > level) 18f else 5.5f
+        val wanted = maxOf(hearing.of(loud, step), 0.05f + 0.04f * sin(time * 2.4f))
+        val pace = if (wanted > level) 34f else 7.5f
         level += (wanted - level) * (1f - exp(-pace * step))
-        val quick = 1f + 1.9f * level
+        // In two halves, so that a dropped frame cannot make it jump.
+        repeat(2) {
+            rate += ((level - body) * JELLY * JELLY - rate * 2f * 0.42f * JELLY) * step / 2f
+            body += rate * step / 2f
+        }
+        val quick = 1f + 2.4f * level
         turns[0] += step * 1.7f * quick
         turns[1] -= step * 2.3f * quick
         turns[2] += step * 3.1f * quick
         turns[3] += step * 0.9f
-        strands[0] = 2.8f + 11f * level
-        strands[1] = 1.7f + 7f * level
-        strands[2] = 1.1f + 5f * level
+        strands[0] = 2.8f + 14f * level
+        strands[1] = 1.7f + 10f * level
+        strands[2] = 1.1f + 7.5f * level
         strands[3] = level
     }
 
     fun rest() {
         last = 0L
+        body = level
+        rate = 0f
+    }
+
+    private companion object {
+        /** How fast the body swings, in radians a second: about three and a half times in one second. */
+        const val JELLY = 22f
+    }
+}
+
+/**
+ * Makes the most of whatever voice there is. Phones and people differ in how loud they are, and a recognizer tells its
+ * loudness on a scale of its own, so what counts is where a sound lies between this room's quiet and this voice's peaks.
+ */
+internal class Hearing {
+    private var quiet = 0.12f
+    private var peak = 0.5f
+
+    /** From 0, the quiet of the room, to 1, as loud as this voice gets, for [loud] heard during the last [step] seconds. */
+    fun of(loud: Float, step: Float): Float {
+        val heard = loud.coerceIn(0f, 1f)
+        quiet += (heard - quiet) * (1f - exp(-(if (heard < quiet) 6f else 0.12f) * step))
+        peak = if (heard > peak) heard else peak + (maxOf(0.42f, quiet + 0.24f) - peak) * (1f - exp(-0.35f * step))
+        val span = maxOf(peak - quiet, 0.2f)
+        val share = ((heard - quiet - 0.03f) / span).coerceIn(0f, 1f)
+        // Lifts the quiet half, where most of speech lies.
+        return share * (1.6f - 0.6f * share)
     }
 }
 

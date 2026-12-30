@@ -443,7 +443,7 @@ private fun WeatherCard(card: SiriCard.Weather) {
 
 /** The weather as a small picture: a yellow sun or a pale moon, white clouds, blue rain. */
 @Composable
-private fun SkySign(code: Int, day: Boolean, modifier: Modifier) {
+internal fun SkySign(code: Int, day: Boolean, modifier: Modifier) {
     Canvas(modifier.semantics { contentDescription = skyWords(code) }) {
         val u = size.minDimension / 24f
         val sunny = Color(0xFFFFD60A)

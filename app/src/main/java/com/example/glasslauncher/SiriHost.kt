@@ -319,7 +319,7 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
         phase = SiriPhase.Thinking
         work = scope.launch {
             val since = System.currentTimeMillis()
-            if (LauncherState.apps.isEmpty()) LauncherState.apps = withContext(Dispatchers.IO) { readApps() }
+            if (LauncherState.everyApp.isEmpty()) LauncherState.everyApp = withContext(Dispatchers.IO) { readApps() }
             val open = slot
             val known = names()
             val now = LocalDateTime.now()

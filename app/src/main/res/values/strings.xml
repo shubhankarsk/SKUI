@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="edge_description">Shows SKUI\'s quick panel, notifications and Dynamic Island when you pull down from the top in any app. It is told when Bixby opens, to show Siri in the island. It cannot read your screen or what you type.</string>
+    <string name="hands_description">Lets SKUI\'s Control Center press the buttons of Samsung\'s own Quick Panel, for the switches that Android keeps from apps, such as Wi-Fi, mobile data and the hotspot. Android grants this only together with the ability to read windows. SKUI uses it only when you tap such a control, only on Samsung\'s panel, and only to find the button. Leave it off if you do not need it.</string>
 </resources>

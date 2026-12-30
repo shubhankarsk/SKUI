@@ -191,10 +191,10 @@ fun Modifier.hairline(shape: Shape): Modifier = drawWithCache {
 fun Modifier.rim(shape: Shape): Modifier = drawWithCache {
     val outline = shape.createOutline(size, layoutDirection, this)
     val light = Brush.verticalGradient(
-        0f to Color.White.copy(alpha = 0.55f), 0.24f to Color.White.copy(alpha = 0.14f),
-        0.76f to Color.White.copy(alpha = 0.14f), 1f to Color.White.copy(alpha = 0.42f)
+        0f to Color.White.copy(alpha = 0.5f), 0.24f to Color.White.copy(alpha = 0.2f),
+        0.76f to Color.White.copy(alpha = 0.2f), 1f to Color.White.copy(alpha = 0.46f)
     )
-    val line = Stroke(1.3f * density)
+    val line = Stroke(1.1f * density)
     onDrawWithContent {
         drawContent()
         drawOutline(outline, light, style = line)

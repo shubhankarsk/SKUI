@@ -54,6 +54,6 @@ Switched off, the panel stays, dark, with a flat line over the torch.
 - The beam of the flashlight cannot be made wider or narrower. The lamp has no lens that moves.
 - "+" and the thumbs of Siri's conversation are left out, because they would do nothing. The two arrows fold it into the card.
 - Things to do under the field come from Android's app shortcuts, which only the default Home app may read.
-- The dial ends at two hours, and holding still before pulling sets quarter minutes. Both come from press reports, not from
-  the videos.
+- The dial ends at two hours, and holding it spreads it out into single seconds until it is held again. Both come from press
+  reports and from the owner, not from the videos.
 - Widths beside the camera are about 8% smaller than on an iPhone, as the S24+ has a lower status bar.

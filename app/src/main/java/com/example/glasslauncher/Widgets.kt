@@ -78,8 +78,13 @@ class WidgetOffer(
     val title: String,
     val words: String,
     val info: AppWidgetProviderInfo?,
-    val sizes: List<Pair<Int, Int>>
-)
+    val sizes: List<Pair<Int, Int>>,
+    /** Set for the widgets SKUI makes itself. */
+    val own: OwnWidget? = null
+) {
+    /** What it is listed under: its app, or all of SKUI's own together. */
+    val group: String get() = if (own == null) key else OWN_WIDGET
+}
 
 /** Android's side of widgets: other apps draw them, and this keeps them alive on the Home Screen. */
 object Widgets {
@@ -218,7 +223,8 @@ object Widgets {
                     }.getOrNull()
                 }
         }
-        return real + cards
+        val own = OwnWidget.entries.map { WidgetOffer(it.key, "SKUI Widgets", it.title, it.words, null, it.sizes, it) }
+        return own + real + cards
     }
 
     fun preview(context: Context, info: AppWidgetProviderInfo): ImageBitmap? = runCatching {
@@ -345,7 +351,7 @@ fun WidgetGallery(
         value = withContext(Dispatchers.IO) { Widgets.offers(context, apps) }
     }
     val byKey = remember(apps) { apps.associateBy { it.key } }
-    val groups = remember(offers) { offers.orEmpty().groupBy { it.key } }
+    val groups = remember(offers) { offers.orEmpty().groupBy { it.group } }
     val shown = groups[chosen]
 
     Box(
@@ -392,7 +398,7 @@ fun WidgetGallery(
                     // Apps that make widgets of their own come first.
                     val order = remember(groups) {
                         groups.values.sortedWith(
-                            compareBy({ group -> group.none { it.info != null } }, { it.first().appName.lowercase() })
+                            compareBy({ group -> group.first().own == null }, { group -> group.none { it.info != null } }, { it.first().appName.lowercase() })
                         )
                     }
                     Bouncy(Modifier.fillMaxSize()) { LazyColumn(
@@ -402,12 +408,16 @@ fun WidgetGallery(
                     ) {
                         items(order) { group ->
                             Row(
-                                Modifier.fillMaxWidth().clickable { chosen = group.first().key }
+                                Modifier.fillMaxWidth().clickable { chosen = group.first().group }
                                     .padding(horizontal = 20.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 val app = byKey[group.first().key]
-                                if (app != null) AppArt(app, 40.dp) else Spacer(Modifier.size(40.dp))
+                                when {
+                                    app != null -> AppArt(app, 40.dp)
+                                    group.first().own != null -> Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { SiriOrb(34.dp) }
+                                    else -> Spacer(Modifier.size(40.dp))
+                                }
                                 Text(
                                     group.first().appName, color = Color.White, fontSize = 17.sp, maxLines = 1,
                                     overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 14.dp)
@@ -433,7 +443,11 @@ private fun OfferCard(offer: WidgetOffer, app: InstalledApp?, onAdd: (WidgetOffe
         Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Color(0xFF2C2C2E)).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Box(Modifier.fillMaxWidth().height(132.dp), contentAlignment = Alignment.Center) {
+        if (offer.own != null) {
+            // The widget itself, with what it knows right now.
+            val sample = remember(offer) { offer.own.entry(4 to 2) }
+            Box(Modifier.fillMaxWidth().height(150.dp)) { OwnCard(sample, enabled = false) }
+        } else Box(Modifier.fillMaxWidth().height(132.dp), contentAlignment = Alignment.Center) {
             val picture = preview
             if (picture != null) {
                 Image(picture, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)

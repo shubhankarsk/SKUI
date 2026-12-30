@@ -122,6 +122,8 @@ fun SiriStage(host: SiriHost, live: GraphicsLayer?, islandTop: Dp) {
     // How far a finger has pushed the whole of it up, or pulled its lower edge down, in points.
     val lift = remember { Animatable(0f) }
     val stretch = remember { Animatable(0f) }
+    // A finger resting on the drop.
+    val poke = remember { Animatable(0f) }
 
     val holds = when {
         host.phase == SiriPhase.Off -> Holds.Nothing
@@ -189,11 +191,15 @@ fun SiriStage(host: SiriHost, live: GraphicsLayer?, islandTop: Dp) {
                 val wide = pillWide - (pillWide * 0.43f) * melt
                 val high = pillTall * (1f - 0.3f * melt)
                 val from = islandTop.toPx() + (if (hasIsland) 0f else 5.dp.toPx()) + 8.dp.toPx() * melt
-                val swell = 1f + (0.03f * swing.level + 0.006f * sin(swing.time * 2.4f)) * motion.wake.value * (1f - motion.spread.value.coerceIn(0f, 1f))
+                val alive = motion.wake.value * (1f - motion.spread.value.coerceIn(0f, 1f))
+                val breath = 0.006f * sin(swing.time * 2.4f)
+                // The voice pushes it wider first and then taller, and a finger makes it swell towards itself.
+                val swellWide = 1f + (0.085f * swing.body + breath + 0.045f * poke.value) * alive
+                val swellTall = 1f + (0.05f * swing.level + 0.03f * swing.body - breath + 0.045f * poke.value) * alive
                 val pushed = lift.value * u
                 val pulled = stretch.value * u / 2f
                 val middle = Offset(size.width / 2f, motion.middle.value * u + pushed + pulled)
-                val reach = Size((motion.wide.value * swell).coerceAtLeast(6f) * u, ((motion.tall.value * swell).coerceAtLeast(6f) * u + pulled).coerceAtLeast(6f * u))
+                val reach = Size((motion.wide.value * swellWide).coerceAtLeast(6f) * u, ((motion.tall.value * swellTall).coerceAtLeast(6f) * u + pulled).coerceAtLeast(6f * u))
                 val spread = motion.spread.value.coerceIn(0f, 1f)
                 // Hidden in the island the drop does not show at all. The first of it pulls a neck out behind it.
                 val out = ((middle.y + reach.height - pushed - from - high) / (10f * u) + 0.4f).coerceIn(0f, 1f)
@@ -231,7 +237,16 @@ fun SiriStage(host: SiriHost, live: GraphicsLayer?, islandTop: Dp) {
                 Modifier.align(Alignment.TopCenter)
                     .offset { IntOffset(0, ((DROP_TOP + lift.value) * unit).roundToInt()) }
                     .size(pt(DropMotion.WIDE * 2f), pt(DropMotion.TALL * 2f))
-                    .pointerInput(host) { detectTapGestures { host.tap() } }
+                    .pointerInput(host) {
+                        detectTapGestures(
+                            onPress = {
+                                scope.launch { poke.animateTo(1f, iosFloat(0.16f, 0.7f)) }
+                                tryAwaitRelease()
+                                scope.launch { poke.animateTo(0f, iosFloat(0.42f, 0.42f)) }
+                            },
+                            onTap = { host.tap() }
+                        )
+                    }
                     .pull(host, motion, lift, stretch, unit, scope)
                     .semantics { contentDescription = "Siri is listening. Tap when you are done" }
             )

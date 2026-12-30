@@ -151,20 +151,22 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(LauncherState.prefs.uniformIcons, LauncherState.prefs.iconStyle == ICON_STYLE_CLEAR) {
                 reloadApps()
             }
-            IosExactLauncherScreen(
-                installedApps = apps,
-                defaultDockPackages = defaultDock,
-                unlockCycle = unlockCycle,
-                screenWasOff = screenWasOff,
-                homeSignal = homeSignal,
-                returnSignal = returnSignal,
-                siri = siri,
-                onLaunchApp = { app, from -> launchApp(app, from) },
-                onAddWidget = { offer, done -> addWidget(offer, done) },
-                onConfigureWidget = { id -> runCatching { Widgets.configure(this, id, RECONFIGURE_WIDGET) } },
-                onDismissSystemBar = { dismissSystemBar() },
-                onPickWallpaper = { wallpaperPicker.launch("image/*") }
-            )
+            Feel {
+                IosExactLauncherScreen(
+                    everyApp = apps,
+                    defaultDockPackages = defaultDock,
+                    unlockCycle = unlockCycle,
+                    screenWasOff = screenWasOff,
+                    homeSignal = homeSignal,
+                    returnSignal = returnSignal,
+                    siri = siri,
+                    onLaunchApp = { app, from -> launchApp(app, from) },
+                    onAddWidget = { offer, done -> addWidget(offer, done) },
+                    onConfigureWidget = { id -> runCatching { Widgets.configure(this, id, RECONFIGURE_WIDGET) } },
+                    onDismissSystemBar = { dismissSystemBar() },
+                    onPickWallpaper = { wallpaperPicker.launch("image/*") }
+                )
+            }
         }
     }
 
@@ -255,6 +257,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        IslandGate.inFront = null
         SiriHost.atHome = siri
         // With SKUI Panels on, touches along the top come through its strip, so that they never reach Samsung's bar.
         Front.touches = { event -> window.decorView.dispatchTouchEvent(event) }
@@ -324,7 +327,7 @@ class MainActivity : ComponentActivity() {
             runOnUiThread {
                 defaultDock = dock
                 apps = loaded
-                LauncherState.apps = loaded
+                LauncherState.everyApp = loaded
             }
         }
     }

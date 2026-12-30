@@ -28,12 +28,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -175,6 +181,42 @@ val LocalGlassPlain = staticCompositionLocalOf { false }
  */
 val LocalGlassModule = staticCompositionLocalOf { false }
 
+/**
+ * The blurred screen behind Control Center. Its modules look through to it, and show it brighter and with more colour
+ * than it has beside them, which is what makes them glass and not grey paper.
+ */
+class Mist {
+    var layer by mutableStateOf<GraphicsLayer?>(null)
+
+    companion object {
+        /** The blurred picture is this many times smaller than the screen. */
+        const val SMALLER = 4f
+    }
+}
+
+val LocalMist = staticCompositionLocalOf<Mist?> { null }
+
+/**
+ * What an iPhone's modules do to the screen behind them, taken from a hundred pairs of points just inside and just
+ * outside their rims: colour a third stronger, and everything lighter by nearly a fifth. [dim] is how much the panel
+ * darkens the screen beside them.
+ */
+internal fun moduleMatrix(dim: Float): FloatArray {
+    val through = (1f - dim).coerceIn(0f, 1f)
+    val colour = 1.36f * through
+    val grey = 0.96f * through - colour
+    val lift = 0.19f * 255f
+    val red = 0.2126f * grey
+    val green = 0.7152f * grey
+    val blue = 0.0722f * grey
+    return floatArrayOf(
+        colour + red, green, blue, 0f, lift,
+        red, colour + green, blue, 0f, lift,
+        red, green, colour + blue, 0f, lift,
+        0f, 0f, 0f, 1f, 0f
+    )
+}
+
 private class LensShape(
     val width: Float, val height: Float, val radius: Float, val rim: Float, val bend: Float,
     val pixel: Float, val tint: Color, val light: Offset, val touch: Offset, val glow: Float
@@ -250,6 +292,9 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false): Mod
     val shape = ContinuousShape(radius)
     val module = LocalGlassModule.current
     val plain = LocalGlassPlain.current
+    val mist = LocalMist.current
+    val dim = if (module) Ios.panelDim else 0f
+    val material = remember(dim) { Paint().apply { colorFilter = ColorFilter.colorMatrix(ColorMatrix(moduleMatrix(dim))) } }
     var origin by remember { mutableStateOf(Offset.Zero) }
     var root by remember { mutableStateOf(IntSize.Zero) }
     // Falls back to plain glass if the phone is too old for shaders or rejects this one.
@@ -284,7 +329,7 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false): Mod
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                 touch = down.position
-                scope.launch { press.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 520f)) }
+                scope.launch { press.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 1100f)) }
                 while (true) {
                     val change = awaitPointerEvent(PointerEventPass.Initial)
                         .changes.firstOrNull { it.id == down.id } ?: break
@@ -315,9 +360,20 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false): Mod
         .clip(shape)
         .drawBehind {
             if (module) {
-                // Over other apps the panel dims the screen evenly itself, whatever the wallpaper.
-                drawRect(if (plain) Color.White.copy(alpha = 0.2f) else Ios.module)
-                drawRect(Color.White.copy(alpha = 0.1f * press.value.coerceIn(0f, 1f)))
+                val behindPanel = if (plain || LauncherState.wallpaper == null) null else mist?.layer
+                if (behindPanel != null && root.width > 0) {
+                    drawIntoCanvas { canvas ->
+                        canvas.saveLayer(Rect(0f, 0f, size.width, size.height), material)
+                        translate(-origin.x, -origin.y) {
+                            scale(Mist.SMALLER, Mist.SMALLER, Offset.Zero) { drawLayer(behindPanel) }
+                        }
+                        canvas.restore()
+                    }
+                } else {
+                    // Over other apps the panel dims the screen evenly itself, whatever the wallpaper.
+                    drawRect(if (plain) Color.White.copy(alpha = 0.2f) else Ios.module)
+                }
+                drawRect(Color.White.copy(alpha = 0.16f * press.value.coerceIn(0f, 1f)))
                 return@drawBehind
             }
             if (lens == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || root.width == 0) {

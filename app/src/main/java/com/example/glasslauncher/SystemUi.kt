@@ -349,7 +349,7 @@ fun IosStatusBar(
                     cornerRadius = CornerRadius(1.dp.toPx())
                 )
             }
-            Text(
+            if (LauncherState.prefs.batteryPercent) Text(
                 "${battery.level}",
                 color = if (battery.level > 50 && !battery.charging) Color.Black else Color.White,
                 fontSize = 10.sp,

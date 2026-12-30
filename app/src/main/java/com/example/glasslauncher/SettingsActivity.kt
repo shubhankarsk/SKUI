@@ -1,6 +1,9 @@
 package com.example.glasslauncher
 
+import android.app.NotificationManager
 import android.app.role.RoleManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -8,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -49,14 +53,18 @@ import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.SignalCellularAlt
 import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.UnfoldMore
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -92,20 +100,17 @@ internal enum class SettingsPage(val title: String) {
     Wallpaper("Wallpaper"),
     Glass("Liquid Glass"),
     Icons("App Icons"),
-    Home("Home Screen"),
+    Home("Home Screen & App Library"),
+    Hidden("Hidden Apps"),
     Controls("Control Center"),
-    Clock("World Clock"),
-    StatusBar("Status Bar & Island"),
+    Island("Dynamic Island"),
+    StatusBar("Status Bar"),
     Notices("Notifications"),
     Siri("Siri"),
-    Motion("Motion")
+    Motion("Motion & Touch"),
+    Access("Permissions"),
+    Backup("Backup")
 }
-
-private val clockZones = listOf(
-    "Asia/Kolkata", "Asia/Dubai", "Asia/Singapore", "Asia/Tokyo", "Australia/Sydney", "Europe/London",
-    "Europe/Brussels", "Europe/Paris", "Europe/Moscow", "America/New_York", "America/Chicago",
-    "America/Los_Angeles"
-)
 
 private val tintChoices = listOf(
     0xFF64D2FF, 0xFF00E5FF, 0xFF30D158, 0xFFFFD60A, 0xFFFF9F0A, 0xFFFF453A, 0xFFBF5AF2, 0xFFFFFFFF
@@ -132,6 +137,21 @@ class SettingsActivity : ComponentActivity() {
         if (!given && !shouldShowRequestPermissionRationale(Earbuds.PERMISSION)) openAppInfo()
     }
 
+    private val backupMade = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        val worked = runCatching {
+            contentResolver.openOutputStream(uri)!!.use { it.write(LauncherState.store.toBackup().toByteArray()) }
+        }.isSuccess
+        Toast.makeText(this, if (worked) "Backup saved" else "The backup could not be saved", Toast.LENGTH_SHORT).show()
+    }
+
+    private val backupChosen = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        val text = runCatching { contentResolver.openInputStream(uri)!!.use { String(it.readBytes()) } }.getOrNull()
+        val worked = text != null && LauncherState.restore(text)
+        Toast.makeText(this, if (worked) "Backup restored" else "This is not a backup made by SKUI", Toast.LENGTH_SHORT).show()
+    }
+
     private val roleRequest = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { }
@@ -145,6 +165,8 @@ class SettingsActivity : ComponentActivity() {
                 onNearby = { nearbyRequest.launch(Earbuds.PERMISSION) },
                 onPickWallpaper = { wallpaperPicker.launch("image/*") },
                 onSetDefault = { requestHomeRole() },
+                onBackup = { runCatching { backupMade.launch("SKUI backup.json") } },
+                onRestore = { runCatching { backupChosen.launch(arrayOf("application/json", "text/*", "application/octet-stream")) } },
                 onReplay = {
                     LauncherState.replayPending = true
                     startActivity(
@@ -171,7 +193,10 @@ class SettingsActivity : ComponentActivity() {
 }
 
 /** What Android currently allows SKUI to do. */
-private data class Access(val home: Boolean = false, val notices: Boolean = false, val overlay: Boolean = false, val edge: Boolean = false, val nearby: Boolean = false)
+private data class Access(
+    val home: Boolean = false, val notices: Boolean = false, val overlay: Boolean = false, val edge: Boolean = false, val nearby: Boolean = false,
+    val hands: Boolean = false, val change: Boolean = false, val quiet: Boolean = false, val trusted: Boolean = false
+)
 
 fun Context.isDefaultHome(): Boolean = packageManager.resolveActivity(
     Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY
@@ -189,7 +214,9 @@ private class Palette(dark: Boolean) {
 }
 
 @Composable
-private fun SettingsScreen(onNearby: () -> Unit, onPickWallpaper: () -> Unit, onSetDefault: () -> Unit, onReplay: () -> Unit) {
+private fun SettingsScreen(
+    onNearby: () -> Unit, onPickWallpaper: () -> Unit, onSetDefault: () -> Unit, onBackup: () -> Unit, onRestore: () -> Unit, onReplay: () -> Unit
+) {
     val colors = Palette(isSystemInDarkTheme())
     val prefs = LauncherState.prefs
     var page by remember { mutableStateOf(SettingsPage.Root) }
@@ -203,12 +230,16 @@ private fun SettingsScreen(onNearby: () -> Unit, onPickWallpaper: () -> Unit, on
     // Permissions change on Android's own screens, so their state is read again while this page shows.
     val access by produceState(Access(), page) {
         while (true) {
-            value = Access(context.isDefaultHome(), PhoneFeed.connected, Settings.canDrawOverlays(context), EdgeService.running != null, Earbuds.allowed(context))
+            value = Access(
+                context.isDefaultHome(), PhoneFeed.connected, Settings.canDrawOverlays(context), EdgeService.running != null, Earbuds.allowed(context),
+                PanelHands.running != null, Settings.System.canWrite(context),
+                context.getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted, PhoneControls.trusted(context)
+            )
             delay(700L)
         }
     }
 
-    BackHandler(enabled = page != SettingsPage.Root) { page = SettingsPage.Root }
+    BackHandler(enabled = page != SettingsPage.Root) { page = if (page == SettingsPage.Hidden) SettingsPage.Home else SettingsPage.Root }
 
     AnimatedContent(
         targetState = page,
@@ -238,7 +269,7 @@ private fun SettingsScreen(onNearby: () -> Unit, onPickWallpaper: () -> Unit, on
                     color = colors.link,
                     fontSize = 17.sp,
                     modifier = Modifier
-                        .clickable { page = SettingsPage.Root }
+                        .clickable { page = if (page == SettingsPage.Hidden) SettingsPage.Home else SettingsPage.Root }
                         .padding(vertical = 11.dp)
                 )
             }
@@ -254,24 +285,29 @@ private fun SettingsScreen(onNearby: () -> Unit, onPickWallpaper: () -> Unit, on
                         Line(colors)
                         NavRow(colors, "App Icons", Icons.Rounded.Apps, Color(0xFFFF9F0A)) { page = SettingsPage.Icons }
                         Line(colors)
-                        NavRow(colors, "Home Screen", Icons.Rounded.GridView, Color(0xFF0A84FF)) { page = SettingsPage.Home }
+                        NavRow(colors, "Home Screen & App Library", Icons.Rounded.GridView, Color(0xFF0A84FF)) { page = SettingsPage.Home }
                     }
                     Group(colors) {
+                        NavRow(colors, "Control Center", Icons.Rounded.Tune, Color(0xFF636366)) { page = SettingsPage.Controls }
+                        Line(colors)
+                        NavRow(colors, "Dynamic Island", Icons.Rounded.Smartphone, Color(0xFF1C1C1E)) { page = SettingsPage.Island }
+                        Line(colors)
+                        NavRow(colors, "Status Bar", Icons.Rounded.SignalCellularAlt, Color(0xFF30B0C7)) { page = SettingsPage.StatusBar }
+                        Line(colors)
                         NavRow(colors, "Notifications & Lock Screen", Icons.Rounded.Notifications, Color(0xFFFF3B30)) { page = SettingsPage.Notices }
                         Line(colors)
                         NavRow(colors, "Siri", Icons.Rounded.Mic, Color(0xFFBF5AF2)) { page = SettingsPage.Siri }
                         Line(colors)
-                        NavRow(colors, "Control Center", Icons.Rounded.Tune, Color(0xFF636366)) { page = SettingsPage.Controls }
-                        Line(colors)
-                        NavRow(colors, "World Clock", Icons.Rounded.Schedule, Color(0xFF48484A)) { page = SettingsPage.Clock }
-                        Line(colors)
-                        NavRow(colors, "Status Bar & Island", Icons.Rounded.Smartphone, Color(0xFF30B0C7)) { page = SettingsPage.StatusBar }
-                        Line(colors)
-                        NavRow(colors, "Motion", Icons.Rounded.PlayArrow, Color(0xFF34C759)) { page = SettingsPage.Motion }
+                        NavRow(colors, "Motion & Touch", Icons.Rounded.TouchApp, Color(0xFF34C759)) { page = SettingsPage.Motion }
                     }
                     Group(colors) {
+                        NavRow(colors, "Permissions", Icons.Rounded.Security, Color(0xFF0A84FF)) { page = SettingsPage.Access }
+                        Line(colors)
+                        NavRow(colors, "Backup", Icons.Rounded.CloudUpload, Color(0xFF8E8E93)) { page = SettingsPage.Backup }
+                        Line(colors)
                         NavRow(colors, "Default Home App", Icons.Rounded.Home, Color(0xFF8E8E93), if (access.home) "SKUI" else "Not Set", onSetDefault)
                     }
+                    Footer(colors, "SKUI " + remember { context.versionName() })
                 }
 
                 SettingsPage.Wallpaper -> {
@@ -313,6 +349,8 @@ private fun SettingsScreen(onNearby: () -> Unit, onPickWallpaper: () -> Unit, on
                         SliderRow(colors, "Dim", "${(prefs.wallpaperDim * 100).roundToInt()}%", prefs.wallpaperDim / 0.6f) {
                             LauncherState.update(prefs.copy(wallpaperDim = it * 0.6f))
                         }
+                        Line(colors)
+                        SwitchRow(colors, "Blur Behind Icons", prefs.wallpaperBlur) { LauncherState.update(prefs.copy(wallpaperBlur = it)) }
                     }
                 }
 
@@ -415,26 +453,52 @@ private fun SettingsScreen(onNearby: () -> Unit, onPickWallpaper: () -> Unit, on
 
                 SettingsPage.Home -> {
                     var confirmReset by remember { mutableStateOf(false) }
+                    GroupTitle(colors, "ICONS AND PAGES")
                     Group(colors) {
-                        SwitchRow(colors, "Dock Background", prefs.showDockGlass) {
-                            LauncherState.update(prefs.copy(showDockGlass = it))
-                        }
+                        SwitchRow(colors, "Place Icons Anywhere", prefs.freePlacement) { LauncherState.update(prefs.copy(freePlacement = it)) }
                         Line(colors)
-                        SwitchRow(colors, "Work Apps and Duplicates", prefs.showCopies) {
-                            LauncherState.update(prefs.copy(showCopies = it))
-                        }
+                        SwitchRow(colors, "Lock Home Screen", prefs.lockLayout) { LauncherState.update(prefs.copy(lockLayout = it)) }
                         Line(colors)
-                        SwitchRow(colors, "App Library in Dock", prefs.libraryInDock) {
-                            LauncherState.update(prefs.copy(libraryInDock = it))
-                        }
+                        SwitchRow(colors, "App Labels", prefs.showAppLabels) { LauncherState.update(prefs.copy(showAppLabels = it)) }
                         Line(colors)
-                        SwitchRow(colors, "iPad App Library Animation", prefs.libraryFlight) {
-                            LauncherState.update(prefs.copy(libraryFlight = it))
-                        }
+                        SwitchRow(colors, "Dock Background", prefs.showDockGlass) { LauncherState.update(prefs.copy(showDockGlass = it)) }
                         Line(colors)
-                        SwitchRow(colors, "World Clock Widget", prefs.showClock) {
-                            LauncherState.update(prefs.copy(showClock = it))
-                        }
+                        SwitchRow(colors, "Search Button", prefs.searchPill) { LauncherState.update(prefs.copy(searchPill = it)) }
+                        Line(colors)
+                        SwitchRow(colors, "Siri Button", prefs.siriButton) { LauncherState.update(prefs.copy(siriButton = it)) }
+                    }
+                    Footer(
+                        colors,
+                        "Hold an empty spot to edit: drag icons and widgets, pull a widget's corner to resize it, and use Edit for more widgets, hiding " +
+                            "pages, undo and redo. Hold a widget for Edit Widget. The clock is a widget like the others now."
+                    )
+                    GroupTitle(colors, "GESTURES")
+                    Group(colors) {
+                        StepRow(colors, "Pull Down", listOf("Search or Ask", "Notifications", "Nothing"), prefs.homePull) { LauncherState.update(prefs.copy(homePull = it)) }
+                        Line(colors)
+                        StepRow(colors, "Double-Tap", listOf("Nothing", "Lock Phone", "Siri"), prefs.doubleTap) { LauncherState.update(prefs.copy(doubleTap = it)) }
+                    }
+                    Footer(colors, "Double-tap an empty spot. Locking the phone needs SKUI Panels.")
+                    GroupTitle(colors, "NEW APPS")
+                    Group(colors) {
+                        ChoiceRow(colors, "Add to Home Screen", prefs.newAppsHome) { LauncherState.update(prefs.copy(newAppsHome = true)) }
+                        Line(colors)
+                        ChoiceRow(colors, "App Library Only", !prefs.newAppsHome) { LauncherState.update(prefs.copy(newAppsHome = false)) }
+                    }
+                    Group(colors) {
+                        SwitchRow(colors, "Badges on Home Screen", prefs.badges) { LauncherState.update(prefs.copy(badges = it)) }
+                        Line(colors)
+                        SwitchRow(colors, "Badges in App Library", prefs.libraryBadges) { LauncherState.update(prefs.copy(libraryBadges = it)) }
+                    }
+                    GroupTitle(colors, "APP LIBRARY")
+                    Group(colors) {
+                        SwitchRow(colors, "Work Apps and Duplicates on Home", prefs.showCopies) { LauncherState.update(prefs.copy(showCopies = it)) }
+                        Line(colors)
+                        SwitchRow(colors, "App Library in Dock", prefs.libraryInDock) { LauncherState.update(prefs.copy(libraryInDock = it)) }
+                        Line(colors)
+                        SwitchRow(colors, "iPad App Library Animation", prefs.libraryFlight) { LauncherState.update(prefs.copy(libraryFlight = it)) }
+                        Line(colors)
+                        NavRow(colors, "Hidden Apps", Icons.Rounded.VisibilityOff, Color(0xFF636366), "${prefs.hiddenApps.size}") { page = SettingsPage.Hidden }
                     }
                     Group(colors) {
                         ActionRow(
@@ -447,13 +511,66 @@ private fun SettingsScreen(onNearby: () -> Unit, onPickWallpaper: () -> Unit, on
                     }
                 }
 
-                SettingsPage.Controls -> {
-                    var done by remember { mutableStateOf(false) }
+                SettingsPage.Hidden -> {
+                    val gone = LauncherState.everyApp.filter { it.key in prefs.hiddenApps }.sortedBy { it.label.lowercase() }
+                    if (gone.isNotEmpty()) Group(colors) {
+                        gone.forEachIndexed { index, app ->
+                            if (index > 0) Line(colors)
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                AppArt(app, 34.dp)
+                                Spacer(Modifier.width(12.dp))
+                                Text(app.label, color = colors.text, fontSize = 17.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                                Text(
+                                    "Show", color = colors.link, fontSize = 17.sp,
+                                    modifier = Modifier.clickable { LauncherState.update(prefs.copy(hiddenApps = prefs.hiddenApps - app.key)) }.padding(8.dp)
+                                )
+                            }
+                        }
+                    }
                     Footer(
                         colors,
-                        "Open Control Center and tap +, or touch and hold an empty spot. Then drag controls to " +
-                            "rearrange them, pull a corner to resize, tap the minus to remove, and use Add a " +
-                            "Control for more, including any of your apps."
+                        (if (gone.isEmpty()) "No app is hidden. " else "") + "Hold an app and choose Hide App. It then shows neither on the Home Screen nor in the App Library, " +
+                            "in Search or to Siri. This only puts it out of sight: it can still notify you, and it is not locked."
+                    )
+                }
+
+                SettingsPage.Controls -> {
+                    var done by remember { mutableStateOf(false) }
+                    Group(colors) {
+                        SwitchRow(colors, "In Every App", prefs.edgePanels) { LauncherState.update(prefs.copy(edgePanels = it)) }
+                    }
+                    Footer(
+                        colors,
+                        "Open Control Center and tap +, or touch and hold an empty spot. Then drag controls to rearrange them, pull a corner to resize, tap the " +
+                            "minus to remove, and use Add a Control for all the others, any of your apps, and Samsung's own buttons."
+                    )
+                    GroupTitle(colors, "SAMSUNG'S BUTTONS")
+                    Group(colors) {
+                        ChoiceRow(colors, "SKUI Quick Panel Buttons", access.hands) { context.open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                        Line(colors)
+                        SwitchRow(colors, "Press Them for Me", prefs.panelButtons) { LauncherState.update(prefs.copy(panelButtons = it)) }
+                    }
+                    Footer(
+                        colors,
+                        "Android lets no app switch Wi-Fi, Bluetooth, mobile data, the hotspot or airplane mode. Without this, SKUI opens the page they are on. With it, " +
+                            "SKUI opens Samsung's panel for a moment and presses the button there. Turn it on under Accessibility, Installed apps, SKUI Quick Panel " +
+                            "Buttons. Android then says that SKUI can read the screen, because it cannot be allowed less. SKUI looks only at Samsung's panel and only " +
+                            "when you tap such a control. It is off unless you turn it on, and some banking apps refuse to open while it is on."
+                    )
+                    GroupTitle(colors, "SCREEN RECORDING")
+                    Group(colors) {
+                        SwitchRow(colors, "Record the Microphone", prefs.recordMic) { LauncherState.update(prefs.copy(recordMic = it)) }
+                        Line(colors)
+                        SwitchRow(colors, "Full Resolution", prefs.recordFull) { LauncherState.update(prefs.copy(recordFull = it)) }
+                        Line(colors)
+                        SwitchRow(colors, "Three-Second Countdown", prefs.recordCountdown) { LauncherState.update(prefs.copy(recordCountdown = it)) }
+                    }
+                    Footer(
+                        colors,
+                        "Android asks before each recording. Stop it from the island or the notification, and the video is in your Gallery. It records your voice " +
+                            "if you like, but not the sound of apps; Samsung's own recorder can do that."
                     )
                     Group(colors) {
                         ActionRow(if (done) "Control Center Reset" else "Reset Control Center", colors.danger) {
@@ -463,29 +580,48 @@ private fun SettingsScreen(onNearby: () -> Unit, onPickWallpaper: () -> Unit, on
                     }
                 }
 
-                SettingsPage.Clock -> {
-                    GroupTitle(colors, "LEFT CLOCK")
-                    ZoneGroup(colors, prefs.clockZoneA) { LauncherState.update(prefs.copy(clockZoneA = it)) }
-                    GroupTitle(colors, "RIGHT CLOCK")
-                    ZoneGroup(colors, prefs.clockZoneB) { LauncherState.update(prefs.copy(clockZoneB = it)) }
-                }
-
-                SettingsPage.StatusBar -> {
+                SettingsPage.Island -> {
                     Group(colors) {
-                        SwitchRow(colors, "iOS Status Bar", prefs.iosStatusBar) {
-                            LauncherState.update(prefs.copy(iosStatusBar = it))
-                        }
+                        SwitchRow(colors, "Dynamic Island", prefs.showIsland) { LauncherState.update(prefs.copy(showIsland = it)) }
                         Line(colors)
-                        SwitchRow(colors, "Dynamic Island", prefs.showIsland) {
-                            LauncherState.update(prefs.copy(showIsland = it))
-                        }
+                        SwitchRow(colors, "In Every App", prefs.islandEverywhere) { LauncherState.update(prefs.copy(islandEverywhere = it)) }
                         Line(colors)
-                        SwitchRow(colors, "Clear Lower Edge", prefs.islandGlass) {
-                            LauncherState.update(prefs.copy(islandGlass = it))
-                        }
+                        SwitchRow(colors, "Apps Close Into the Island", prefs.islandTakesApps) { LauncherState.update(prefs.copy(islandTakesApps = it)) }
                         Line(colors)
-                        SwitchRow(colors, "Island in Every App", prefs.islandEverywhere) {
-                            LauncherState.update(prefs.copy(islandEverywhere = it))
+                        SwitchRow(colors, "Leave Out the App in Front", prefs.islandYields) { LauncherState.update(prefs.copy(islandYields = it)) }
+                        Line(colors)
+                        SwitchRow(colors, "Clear Lower Edge", prefs.islandGlass) { LauncherState.update(prefs.copy(islandGlass = it)) }
+                    }
+                    Footer(
+                        colors,
+                        "An app that is left while it plays music, counts down or shows the way goes up into the island, and what it is doing goes on there. Tapped on the " +
+                            "Home Screen, it grows back out of it. While that app is on the screen the island leaves it out. SKUI knows only which app you opened from its Home Screen, " +
+                            "so after swiping from app to app along the bottom edge this can be wrong until you go Home. In other apps the island needs SKUI Panels."
+                    )
+                    Group(colors) {
+                        StepRow(colors, "Tap", listOf("Opens the App", "Unfolds"), if (prefs.islandTapOpens) 1 else 0) { LauncherState.update(prefs.copy(islandTapOpens = it == 1)) }
+                        Line(colors)
+                        val waits = listOf(4, 8, 15, 30)
+                        StepRow(colors, "Folds After", waits.map { "$it Seconds" }, waits.indexOf(prefs.islandSeconds).coerceAtLeast(0)) { LauncherState.update(prefs.copy(islandSeconds = waits[it])) }
+                    }
+                    Footer(colors, "Holding does what a tap does not. Swipe the island sideways to put away what it shows, and once more to bring it back.")
+                    GroupTitle(colors, "LIVE ACTIVITIES")
+                    Group(colors) {
+                        val kinds = listOf(
+                            LiveKind.Music to "Music", LiveKind.Timer to "Timers", LiveKind.Route to "Directions", LiveKind.Call to "Calls", LiveKind.Progress to "Downloads and Deliveries",
+                            LiveKind.Torch to "Flashlight", LiveKind.Record to "Recordings"
+                        )
+                        kinds.forEachIndexed { index, (kind, name) ->
+                            if (index > 0) Line(colors)
+                            val bit = 1 shl kind.ordinal
+                            SwitchRow(colors, name, prefs.islandHides and bit == 0) { LauncherState.update(prefs.copy(islandHides = if (it) prefs.islandHides and bit.inv() else prefs.islandHides or bit)) }
+                        }
+                    }
+                    GroupTitle(colors, "ANNOUNCEMENTS")
+                    Group(colors) {
+                        listOf(1 to "Charging and Low Battery", 2 to "Headphones", 4 to "Focus", 8 to "Ring and Vibrate").forEachIndexed { index, (bit, name) ->
+                            if (index > 0) Line(colors)
+                            SwitchRow(colors, name, prefs.islandQuiet and bit == 0) { LauncherState.update(prefs.copy(islandQuiet = if (it) prefs.islandQuiet and bit.inv() else prefs.islandQuiet or bit)) }
                         }
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -496,13 +632,15 @@ private fun SettingsScreen(onNearby: () -> Unit, onPickWallpaper: () -> Unit, on
                                 "Nearby Devices, the only way it tells an app. Not all earbuds report a charge."
                         )
                     }
-                    Footer(
-                        colors,
-                        "The island shows Siri, calls, timers, directions, music, downloads, the flashlight, recording, charging, " +
-                            "low battery, headphones, Focus and the ring switch. It is black, and when it opens its lower edge clears " +
-                            "into glass. Tap Timer in the quick panel to set one right in the island. Tap it to open it, tap again to go to the app, and swipe it sideways to put it away. " +
-                            "In other apps it needs step 4 under Notifications & Lock Screen."
-                    )
+                }
+
+                SettingsPage.StatusBar -> {
+                    Group(colors) {
+                        SwitchRow(colors, "iOS Status Bar", prefs.iosStatusBar) { LauncherState.update(prefs.copy(iosStatusBar = it)) }
+                        Line(colors)
+                        SwitchRow(colors, "Battery Percentage", prefs.batteryPercent) { LauncherState.update(prefs.copy(batteryPercent = it)) }
+                    }
+                    Footer(colors, "The status bar is SKUI's own only on its Home Screen, its lock screen and its panels. Over other apps Samsung's stays.")
                 }
 
                 SettingsPage.Notices -> {
@@ -543,7 +681,7 @@ private fun SettingsScreen(onNearby: () -> Unit, onPickWallpaper: () -> Unit, on
                             LauncherState.update(prefs.copy(edgePanels = it))
                         }
                         Line(colors)
-                        SwitchRow(colors, "Badges on Icons", prefs.badges) { LauncherState.update(prefs.copy(badges = it)) }
+                        StepRow(colors, "Display As", listOf("Stacks", "List"), if (prefs.noticeList) 1 else 0) { LauncherState.update(prefs.copy(noticeList = it == 1)) }
                     }
                     Footer(
                         colors,
@@ -623,6 +761,8 @@ private fun SettingsScreen(onNearby: () -> Unit, onPickWallpaper: () -> Unit, on
                         SliderRow(colors, "Speed", "${(prefs.animationSpeed * 100).roundToInt()}%", prefs.animationSpeed - 0.5f) {
                             LauncherState.update(prefs.copy(animationSpeed = 0.5f + it))
                         }
+                        Line(colors)
+                        SwitchRow(colors, "Haptics", prefs.haptics) { LauncherState.update(prefs.copy(haptics = it)) }
                     }
                     if (prefs.unlockAnimation) {
                         Group(colors) { ActionRow("Preview Unlock Animation", colors.link, onReplay) }
@@ -632,6 +772,61 @@ private fun SettingsScreen(onNearby: () -> Unit, onPickWallpaper: () -> Unit, on
                         "At 100% everything moves at the speed measured on an iPhone. Closing apps into their icons: " +
                             if (LauncherState.store.aimsAtIcons) "this phone offers it to other Home apps." else
                                 "this phone has not offered it to SKUI so far, so Samsung's own closing animation plays."
+                    )
+                }
+
+                SettingsPage.Access -> {
+                    Group(colors) {
+                        ChoiceRow(colors, "Default Home App", access.home, onSetDefault)
+                        Line(colors)
+                        ChoiceRow(colors, "Notification Access", access.notices) { context.openNotificationAccess() }
+                        Line(colors)
+                        ChoiceRow(colors, "Appear on Top", access.overlay) { context.openOverlayAccess() }
+                        Line(colors)
+                        ChoiceRow(colors, "SKUI Panels", access.edge) { context.open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                        Line(colors)
+                        ChoiceRow(colors, "SKUI Quick Panel Buttons", access.hands) { context.open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                    }
+                    Footer(
+                        colors,
+                        "Music, notifications, timers and badges come from Notification Access. SKUI Panels draws the panels and the island over other apps, and cannot read " +
+                            "the screen. Quick Panel Buttons can, and is only for Samsung's switches; leave it off if you do without them."
+                    )
+                    Group(colors) {
+                        ChoiceRow(colors, "Change System Settings", access.change) { context.open(PhoneControls.writeAccess(context)) }
+                        Line(colors)
+                        ChoiceRow(colors, "Do Not Disturb Access", access.quiet) { context.open(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) }
+                    }
+                    Footer(colors, "The first is for brightness, rotation and the screen timeout, the second for the Focus control.")
+                    GroupTitle(colors, "PROTECTED SETTINGS")
+                    Group(colors) {
+                        ChoiceRow(colors, if (access.trusted) "Given" else "Not Given", access.trusted) { }
+                        Line(colors)
+                        ActionRow("Copy the Command", colors.link) {
+                            val board = context.getSystemService(ClipboardManager::class.java)
+                            board.setPrimaryClip(ClipData.newPlainText("SKUI", "pm grant ${context.packageName} android.permission.WRITE_SECURE_SETTINGS"))
+                            Toast.makeText(context, "Command copied", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    Footer(
+                        colors,
+                        "Optional, and only for those who know such tools: with this, Extra Dim, Low Power Mode, Location, Dark Mode, Invert Colors and Color Correction become " +
+                            "real switches. The command is run once, by adb on a computer or by an app on the phone such as Shizuku with a shell. It lets SKUI change " +
+                            "protected settings of the phone, so give it only if you trust SKUI. Uninstalling SKUI takes it back."
+                    )
+                    Group(colors) { ActionRow("App Info", colors.link) { context.openAppInfo() } }
+                }
+
+                SettingsPage.Backup -> {
+                    Group(colors) {
+                        ActionRow("Save a Backup", colors.link, onBackup)
+                        Line(colors)
+                        ActionRow("Restore a Backup", colors.link, onRestore)
+                    }
+                    Footer(
+                        colors,
+                        "One file with your Home Screen, folders, Control Center and all settings, kept where you choose. It holds no notifications, no messages and nothing you " +
+                            "asked Siri. The wallpaper is not in it. On another phone, widgets of other apps have to be added again."
                     )
                 }
             }
@@ -760,6 +955,22 @@ private fun recognizers(context: Context): String = runCatching {
         .map { it.serviceInfo.applicationInfo.loadLabel(manager).toString() }.distinct().joinToString(", ")
 }.getOrDefault("").ifEmpty { "none found" }
 
+/** A setting with a few choices: a tap goes to the next one. */
+@Composable
+private fun StepRow(colors: Palette, label: String, choices: List<String>, chosen: Int, onChange: (Int) -> Unit) {
+    val now = chosen.coerceIn(choices.indices)
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable { onChange((now + 1) % choices.size) }.padding(horizontal = 16.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, color = colors.text, fontSize = 17.sp, modifier = Modifier.weight(1f))
+        Text(choices[now], color = colors.secondary, fontSize = 17.sp)
+        Icon(Icons.Rounded.UnfoldMore, contentDescription = null, tint = colors.secondary, modifier = Modifier.padding(start = 3.dp).size(18.dp))
+    }
+}
+
+private fun Context.versionName(): String = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty()
+
 @Composable
 private fun SliderRow(colors: Palette, label: String, valueText: String, value: Float, onChange: (Float) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
@@ -771,12 +982,3 @@ private fun SliderRow(colors: Palette, label: String, valueText: String, value: 
     }
 }
 
-@Composable
-private fun ZoneGroup(colors: Palette, selected: String, onSelect: (String) -> Unit) {
-    Group(colors) {
-        clockZones.forEachIndexed { index, zone ->
-            if (index > 0) Line(colors)
-            ChoiceRow(colors, zoneCity(zone), zone == selected) { onSelect(zone) }
-        }
-    }
-}

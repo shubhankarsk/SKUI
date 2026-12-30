@@ -160,6 +160,8 @@ class EdgeService : AccessibilityService() {
     /** Android announces the Home and Recents gestures this way. */
     private val homePressed = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            // Whatever comes next, it is not that app any more.
+            IslandGate.inFront = null
             SiriState.end()
             close()
         }
@@ -390,7 +392,7 @@ class EdgeService : AccessibilityService() {
         frame.host(panelOwner) {
             CompositionLocalProvider(
                 LocalOnBackPressedDispatcherOwner provides panelOwner, LocalGlassPlain provides true, LocalContext provides inside
-            ) { Panels() }
+            ) { Feel { Panels() } }
         }
         frame.visibility = View.GONE
         val params = params(

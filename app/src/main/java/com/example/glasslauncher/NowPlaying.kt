@@ -367,7 +367,7 @@ internal fun OutputSign(size: Dp) {
 }
 
 /** Android's own speaker and earbud picker. */
-private fun Context.chooseOutput() {
+internal fun Context.chooseOutput() {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
         runCatching { MediaRouter2.getInstance(this).showSystemOutputSwitcher() }
     }

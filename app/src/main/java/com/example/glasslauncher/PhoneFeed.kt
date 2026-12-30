@@ -310,6 +310,8 @@ class SkuiNotificationService : NotificationListenerService() {
         val children = active.filter { it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0 }
             .map { it.groupKey }.toSet()
         val shown = active.mapNotNull { sbn ->
+            // SKUI's own recording is in the island already.
+            if (sbn.packageName == packageName && sbn.isOngoing) return@mapNotNull null
             val note = sbn.notification
             val summary = note.flags and Notification.FLAG_GROUP_SUMMARY != 0
             val music = note.extras.containsKey(Notification.EXTRA_MEDIA_SESSION)
@@ -417,7 +419,7 @@ class SkuiNotificationService : NotificationListenerService() {
                     getSystemService(LauncherApps::class.java).getApplicationInfo(name, 0, user)
                 }
                 // The very picture the Home Screen uses, when the app has one there.
-                val known = LauncherState.apps.firstOrNull { ownerOf(it.key) == ownerName(name, user) }?.icon
+                val known = LauncherState.everyApp.firstOrNull { ownerOf(it.key) == ownerName(name, user) }?.icon
                 packageManager.getApplicationLabel(info).toString() to (known ?: run {
                     val icon = packageManager.getApplicationIcon(info).toIcon(LauncherState.prefs.uniformIcons)
                     (if (user == null) icon else icon.withWorkBadge()).asImageBitmap()

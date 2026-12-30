@@ -2,6 +2,7 @@
 
 An iOS-style Home Screen for Android, in Kotlin and Jetpack Compose. A personal project, not connected with Apple.
 
+- `docs/CONTROLS_ISLAND_AND_GLASS.md`: Samsung's Quick Panel and what an app may switch, how apps and the island meet, and the glass of Control Center
 - `docs/IOS_SIRI_ISLAND.md`: how Siri looks and works in iOS 27, and what Android lets SKUI do
 - `docs/IOS_27_FROM_VIDEO.md`: sizes, springs and gestures of iOS 27's island, Siri and search, read off five videos
 - `docs/IOS_ISLAND_STATES.md`: the island's other states, from an earlier video

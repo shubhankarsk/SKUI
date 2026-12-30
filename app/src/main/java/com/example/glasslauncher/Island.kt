@@ -167,7 +167,7 @@ private const val GIVE = 0.85f
 private const val THROUGH = 190L
 
 private const val TORCH_CORNER = 60f
-private const val MUSIC = "music"
+internal const val MUSIC = "music"
 private const val TORCH = "torch"
 private const val OPEN = "open "
 private const val REST = "rest"
@@ -247,6 +247,9 @@ fun <T> islandPair(all: List<Pair<LiveKind, T>>, id: (T) -> String, dismissed: S
     return ordered.getOrNull(0)?.second to ordered.getOrNull(1)?.second
 }
 
+/** Whether Settings lets the island announce this: 1 for the battery, 2 for headphones, 4 for Focus, 8 for the ring switch. */
+private fun tells(what: Int) = LauncherState.prefs.islandQuiet and what == 0
+
 /** Announces charging, headphones and the ring switch as they happen. */
 @Composable
 private fun rememberPulse(battery: Battery): Pulse? {
@@ -256,7 +259,7 @@ private fun rememberPulse(battery: Battery): Pulse? {
     var wasCharging by remember { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(battery.charging, battery.known) {
         if (!battery.known) return@LaunchedEffect
-        if (wasCharging == false && battery.charging) {
+        if (wasCharging == false && battery.charging && tells(1)) {
             pulse = Pulse(Icons.Rounded.Bolt, Green, "Charging", "${battery.level}%")
         }
         wasCharging = battery.charging
@@ -280,7 +283,7 @@ private fun rememberPulse(battery: Battery): Pulse? {
     LaunchedEffect(battery.level, battery.known) {
         if (!battery.known) return@LaunchedEffect
         val crossed = listOf(20, 10, 5).any { wasLevel > it && battery.level <= it }
-        if (crossed && !battery.charging) pulse = Pulse(Icons.Rounded.BatteryAlert, Red, "Battery", "${battery.level}%")
+        if (crossed && !battery.charging && tells(1)) pulse = Pulse(Icons.Rounded.BatteryAlert, Red, "Battery", "${battery.level}%")
         wasLevel = battery.level
     }
     DisposableEffect(Unit) {
@@ -288,7 +291,7 @@ private fun rememberPulse(battery: Battery): Pulse? {
         val ringer = object : BroadcastReceiver() {
             override fun onReceive(c: Context, intent: Intent) {
                 // Android repeats the last value at once to every new listener.
-                if (System.currentTimeMillis() - since < 1500L) return
+                if (System.currentTimeMillis() - since < 1500L || !tells(8)) return
                 pulse = when (audio.ringerMode) {
                     AudioManager.RINGER_MODE_NORMAL -> Pulse(Icons.Rounded.NotificationsActive, Color.White, "Ring", "On")
                     AudioManager.RINGER_MODE_VIBRATE -> Pulse(Icons.Rounded.NotificationsOff, Orange, "Vibrate", "On")
@@ -303,7 +306,7 @@ private fun rememberPulse(battery: Battery): Pulse? {
                 val on = manager.currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL
                 if (on == quiet) return
                 quiet = on
-                pulse = Pulse(Icons.Rounded.DarkMode, Color(0xFF8E8CFF), "Focus", if (on) "On" else "Off")
+                if (tells(4)) pulse = Pulse(Icons.Rounded.DarkMode, Color(0xFF8E8CFF), "Focus", if (on) "On" else "Off")
             }
         }
         context.registerReceiver(focus, IntentFilter(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED))
@@ -318,6 +321,7 @@ private fun rememberPulse(battery: Battery): Pulse? {
                 val name = device.productName.toString().ifBlank { "Headphones" }
                 val bluetooth = device.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || device.type == AudioDeviceInfo.TYPE_BLE_HEADSET
                 val icon = if (bluetooth) Icons.Rounded.Earbuds else Icons.Rounded.Headphones
+                if (!tells(2)) return
                 heard = name
                 pulse = Pulse(icon, Color.White, name, "Connected", card = true)
             }
@@ -466,7 +470,11 @@ fun DynamicIsland(
         if (media != null && (media.playing || musicLingers)) {
             add(LiveKind.Music to Live(LiveKind.Music, MUSIC, media = media))
         }
+        ScreenRecorder.notice?.let { add(LiveKind.Record to Live(LiveKind.Record, it.key, notice = it)) }
         if (torch.on || (lamp && expanded)) add(LiveKind.Torch to Live(LiveKind.Torch, TORCH))
+    }.filter { (kind, live) ->
+        val from = live.notice?.packageName ?: live.media?.packageName
+        IslandGate.shows(kind) && (resting || locked || from == null || from != IslandGate.inFront || !LauncherState.prefs.islandYields)
     }
     val ids = lives.map { it.second.id }.toSet()
     LaunchedEffect(ids, quiet) {
@@ -476,18 +484,29 @@ fun DynamicIsland(
         IslandOrder.away = IslandOrder.away.filter { it in ids }
         if (IslandOrder.front !in ids) IslandOrder.front = null
     }
-    LaunchedEffect(IslandTorch.wanted, torch.on) {
-        if (IslandTorch.wanted && torch.on && !locked && resting == Front.any) {
-            IslandTorch.wanted = false
-            IslandOrder.away = IslandOrder.away - TORCH
-            IslandOrder.front = TORCH
-            lampOpen = true
-            // The lamp is on before the island has heard of it.
-            withFrameNanos { }
-            expanded = true
-        }
+    // Music that was put away comes back when it is started again, as it does on iOS.
+    var played by remember { mutableStateOf(media?.playing == true) }
+    LaunchedEffect(media?.playing) {
+        if (media?.playing == true && !played) IslandOrder.away = IslandOrder.away - MUSIC
+        played = media?.playing == true
     }
-    val (first, second) = islandPair(lives, { it.id }, IslandOrder.away.toSet(), IslandOrder.front)
+    val swallow = rememberSwallow(resting && !locked) { id ->
+        IslandOrder.away = IslandOrder.away - id
+        IslandOrder.front = id
+    }
+    val lampAsked = IslandTorch.wanted && torch.on && !locked && resting == Front.any
+    LaunchedEffect(lampAsked) {
+        if (!lampAsked) return@LaunchedEffect
+        IslandOrder.away = IslandOrder.away - TORCH
+        IslandOrder.front = TORCH
+        lampOpen = true
+        expanded = true
+        // Last, because it ends this effect.
+        IslandTorch.wanted = false
+    }
+    // An app still on its way into the island does not show there yet.
+    val inside = lives.filter { expanded || !IslandGate.holds(it.second.id) }
+    val (first, second) = islandPair(inside, { it.id }, IslandOrder.away.toSet(), IslandOrder.front)
     LaunchedEffect(expanded, first?.kind) { lampOpen = expanded && first?.kind == LiveKind.Torch }
     // Only SKUI's own screens can keep Samsung's volume panel away, so only there does the island show it.
     val volume = resting && VolumeKeys.showing
@@ -504,7 +523,7 @@ fun DynamicIsland(
     var touched by remember { mutableStateOf(false) }
     LaunchedEffect(expanded, setting, touched, torch.on) {
         if (expanded && !touched) {
-            delay(if (setting) 20000L else 8000L)
+            delay(if (setting) 20000L else LauncherState.prefs.islandSeconds * 1000L)
             expanded = false
         }
     }
@@ -562,8 +581,11 @@ fun DynamicIsland(
             if (!expanded) unfold(live)
         } else {
             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            // On Home the app grows out of the island. Anywhere else Android opens it its own way.
+            val from = live.notice?.packageName ?: live.media?.packageName
+            val out = resting && Front.any && from != null && IslandGate.release?.invoke(from, target) == true
             expanded = false
-            target()
+            if (!out) target()
         }
     }
 
@@ -571,6 +593,7 @@ fun DynamicIsland(
         modifier
             .onGloballyPositioned { IslandRoom.bounds = it.boundsInRoot() }
             .graphicsLayer { translationX = slide.value }
+            .drawBehind { funnel(swallow.progress.value) }
             .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -629,8 +652,8 @@ fun DynamicIsland(
             corner, openedUp,
             Modifier
                 .graphicsLayer {
-                    scaleX = swell.value
-                    scaleY = swell.value
+                    scaleX = swell.value + 0.05f * swallow.bulge
+                    scaleY = swell.value + 0.13f * swallow.bulge
                     transformOrigin = TransformOrigin(0.5f, 0f)
                 }
                 .pointerInput(Unit) {
@@ -640,11 +663,14 @@ fun DynamicIsland(
                             tryAwaitRelease()
                             held = false
                         },
-                        onLongPress = { shown?.takeUnless { it.kind == LiveKind.Siri || expanded }?.let { unfold(it) } },
+                        onLongPress = {
+                            shown?.takeUnless { it.kind == LiveKind.Siri || expanded }?.let { if (LauncherState.prefs.islandTapOpens) choose(it) else unfold(it) }
+                        },
                         onTap = {
                             val now = shown
                             if (now == null || now.kind == LiveKind.SetTimer) return@detectTapGestures
-                            if (now.kind == LiveKind.Siri) launchBixby(context) else choose(now)
+                            if (now.kind == LiveKind.Siri) launchBixby(context)
+                            else if (LauncherState.prefs.islandTapOpens && !expanded) unfold(now) else choose(now)
                         }
                     )
                 },
@@ -1068,7 +1094,11 @@ private fun SmallIsland(live: Live, paired: Boolean) {
         LiveKind.Call -> info?.clockAt(now) ?: "Call"
         LiveKind.Siri -> "Siri"
         LiveKind.Timer -> info?.clockAt(now) ?: "Timer"
-        LiveKind.Record -> if (info?.voice == true) info.clockAt(now).orEmpty() else ""
+        LiveKind.Record -> when {
+            info?.voice == true -> info.clockAt(now).orEmpty()
+            live.id == ScreenRecorder.KEY && ScreenRecorder.counting > 0 -> "${ScreenRecorder.counting}"
+            else -> ""
+        }
         LiveKind.Route, LiveKind.Torch -> ""
         LiveKind.Progress -> info?.clockAt(now).orEmpty()
         else -> ""
