@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -172,6 +173,27 @@ val LocalGlassPresence = staticCompositionLocalOf<() -> Float> { { 1f } }
 /** Glass that sits on the blurred App Library background, so it bends that instead of the sharp photo. */
 val LocalGlassOnFrost = staticCompositionLocalOf { false }
 
+/** Where a screen that is drawn inside another one lies, so that the glass on it bends the right part of its photo. */
+class GlassRoom {
+    var at: LayoutCoordinates? = null
+}
+
+/** Another photo than Home's behind the glass, how bright it is, and how much darker it is shown. In [room] it fills that, and else the whole window. */
+class GlassPhoto(val backdrop: Bitmap?, val frosted: Bitmap?, val light: Float, val room: GlassRoom? = null, val shade: Float = 0f)
+
+val LocalGlassPhoto = staticCompositionLocalOf<GlassPhoto?> { null }
+
+/** How bright the photo is that glass lies on here. */
+@Composable
+fun glassLight(): Float = LocalGlassPhoto.current?.light ?: LauncherState.light
+
+internal fun LayoutCoordinates.placeIn(room: GlassRoom?): Offset {
+    val whole = room?.at?.takeIf { it.isAttached } ?: return positionInRoot()
+    return whole.localPositionOf(this, Offset.Zero)
+}
+
+internal fun LayoutCoordinates.sizeOf(room: GlassRoom?): IntSize = (room?.at?.takeIf { it.isAttached } ?: findRootCoordinates()).size
+
 /** Glass over another app, whose picture Android keeps to itself: clear, with only the light on its rim. */
 val LocalGlassPlain = staticCompositionLocalOf { false }
 
@@ -286,7 +308,12 @@ val lensProblem: String? by lazy {
 fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false): Modifier {
     val prefs = LauncherState.prefs
     val onFrost = LocalGlassOnFrost.current
-    val backdrop = if (LocalGlassPlain.current) null else if (onFrost) LauncherState.frosted else LauncherState.backdrop
+    val other = LocalGlassPhoto.current
+    val backdrop = when {
+        LocalGlassPlain.current -> null
+        other != null -> if (onFrost) other.frosted else other.backdrop
+        else -> if (onFrost) LauncherState.frosted else LauncherState.backdrop
+    }
     val live = LocalGlassSource.current
     val presence = LocalGlassPresence.current
     val shape = ContinuousShape(radius)
@@ -320,8 +347,8 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false): Mod
 
     return this
         .onGloballyPositioned {
-            origin = it.positionInRoot()
-            root = it.findRootCoordinates().size
+            origin = it.placeIn(other?.room)
+            root = it.sizeOf(other?.room)
         }
         .pointerInput(gel) {
             if (!gel) return@pointerInput

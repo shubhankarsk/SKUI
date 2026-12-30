@@ -1,0 +1,48 @@
+# The lock screen and its editor
+
+What iOS 27 lets its owner change about the lock screen, and how SKUI does the same on Android.
+
+## What can be done
+
+| iOS 27 | SKUI |
+|---|---|
+| Hold the lock screen for the gallery | Same. On a phone that is still locked, Android asks for a fingerprint or PIN first |
+| Swipe between lock screens, swipe one up to delete it, + for another | Same. The last one stays |
+| Customize, then Lock Screen or Home Screen | Same |
+| Photos, Photo Shuffle, Emoji, Weather, Color | Same. Shuffle turns on tap, on lock, hourly or daily |
+| Astronomy, Collections, live photos, spatial scenes | Not there |
+| Swipe for looks, pinch to crop | Natural, Black & White, Duotone, Color Wash; pinching with two fingers |
+| Clock: fonts, weight, figures, Glass or Solid, color, strength, size, compact | Eight fonts, figures of 0 to 9, Arabic and Devanagari, all the rest |
+| Clock grows with its corner | Same, for the first font only, as on iOS |
+| Subject in front of the clock | Same. Not with widgets under the clock, and not where it would hide the time |
+| A widget beside the day, a row of four under the clock or at the bottom | Same places, with SKUI's own widgets: battery, earbuds, calendar, alarm, two cities, weather, rain, sun, UV, humidity. Widgets of other apps do not work there |
+| Change or remove the two buttons | Any control of SKUI's Control Center that fits a small button |
+| Tie one to a Focus | To Do Not Disturb |
+| Wallpaper pair, blur, color, gradient or another photo on Home | Same |
+
+## Files
+
+- `LockDesign.kt`: one lock screen as data, how it is saved, and the drawn scenes. No Android in it.
+- `LockStore.kt`: all of them, which one is on, their pictures, and what Home shows with each.
+- `GlassClock.kt`: the clock's outlines. `LockWidgets.kt`: the day, the widgets and what they know.
+- `LockStudio.kt`: the gallery. `LockEditor.kt`: the editor and its sheets.
+- `Depth.kt`: finds what a photo is of.
+
+## Notes
+
+- **Gallery and lock screen are two windows.** The gallery lies over the lock screen, which stays where it is, and its first and last pictures are the lock screen's own, so nothing jumps.
+- **Subject.** U²-Net-p with 1.1 million weights runs in Kotlin on the phone, once for each photo. It takes about 5 seconds on two cores of the test computer and about 100 MB for that long. A guided filter then draws the edge along the edges of the photo. No photo leaves the phone.
+- **The phone's own wallpaper** cannot be read by apps. Until a photo is chosen in SKUI, the first lock screen shows it only in place, not in the gallery.
+- Lock screens are not part of SKUI's backup, because their photos are not either.
+
+## How it was tested
+
+There was no phone and no Android emulator. Instead, the real source code ran on a stand-in for Compose that lays out, draws, animates and takes touches:
+
+- Scripts went through adding, cropping, restyling, fonts, colors, size, widgets, buttons, pairing, deleting and closing, and the pictures were looked at.
+- About 5,000 random taps, drags, pinches and Back presses caused no crash.
+- 4,000 random lock screens were saved and read back without a difference.
+- The lock screen and the first and last pictures of the gallery differ by 1.9 of 255 on average, which is JPEG noise.
+- The subject finder agrees with the original network to 0.001 to 0.004 on average on four photos.
+
+The stand-in does not have Android's shaders, keyguard, photo picker or keyboard, so those parts have only been read through.

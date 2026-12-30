@@ -2,6 +2,9 @@
 
 An iOS-style Home Screen for Android, in Kotlin and Jetpack Compose. A personal project, not connected with Apple.
 
+- `docs/LOCK_SCREEN.md`: customizing the lock screen as in iOS 27, what is missing, and how it was tested
+- `docs/BIXBY_AS_SIRI.md`: how Bixby can listen and answer while Siri is what one sees
+- `docs/UNLOCK.md`: how an iPhone unlocks, measured picture by picture, and how SKUI does the same with two windows
 - `docs/HEY_SIRI.md`: how SKUI listens for its name, how well that was measured to work, and what Android and Samsung keep for themselves
 - `docs/CONTROLS_ISLAND_AND_GLASS.md`: Samsung's Quick Panel and what an app may switch, how apps and the island meet, and the glass of Control Center
 - `docs/IOS_SIRI_ISLAND.md`: how Siri looks and works in iOS 27, and what Android lets SKUI do

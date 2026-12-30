@@ -38,11 +38,34 @@ SOFTWARE.
   (https://github.com/dscripka/openWakeWord, code under the same licence), rounded to half precision and put into a file of SKUI's own.
   `HeySiri.kt` runs it as a stream and was written for SKUI.
 - The filters that openWakeWord puts in front of that network.
-- Two small networks trained for SKUI. They learned from synthetic voices made with Piper (MIT) and its LibriTTS voice (CC BY 4.0), and
+- Three small networks trained for SKUI. They learned from synthetic voices made with Piper (MIT) and its LibriTTS voice (CC BY 4.0), and
   from the speech and noises of Microsoft's Scalable Noisy Speech Dataset: the Edinburgh 56 speaker dataset (CC BY 4.0), PTDB-TUG
   (ODbL 1.0), Freesound (CC0) and DEMAND (CC BY-SA 3.0). None of those recordings are in SKUI.
 
 They were tested with recordings from Mycroft's Precise Community Data (public domain) and Picovoice's wake word benchmark, which are not in SKUI either.
+
+## The clock's fonts
+
+`app/src/main/assets/clock` holds the figures 0 to 9 and the colon of eight fonts, cut out of the originals and renamed "SKUI Clock".
+
+Under the SIL Open Font License 1.1, which is in `LICENSE-OFL-1.1.txt`:
+
+- a: Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)
+- b: Copyright 2014 The Nunito Project Authors (https://github.com/googlefonts/nunito)
+- c: Copyright 2014 The Source Serif 4 Project Authors (https://github.com/adobe-fonts/source-serif)
+- d: Copyright 2019 The Big Shoulders Project Authors (https://github.com/xotypeco/big_shoulders)
+- f: Copyright 2017 The Barlow Project Authors (https://github.com/jpt/barlow)
+- g: Copyright 2022 The Instrument Serif Project Authors (https://github.com/Instrument/instrument-serif)
+- h: Copyright 2018 The Fraunces Project Authors (https://github.com/undercasetype/Fraunces)
+
+Under the Apache License 2.0, which is in `LICENSE-APACHE-2.0.txt`:
+
+- e: Roboto Slab (https://github.com/googlefonts/robotoslab)
+
+## The subject of a photo
+
+`app/src/main/assets/subject.bin` holds the weights of U²-Net-p by Xuebin Qin and others (https://github.com/xuebinqin/U-2-Net), under the
+Apache License 2.0, rounded to half precision and put into a file of SKUI's own. `Depth.kt` runs it and was written for SKUI.
 
 ## Data shown by Siri
 

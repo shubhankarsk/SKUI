@@ -83,7 +83,7 @@ object Front {
 }
 
 /** What Compose expects around a window that no activity owns. */
-private class OverlayOwner(onBack: () -> Unit) : SavedStateRegistryOwner, OnBackPressedDispatcherOwner {
+internal class OverlayOwner(onBack: () -> Unit) : SavedStateRegistryOwner, OnBackPressedDispatcherOwner {
     private val registry = LifecycleRegistry(this)
     private val saved = SavedStateRegistryController.create(this)
     override val lifecycle: Lifecycle get() = registry
@@ -167,9 +167,13 @@ class EdgeService : AccessibilityService() {
         }
     }
 
-    /** Only Bixby's windows are reported here, so the island can show Siri when a voice or the side key wakes it. */
+    /**
+     * Only Bixby's windows are reported here, so the island can show Siri when a voice or the side key wakes it. When Siri has
+     * Bixby answer, the service that can read it takes care of everything.
+     */
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || !LauncherState.prefs.siriButton) return
+        if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || !Bixby.atWork(event.className)) return
+        if (LauncherState.prefs.siriBrain == 1 && PanelHands.running != null) return
         val came = SiriState.heard(this)
         if (!came || !LauncherState.prefs.siriTakesOver || SiriHost.atHome?.shown == true) return
         // Bixby gives way when another window opens. Siri is there at once and listens as soon as Bixby lets go of the microphone.

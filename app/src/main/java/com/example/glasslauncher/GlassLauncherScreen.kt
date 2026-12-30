@@ -175,11 +175,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.ceil
-import kotlin.math.cos
-import kotlin.math.exp
 import kotlin.math.roundToInt
-import kotlin.math.sin
-import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -192,18 +188,8 @@ private const val UNLOCK_DONE = 10f
 /** How many steps back Undo goes. */
 private const val STEPS_BACK = 24
 
-/** One clock drives every icon after an unlock, so they move as a single sheet rather than 28 timers. */
+/** One clock drives every icon after an unlock, each at its own pace, rather than 28 timers. */
 private class UnlockMotion(val hidden: Boolean, val seconds: () -> Float, val centre: () -> Offset)
-
-/** How far a spring released at time zero still has to travel: 1 at the start, settling to 0. */
-fun landing(seconds: Float, response: Float = Motion.UNLOCK, damping: Float = 1f): Float {
-    if (seconds <= 0f) return 1f
-    val speed = 6.2831855f / response
-    if (damping >= 1f) return exp(-speed * seconds) * (1f + speed * seconds)
-    val swing = speed * sqrt(1f - damping * damping)
-    val fade = exp(-damping * speed * seconds)
-    return fade * (cos(swing * seconds) + damping * speed / swing * sin(swing * seconds))
-}
 
 /**
  * An app's icon on its way to becoming the whole screen, or coming back from it. [from] is where the
@@ -294,6 +280,8 @@ fun IosExactLauncherScreen(
     everyApp: List<InstalledApp>,
     defaultDockPackages: List<String>,
     unlockCycle: Int,
+    /** How many seconds of the unlock had already passed when Home was let into it. */
+    unlockFrom: Float,
     screenWasOff: Boolean,
     homeSignal: Int,
     returnSignal: Int,
@@ -439,12 +427,12 @@ fun IosExactLauncherScreen(
     LaunchedEffect(unlockCycle) {
         if (playedCycle == unlockCycle) return@LaunchedEffect
         if (LauncherState.prefs.unlockAnimation) {
-            unlockClock.snapTo(0f)
-            // It is over in a quarter of a second, so it must not start in the frames that waking up drops.
-            repeat(2) { withFrameNanos { } }
+            unlockClock.snapTo(unlockFrom)
+            // Most of it is over in a quarter of a second, so it must not start in the frames that waking up drops.
+            withFrameNanos { }
             playedCycle = unlockCycle
-            val length = 0.7f / LauncherState.prefs.animationSpeed
-            unlockClock.animateTo(0.7f, tween((length * 1000).toInt(), easing = LinearEasing))
+            val length = (Unlock.LENGTH - unlockFrom) / LauncherState.prefs.animationSpeed
+            unlockClock.animateTo(Unlock.LENGTH, tween((length * 1000).toInt(), easing = LinearEasing))
         }
         playedCycle = unlockCycle
         unlockClock.snapTo(UNLOCK_DONE)
@@ -1154,11 +1142,7 @@ fun IosExactLauncherScreen(
                     bitmap = wallpaper,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().graphicsLayer {
-                        val zoom = 1f + 0.05f * landing(motion.seconds(), response = 0.5f)
-                        scaleX = zoom
-                        scaleY = zoom
-                    }
+                    modifier = Modifier.fillMaxSize()
                 )
             }
             if (frosted != null) {
@@ -1293,6 +1277,7 @@ fun IosExactLauncherScreen(
                     }
                 }
 
+                val unitPx = with(LocalDensity.current) { pt(1f).toPx() }
                 // The Dock slides off with the last page. Where the cards fly, it stays as the place they fly from
                 // and only then clears away.
                 Column(
@@ -1300,17 +1285,12 @@ fun IosExactLauncherScreen(
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .graphicsLayer {
-                            // After an unlock it closes in from the middle of the screen, in one piece with the icons.
-                            val left = if (motion.hidden) 1f else landing(motion.seconds())
-                            val near = 1f + Motion.UNLOCK_ZOOM * left
-                            scaleX = near
-                            scaleY = near
-                            val tall = size.height.coerceAtLeast(1f)
-                            transformOrigin = TransformOrigin(0.5f, (tall - rootSize.height / 2f) / tall)
+                            // After an unlock it comes up from below the screen, while the icons close in.
+                            val drop = if (motion.seconds() >= UNLOCK_DONE) 0f else Unlock.dock(motion.seconds()) * unitPx
                             val gone = if (flies) library() else drawer.progress.value.coerceIn(0f, 1f)
                             translationX = if (flies) 0f else -swiped() * size.width
-                            translationY = if (gone > 0.96f) 240.dp.toPx() else 0f
-                            alpha = (1f - 1.5f * gone).coerceIn(0f, 1f) * (if (motion.hidden) 0f else ((1f - left) * 3f).coerceIn(0f, 1f))
+                            translationY = if (gone > 0.96f) 240.dp.toPx() else drop
+                            alpha = if (motion.hidden) 0f else (1f - 1.5f * gone).coerceIn(0f, 1f)
                         }
                         .padding(bottom = dockGap)
                 ) {
@@ -1726,16 +1706,20 @@ fun IosExactLauncherScreen(
                         }
                     }
             ) {
-                if (wallpaper != null) {
-                    Image(wallpaper, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                // Notification Center is the lock screen come down again, with the lock screen's own picture.
+                val lock = LockDesigns.look
+                val cover = lock?.photo ?: wallpaper
+                if (cover != null) {
+                    Image(cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 }
-                val shade = if (wallpaper == null) 0.55f else (0.5f * LauncherState.light - 0.08f).coerceIn(0f, 0.4f)
+                val shade = if (cover == null) 0.55f else (0.5f * (lock?.light ?: LauncherState.light) - 0.08f).coerceIn(0f, 0.4f)
+                val lockGlass = remember(lock, shade) { lock?.let { GlassPhoto(it.backdrop, it.frosted, it.light, shade = shade) } }
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = shade)))
                 Box(
                     Modifier.fillMaxSize().offset {
                         IntOffset(0, ((notices.progress.value.coerceAtMost(1f) - 1f) * rootSize.height).roundToInt())
                     }
-                ) {
+                ) { CompositionLocalProvider(LocalGlassPhoto provides lockGlass) {
                     NoticeBoard(
                         topInset = topInset, bottomInset = pt(Ios.CORNER_UP + 50f), locked = false, active = notices.showing, state = noticeList,
                         onOpen = { notice ->
@@ -1749,7 +1733,7 @@ fun IosExactLauncherScreen(
                         context.open(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
                     }
                     HomeBar(Modifier.align(Alignment.BottomCenter))
-                }
+                } }
             }
         }
 
@@ -1804,6 +1788,7 @@ fun IosExactLauncherScreen(
                 topInset, notices = { notices.progress.value }, controls = { controls.progress.value },
                 onNotifications = { show(notices, !notices.open) }, onControls = { show(controls, !controls.open) },
                 modifier = Modifier.align(Alignment.TopCenter)
+                    .graphicsLayer { alpha = if (motion.hidden) 0f else Unlock.bar(motion.seconds()) }
             )
         }
         if (prefs.showIsland) {
@@ -2227,11 +2212,11 @@ internal fun SearchField(
 }
 
 /**
- * After an unlock its content arrives from in front of the screen: three times as large, spread out past
- * the edges, and closing in on its place with everything else as one sheet.
+ * After an unlock its content arrives from in front of the screen: many times too large, spread out past the edges, and
+ * closing in on its place, the ones in the middle first. [wide] and [tall] are the size of one cell of the grid.
  */
 @Composable
-private fun FlyIn(motion: UnlockMotion, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+private fun FlyIn(motion: UnlockMotion, wide: Dp, tall: Dp, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val seat = remember { arrayOfNulls<LayoutCoordinates>(1) }
     Box(modifier.onGloballyPositioned { seat[0] = it }, contentAlignment = Alignment.Center) {
         Box(
@@ -2244,13 +2229,13 @@ private fun FlyIn(motion: UnlockMotion, modifier: Modifier = Modifier, content: 
                 val here = seat[0]?.takeIf { it.isAttached }
                 if (seconds >= UNLOCK_DONE || here == null) return@graphicsLayer
                 val out = here.positionInRoot() + Offset(here.size.width / 2f, here.size.height / 2f) - motion.centre()
-                val left = landing(seconds)
-                val near = 1f + Motion.UNLOCK_ZOOM * left
+                // The row an iPhone counts from lies a sixth of a row above the middle of the screen.
+                val near = Unlock.zoom(seconds, Unlock.pace(out.x / wide.toPx(), out.y / tall.toPx() + 0.16f))
                 translationX = out.x * (near - 1f)
                 translationY = out.y * (near - 1f)
                 scaleX = near
                 scaleY = near
-                alpha = ((1f - left) * 3f).coerceIn(0f, 1f)
+                alpha = Unlock.shown(near)
             },
             contentAlignment = Alignment.Center
         ) {
@@ -2270,7 +2255,7 @@ private fun IconGrid(spots: List<Spot>, motion: UnlockMotion, cell: @Composable 
                 val widget = spot.entry as? Entry.Widget
                 val width = wide * (widget?.w ?: 1)
                 val height = tall * (widget?.h ?: 1)
-                FlyIn(motion, Modifier.offset(x = wide * spot.x, y = tall * spot.y).size(width, height)) {
+                FlyIn(motion, wide, tall, Modifier.offset(x = wide * spot.x, y = tall * spot.y).size(width, height)) {
                     cell(spot, width, height)
                 }
             }

@@ -115,7 +115,7 @@ private fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit
 }
 
 @Composable
-internal fun CardView(host: SiriHost, card: SiriCard) {
+internal fun CardView(host: SiriFace, card: SiriCard) {
     val context = LocalContext.current
     when (card) {
         is SiriCard.Fact -> Panel {
@@ -260,7 +260,7 @@ private fun PersonRow(person: Person, small: String, onClick: () -> Unit) {
 
 /** The seconds in which a call can still be stopped run out around the face. */
 @Composable
-private fun CallingCard(host: SiriHost, card: SiriCard.Calling) {
+private fun CallingCard(host: SiriFace, card: SiriCard.Calling) {
     val left = remember(card) { Animatable(1f) }
     LaunchedEffect(card) {
         left.animateTo(0f, tween((card.at - System.currentTimeMillis()).coerceIn(1L, SiriHost.CALL_WAIT).toInt(), easing = LinearEasing))
@@ -288,7 +288,7 @@ private fun CallingCard(host: SiriHost, card: SiriCard.Calling) {
 }
 
 @Composable
-private fun DraftCard(host: SiriHost, card: SiriCard.Draft) {
+private fun DraftCard(host: SiriFace, card: SiriCard.Draft) {
     var text by remember(card) { mutableStateOf(card.words) }
     Column(verticalArrangement = Arrangement.spacedBy(pt(11f))) {
         Panel {

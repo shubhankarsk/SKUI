@@ -82,3 +82,15 @@ Whether the still picture hides Samsung's panel completely, and whether joining 
 - Exact names of the buttons on this phone. "Find Samsung's Buttons" in the control gallery answers this.
 - How One UI 9 marks its buttons for accessibility services. SKUI goes by names and common patterns, and that may need correcting.
 - Siri was in none of the new recordings. Its changes in 0.20 rest on the earlier ones and on the owner's remark that iOS reacts faster.
+
+## Why Wi-Fi was not found (0.23.1)
+
+SKUI looked for a switch called "Wi-Fi" with an ordinary hyphen. The switch in Android's Internet window is called "Wi‑Fi" with a hyphen that does not break (U+2011), in every kind of English: `turn_on_wifi` in Android's own SystemUI. The two look the same and are different characters, so that way could never work for Wi-Fi.
+
+Now all kinds of hyphens and spaces count as the same, and there are three ways, tried in this order until one works. That one comes first the next time.
+
+1. The button in Samsung's panel, by its English name and by what the phone itself calls it.
+2. The switch in Android's Internet window, also by its id, for Wi-Fi and mobile data.
+3. The main switch on the settings page, for Wi-Fi, Bluetooth and location.
+
+If none works, "Copy Details" in the message copies which buttons SKUI saw. All three were tested on made-up panels, not on a Galaxy.

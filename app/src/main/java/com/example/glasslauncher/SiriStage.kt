@@ -102,7 +102,7 @@ private enum class Holds { Nothing, Voice, Dots, Field, Card, Talk }
  * open. [live] is the Home Screen under it, for the glass to bend, or null over other apps.
  */
 @Composable
-fun SiriStage(host: SiriHost, live: GraphicsLayer?, islandTop: Dp) {
+fun SiriStage(host: SiriFace, live: GraphicsLayer?, islandTop: Dp) {
     if (!host.shown) return
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -335,7 +335,7 @@ private fun Melt(visible: Boolean, wait: Int, modifier: Modifier, small: Float =
  * whole conversation; from the drop it opens the field for typing.
  */
 private fun Modifier.pull(
-    host: SiriHost, motion: DropMotion, lift: Animatable<Float, AnimationVector1D>, stretch: Animatable<Float, AnimationVector1D>, unit: Float,
+    host: SiriFace, motion: DropMotion, lift: Animatable<Float, AnimationVector1D>, stretch: Animatable<Float, AnimationVector1D>, unit: Float,
     scope: CoroutineScope
 ): Modifier = pointerInput(host, motion) {
     var total = 0f
@@ -389,7 +389,7 @@ private fun Modifier.pull(
 
 /** What Siri is hearing, just below the body, as it is being said. Before that, something that could be said. */
 @Composable
-private fun Heard(host: SiriHost, motion: DropMotion, unit: Float) {
+private fun Heard(host: SiriFace, motion: DropMotion, unit: Float) {
     var hint by remember { mutableStateOf("") }
     val waiting = host.phase == SiriPhase.Listening && host.words.isEmpty() && host.reply == null
     LaunchedEffect(waiting) {
@@ -426,7 +426,7 @@ private fun Heard(host: SiriHost, motion: DropMotion, unit: Float) {
 
 /** What the card says: the answer in plain words, and under it whatever belongs to it. */
 @Composable
-private fun CardBody(host: SiriHost) {
+private fun CardBody(host: SiriFace) {
     val reply = host.reply ?: return
     val screen = LocalConfiguration.current.screenHeightDp.dp
     Column(Modifier.fillMaxWidth().pointerInput(host) { detectTapGestures { host.touch() } }.padding(top = pt(35.5f), bottom = pt(26f))) {

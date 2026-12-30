@@ -65,9 +65,6 @@ object Motion {
     fun leave() = iosFloat(0.34f, 1f, speed())
     /** A pulled panel springing back up to its place under the released finger. */
     fun recoil() = iosFloat(0.42f, 0.86f, speed())
-    /** Icons closing in after an unlock, and how much too large they start. */
-    const val UNLOCK = 0.26f
-    const val UNLOCK_ZOOM = 2f
     /** How much of its size the Home Screen gives up while something opens over it. */
     const val SINK = 0.065f
 

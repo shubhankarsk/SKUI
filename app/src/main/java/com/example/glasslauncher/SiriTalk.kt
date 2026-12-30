@@ -94,7 +94,7 @@ internal fun ThinkingDots(size: Float) {
  * left, and a field for whatever comes next. The two arrows fold it back into the card.
  */
 @Composable
-internal fun SiriTalk(host: SiriHost, top: Dp) {
+internal fun SiriTalk(host: SiriFace, top: Dp) {
     var text by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     val list = rememberLazyListState()
@@ -159,7 +159,7 @@ internal fun SiriTalk(host: SiriHost, top: Dp) {
 }
 
 @Composable
-private fun TurnView(host: SiriHost, turn: Turn, last: Boolean) {
+private fun TurnView(host: SiriFace, turn: Turn, last: Boolean) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(pt(14f))) {
         Box(Modifier.fillMaxWidth().padding(start = pt(60f), end = pt(16f)), contentAlignment = Alignment.CenterEnd) {
             Text(

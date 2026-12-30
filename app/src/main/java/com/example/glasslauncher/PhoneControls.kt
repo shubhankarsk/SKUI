@@ -208,15 +208,34 @@ internal object PhoneControls {
     private val hands: PanelHands? get() = PanelHands.running?.takeIf { LauncherState.prefs.panelButtons }
 
     private fun missing(id: String) {
-        note = Note("Samsung’s panel has no ${kindOf(id)?.label ?: "such"} button in it. Add it there once, and SKUI can press it from here.", id)
+        val name = kindOf(id)?.label ?: "this"
+        note = Note(
+            if (id in mains) "SKUI could not find the $name switch anywhere on this phone." else "SKUI found no $name button in Samsung’s panel. If it is not there, add it once.", id
+        )
     }
 
-    /** Presses Samsung's button for [id], or the switch in Android's Internet window, all of it unseen. */
-    private fun pressed(id: String, tiles: List<String>, by: PanelHands, leave: () -> Unit) = by.press(tiles, leave) { worked ->
-        if (worked) return@press
-        if (id != "wifi" && id != "data") return@press missing(id)
-        // The first way has to be over before the second begins.
-        main.postDelayed({ by.net(id == "wifi", null, leave) { if (!it) missing(id) } }, 60L)
+    /** Controls that have a page of the phone's settings with one main switch on it, which is the last way to them. */
+    private val mains = mapOf("wifi" to Settings.ACTION_WIFI_SETTINGS, "bluetooth" to Settings.ACTION_BLUETOOTH_SETTINGS, "location" to Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+
+    /** The way that last led to a control, which is the one to begin with the next time. */
+    private val known = HashMap<String, Int>()
+
+    /** Presses Samsung's button for [id], or its switch in Android's Internet window or on its settings page, all of it unseen. */
+    private fun pressed(id: String, tiles: List<String>, by: PanelHands, leave: () -> Unit) {
+        val ways = ArrayList<((Boolean) -> Unit) -> Unit>()
+        ways += { done -> by.press(id, tiles, leave, done) }
+        if (id == "wifi" || id == "data") ways += { done -> by.net(id == "wifi", null, leave, done) }
+        mains[id]?.let { page -> ways += { done -> by.main(id, tiles, Intent(page), leave, done) } }
+        val order = ways.indices.sortedBy { if (it == known[id]) -1 else it }
+        fun next(at: Int) {
+            val way = order.getOrNull(at) ?: return missing(id)
+            ways[way] { worked ->
+                // One way has to be over before the next begins.
+                if (worked) known[id] = way else main.postDelayed({ next(at + 1) }, 60L)
+            }
+        }
+        PanelHands.seen = ""
+        next(0)
     }
 
     /** Joins a Wi-Fi network. Android lets only its own window do that, so SKUI taps the name there. */

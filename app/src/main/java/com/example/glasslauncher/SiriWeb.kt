@@ -18,7 +18,9 @@ class SkyStep(val name: String, val code: Int, val high: Int, val low: Int, val 
 /** The weather in one place. [today] is the day asked about, from 0. */
 class Sky(
     val place: String, val now: Int, val feels: Int, val code: Int, val daylight: Boolean, val humidity: Int,
-    val hours: List<SkyStep>, val days: List<SkyStep>
+    val hours: List<SkyStep>, val days: List<SkyStep>,
+    /** When the sun rises and sets today and tomorrow, in the place's own time, and how strong it gets today. */
+    val sun: List<LocalDateTime> = emptyList(), val uv: Int = 0
 )
 
 /** The opening of an encyclopedia article. */
@@ -48,7 +50,7 @@ fun skyWords(code: Int): String = when (code) {
  * question is about is sent. All of these wait for the network, so none may run on the main thread.
  */
 object SiriWeb {
-    private const val AGENT = "SKUI/0.17 (https://github.com/shubhankarsk/SKUI)"
+    private const val AGENT = "SKUI/0.23 (https://github.com/shubhankarsk/SKUI)"
 
     private fun <T> reach(address: String, read: (java.io.InputStream) -> T): T? = runCatching {
         val line = URL(address).openConnection() as HttpURLConnection
@@ -80,7 +82,7 @@ object SiriWeb {
             "https://api.open-meteo.com/v1/forecast?latitude=${found.getDouble("latitude")}&longitude=${found.getDouble("longitude")}" +
                 "&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day" +
                 "&hourly=temperature_2m,weather_code,precipitation_probability,is_day" +
-                "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=7"
+                "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset,uv_index_max&timezone=auto&forecast_days=7"
         ) ?: return null
         val now = told.getJSONObject("current")
         val hourly = told.getJSONObject("hourly")
@@ -109,7 +111,11 @@ object SiriWeb {
         }
         Sky(
             found.getString("name"), now.whole("temperature_2m"), now.whole("apparent_temperature"), now.whole("weather_code"),
-            now.whole("is_day") == 1, now.whole("relative_humidity_2m"), hours, days
+            now.whole("is_day") == 1, now.whole("relative_humidity_2m"), hours, days,
+            listOf(0, 1).flatMap { day ->
+                listOf("sunrise", "sunset").mapNotNull { name -> runCatching { LocalDateTime.parse(daily.getJSONArray(name).getString(day)) }.getOrNull() }
+            },
+            daily.optJSONArray("uv_index_max")?.whole(0) ?: 0
         )
     }.getOrNull()
 

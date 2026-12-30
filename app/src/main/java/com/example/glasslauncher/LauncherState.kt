@@ -16,7 +16,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import java.io.File
-import java.io.FileOutputStream
 import kotlin.concurrent.thread
 import org.json.JSONArray
 import org.json.JSONObject
@@ -76,6 +75,8 @@ data class LauncherPreferencesState(
     val siriWeb: Boolean = true,
     /** Where the weather is asked about when no place is named. */
     val siriCity: String = "",
+    /** Who hears and answers what is said to Siri: 0 SKUI, 1 Bixby, out of sight. */
+    val siriBrain: Int = 0,
     /** Opens in place of Bixby when Bixby is woken by voice or by its key. */
     val siriTakesOver: Boolean = false,
     /** The speech engine Siri talks with, and which of its voices. Empty means Google's, and its usual American one. */
@@ -86,8 +87,8 @@ data class LauncherPreferencesState(
     val siriOnline: Boolean = false,
     /** SKUI listens for "Hey Siri" itself. */
     val heySiri: Boolean = false,
-    /** 0 always, 1 while the screen is on or the phone charges, 2 only while it charges. */
-    val heySiriWhen: Int = 1,
+    /** 0 always, 1 while the screen is on or the phone charges, 2 only while it charges, 3 for a moment after the screen lights up or while it charges. */
+    val heySiriWhen: Int = 3,
     /** How easily it wakes: 0 seldom by mistake, 1 in between, 2 seldom missed. */
     val heySiriEase: Int = 1,
     /** Whether the phrase works on the locked phone, for what anybody may hear. */
@@ -186,13 +187,15 @@ class LauncherPrefsStore(context: Context) {
             searchMore = prefs.getBoolean("search_more", d.searchMore),
             siriWeb = prefs.getBoolean("siri_web", d.siriWeb),
             siriCity = prefs.getString("siri_city", null) ?: d.siriCity,
+            siriBrain = prefs.getInt("siri_brain", d.siriBrain),
             siriTakesOver = prefs.getBoolean("siri_takes_over", d.siriTakesOver),
             siriEngine = prefs.getString("siri_engine", null) ?: d.siriEngine,
             siriVoice = prefs.getString("siri_voice", null) ?: d.siriVoice,
             siriPace = prefs.getFloat("siri_pace", d.siriPace),
             siriOnline = prefs.getBoolean("siri_online", d.siriOnline),
             heySiri = prefs.getBoolean("hey_siri", d.heySiri),
-            heySiriWhen = prefs.getInt("hey_siri_when", d.heySiriWhen),
+            // The microphone used to stay open for as long as the screen was on. Who never chose that is spared it.
+            heySiriWhen = prefs.getInt("hey_siri_when", d.heySiriWhen).let { if (it == 1 && prefs.getInt("hey_siri_rest", 0) < 1) 3 else it },
             heySiriEase = prefs.getInt("hey_siri_ease", d.heySiriEase),
             siriLocked = prefs.getBoolean("siri_locked", d.siriLocked),
             siriHelper = prefs.getString("siri_helper", null) ?: d.siriHelper,
@@ -265,6 +268,7 @@ class LauncherPrefsStore(context: Context) {
             .putBoolean("search_more", state.searchMore)
             .putBoolean("siri_web", state.siriWeb)
             .putString("siri_city", state.siriCity)
+            .putInt("siri_brain", state.siriBrain)
             .putBoolean("siri_takes_over", state.siriTakesOver)
             .putString("siri_engine", state.siriEngine)
             .putString("siri_voice", state.siriVoice)
@@ -272,6 +276,7 @@ class LauncherPrefsStore(context: Context) {
             .putBoolean("siri_online", state.siriOnline)
             .putBoolean("hey_siri", state.heySiri)
             .putInt("hey_siri_when", state.heySiriWhen)
+            .putInt("hey_siri_rest", 1)
             .putInt("hey_siri_ease", state.heySiriEase)
             .putBoolean("siri_locked", state.siriLocked)
             .putString("siri_helper", state.siriHelper)
@@ -442,6 +447,7 @@ object LauncherState {
         recent = store.recent
         tiles = store.tiles
         store.wallpaperPath?.let { path -> thread { showWallpaper(path) } }
+        LockDesigns.init(context)
     }
 
     fun update(next: LauncherPreferencesState) {
@@ -508,22 +514,30 @@ object LauncherState {
         return true
     }
 
-    fun importWallpaper(context: Context, uri: Uri) {
-        val app = context.applicationContext
+    /** One photo for the lock screen that is on and for Home. */
+    fun importWallpaper(uri: Uri) {
         thread {
-            val dest = File(app.filesDir, "skui_wallpaper.jpg")
-            val copied = runCatching {
-                app.contentResolver.openInputStream(uri)!!.use { input ->
-                    FileOutputStream(dest).use { output -> input.copyTo(output) }
-                }
-            }.isSuccess
-            if (copied) {
-                store.wallpaperPath = dest.absolutePath
-                store.matchedWallpaper = -1
-                main.post { checkPhoneWallpaper(app) }
-                showWallpaper(dest.absolutePath)
-            }
+            val name = LockDesigns.takeIn(uri) ?: return@thread
+            main.post { LockDesigns.setPhoto(name) }
         }
+    }
+
+    /**
+     * Shows [file] behind the icons in place of what was there. If the phone itself had the same picture it gets this one too, unless
+     * another will soon follow: Android colors the whole phone anew each time.
+     */
+    fun showOnHome(context: Context, file: File, lasting: Boolean, onShown: () -> Unit) {
+        val old = store.wallpaperPath
+        val matched = phoneMatches && old != null
+        store.wallpaperPath = file.absolutePath
+        store.matchedWallpaper = -1
+        checkPhoneWallpaper(context)
+        thread {
+            showWallpaper(file.absolutePath)
+            main.post(onShown)
+            if (old != null && old != file.absolutePath) File(old).delete()
+        }
+        if (matched && lasting) applyToPhone(context) { }
     }
 
     /** Also puts the SKUI photo on the phone, so app and lock transitions match the Home Screen. */
@@ -552,6 +566,7 @@ object LauncherState {
         backdrop = null
         frosted = null
         light = 0.35f
+        LockDesigns.setNone()
     }
 
     private fun showWallpaper(path: String) {

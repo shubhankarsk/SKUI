@@ -81,6 +81,7 @@ class MainActivity : ComponentActivity() {
     private var defaultDock by mutableStateOf<List<String>>(emptyList())
     private var screenWasOff by mutableStateOf(false)
     private var unlockCycle by mutableIntStateOf(0)
+    private var unlockFrom = Unlock.UNSEEN
     private var homeSignal by mutableIntStateOf(0)
     private var returnSignal by mutableIntStateOf(0)
     private var wasStopped = false
@@ -117,7 +118,7 @@ class MainActivity : ComponentActivity() {
 
     private val wallpaperPicker = registerForActivityResult(
         ActivityResultContracts.GetContent()
-    ) { uri: Uri? -> if (uri != null) LauncherState.importWallpaper(this, uri) }
+    ) { uri: Uri? -> if (uri != null) LauncherState.importWallpaper(uri) }
 
     /** Turns gravity into the direction light falls on the glass. Runs only while Home is showing. */
     private val tiltListener = object : SensorEventListener {
@@ -156,6 +157,7 @@ class MainActivity : ComponentActivity() {
                     everyApp = apps,
                     defaultDockPackages = defaultDock,
                     unlockCycle = unlockCycle,
+                    unlockFrom = unlockFrom,
                     screenWasOff = screenWasOff,
                     homeSignal = homeSignal,
                     returnSignal = returnSignal,
@@ -216,11 +218,38 @@ class MainActivity : ComponentActivity() {
 
     /** Starts the icons flying in once the lock screen has gone. */
     private fun playUnlock() {
+        // While SKUI's own lock screen is still drawn over this, it says when.
+        if (Crossing.busy) return
         if (!screenWasOff || getSystemService(KeyguardManager::class.java).isKeyguardLocked) return
         screenWasOff = false
         // Unlocking into another app and coming Home later is not an unlock.
         val stale = unlockedAt != 0L && SystemClock.uptimeMillis() - unlockedAt > 2500L
+        unlockFrom = Unlock.UNSEEN
         if (!stale) unlockCycle++
+    }
+
+    /** SKUI's lock screen has let this be seen through it. Its sheet is on its way up, and the icons follow. */
+    private fun comeAfterSheet(from: Float) {
+        // This is an unlock, not a return from an app.
+        wasStopped = false
+        if (!screenWasOff) return
+        screenWasOff = false
+        unlockFrom = from
+        unlockCycle++
+    }
+
+    /** Tells the lock screen in front once this is drawn with its icons out of sight, a few frames from now. */
+    private fun standBehindSheet() {
+        Crossing.homeStarts()
+        val view = window.decorView
+        var frames = 3
+        val step = object : Runnable {
+            override fun run() {
+                view.invalidate()
+                if (frames-- > 0) view.postOnAnimation(this) else Crossing.homeReady { comeAfterSheet(it) }
+            }
+        }
+        step.run()
     }
 
     /** Pushes away the bar Android slides in when a pull starts at the very top. */
@@ -245,6 +274,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         Widgets.listen(true)
+        if (Crossing.busy) standBehindSheet()
     }
 
     override fun onStop() {
@@ -276,6 +306,7 @@ class MainActivity : ComponentActivity() {
         }
         if (LauncherState.replayPending) {
             LauncherState.replayPending = false
+            unlockFrom = 0f
             unlockCycle++
         } else if (wasStopped && !screenWasOff) {
             returnSignal++

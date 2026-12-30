@@ -55,7 +55,6 @@ import androidx.compose.material.icons.rounded.Earbuds
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
@@ -124,7 +123,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -411,6 +412,9 @@ fun DynamicIsland(
     open: MutableState<Boolean> = remember { mutableStateOf(false) },
     resting: Boolean = true,
     locked: Boolean = false,
+    padlock: Padlock = Padlock.None,
+    /** Each time this counts up, the island widens for a moment: the phone has not recognised its owner. */
+    shrug: Int = 0,
     quiet: Boolean = false,
     onActive: (Int) -> Unit = {}
 ) {
@@ -542,7 +546,7 @@ fun DynamicIsland(
         pulse != null && !setting -> if (pulse.card) DEVICE else pulse
         openedUp -> OPEN + first?.id
         volume -> VOLUME
-        else -> first?.id ?: if (locked) LOCK else REST
+        else -> first?.id ?: if (padlock != Padlock.None) LOCK else REST
     }
     // From one activity to another the island goes back to its empty size first, and the bubble with it.
     var state by remember { mutableStateOf(wanted) }
@@ -551,7 +555,7 @@ fun DynamicIsland(
     LaunchedEffect(wanted, pairs) {
         if (state != wanted && state.isSmall() && wanted.isSmall() && IslandGate.landing == null) {
             split = false
-            state = if (locked) LOCK else REST
+            state = if (padlock != Padlock.None) LOCK else REST
             delay(THROUGH)
         }
         state = wanted
@@ -565,6 +569,12 @@ fun DynamicIsland(
     var held by remember { mutableStateOf(false) }
     val swell = animateFloatAsState(if (held && !openedUp) 1.04f else 1f, iosFloat(0.28f, 1f), label = "swell")
     val slide = remember { Animatable(0f) }
+    val shrugs = remember { Animatable(0f) }
+    LaunchedEffect(shrug) {
+        if (shrug == 0) return@LaunchedEffect
+        shrugs.animateTo(0.09f, tween(110))
+        shrugs.animateTo(0f, iosFloat(0.36f, 0.8f))
+    }
 
     // Content on its way out keeps showing what it was, not what replaces it.
     val seen = remember { HashMap<String, Live>() }
@@ -655,7 +665,7 @@ fun DynamicIsland(
             corner, openedUp,
             Modifier
                 .graphicsLayer {
-                    scaleX = swell.value + 0.05f * swallow.bulge
+                    scaleX = swell.value + 0.05f * swallow.bulge + shrugs.value
                     scaleY = swell.value + 0.13f * swallow.bulge
                     transformOrigin = TransformOrigin(0.5f, 0f)
                 }
@@ -733,9 +743,9 @@ fun DynamicIsland(
                                 if (pulse?.card == true && last !== pulse) last = pulse
                                 last?.let { DeviceRow(it) }
                             }
-                            // A closed padlock beside the camera for as long as the phone is locked.
-                            name == LOCK -> Box(Modifier.width(pt(146f)).height(34.dp).padding(start = 12.dp), contentAlignment = Alignment.CenterStart) {
-                                Icon(Icons.Rounded.Lock, "Locked", Modifier.size(15.dp), Color.White)
+                            // A padlock beside the camera for as long as the phone is locked.
+                            name == LOCK -> Box(Modifier.width(pt(158f)).height(34.dp).padding(start = pt(11f)), contentAlignment = Alignment.CenterStart) {
+                                PadlockSign(padlock == Padlock.Closed)
                             }
                             live == null -> Spacer(Modifier.width(116.dp).height(34.dp))
                             name.startsWith(OPEN) -> OpenIsland(live, audio, torch, locked) { intent ->
@@ -881,6 +891,31 @@ private fun Context.placeOf(live: Live): (() -> Unit)? {
 private const val VOLUME = "volume"
 private const val DEVICE = "device"
 private const val LOCK = "lock"
+
+/** The padlock beside the camera of a locked phone. It turns open when the phone knows its owner. */
+enum class Padlock { None, Closed, Open }
+
+/** The shackle swings round its right leg like a door, which is how it opens on an iPhone. */
+@Composable
+private fun PadlockSign(closed: Boolean) {
+    val turn = animateFloatAsState(if (closed) 0f else 1f, tween(200), label = "shackle")
+    Canvas(Modifier.width(pt(17f)).height(pt(17f)).semantics { contentDescription = if (closed) "Locked" else "Unlocked" }) {
+        val unit = size.width / 17f
+        val hinge = 8.4f
+        val leg = hinge - 6.2f * cos(PI.toFloat() * turn.value)
+        val high = 5f - turn.value
+        // Closed, both legs stand in the body. Open, the free one ends in the air.
+        val end = 8.6f - 2.4f * turn.value
+        val shackle = Path().apply {
+            moveTo(leg * unit, end * unit)
+            lineTo(leg * unit, high * unit)
+            cubicTo(leg * unit, (high - 4.1f) * unit, hinge * unit, (high - 4.1f) * unit, hinge * unit, high * unit)
+            lineTo(hinge * unit, 8.6f * unit)
+        }
+        drawPath(shackle, Color.White, style = Stroke(1.7f * unit))
+        drawRoundRect(Color.White, Offset(0f, 7.8f * unit), Size(10.6f * unit, 8.2f * unit), CornerRadius(2f * unit))
+    }
+}
 
 /** The volume, across nearly the whole top of the screen, while its buttons are pressed. */
 @Composable

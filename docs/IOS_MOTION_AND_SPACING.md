@@ -20,7 +20,7 @@ Springs are written for Compose as `spring(dampingRatio, stiffness)`. "Fit" mean
 | App opens | 200–230 ms; card corner stays 45–50 pt | `1.0, 469` fit |
 | App closes | 240–270 ms after release | `0.86, 273` fit |
 | Page swipe | No bounce | `1.0, 400` fit |
-| Unlock | Icons shrink from about 3× to 1× around the screen centre, 230 ms | `1.0, 685` fit (584–816) |
+| Unlock | Replaced in 0.22 by a closer measurement, see `UNLOCK.md` | |
 | Spotlight | About 300 ms | `1.0, 386` start |
 | Notification Center | About 370 ms after release | `1.0, 247` start |
 | Control Center | About 400 ms overall | `0.86, 224` start |

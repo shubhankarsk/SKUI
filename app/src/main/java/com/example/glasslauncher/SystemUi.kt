@@ -22,6 +22,7 @@ import android.telephony.TelephonyManager
 import android.text.format.DateFormat
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -300,8 +301,11 @@ internal fun ControlStatus(rotationLocked: Boolean, modifier: Modifier = Modifie
 @Composable
 fun IosStatusBar(
     height: Dp, onNotifications: () -> Unit, onControls: () -> Unit, modifier: Modifier = Modifier,
-    lead: StatusLead = StatusLead.Time, grabber: Boolean = false
+    lead: StatusLead = StatusLead.Time, grabber: Boolean = false,
+    /** The island is wider by a padlock, and what stands beside it gives way. */
+    wide: Boolean = false
 ) {
+    val aside by animateFloatAsState(if (wide) 8.5f else 0f, iosFloat(0.4f, 1f), label = "aside")
     val network = rememberNetworkName()
     val context = LocalContext.current
     val battery = rememberBattery()
@@ -329,11 +333,11 @@ fun IosStatusBar(
                     Size(wide, 2.6f * unit), CornerRadius(1.3f * unit)
                 )
             }
-            .padding(end = pt(35.7f)),
+            .padding(end = pt((35.7f - aside).coerceAtLeast(0f))),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Centred between the edge and an island at rest, on the island's own middle line.
-        Box(Modifier.width(pt(147f)), contentAlignment = Alignment.Center) {
+        Box(Modifier.width(pt((147f - 2f * aside).coerceAtLeast(0f))), contentAlignment = Alignment.Center) {
             AnimatedContent(lead, transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(110)) }, label = "lead") { now ->
                 val shown = if (now == StatusLead.Time) time else network
                 Text(

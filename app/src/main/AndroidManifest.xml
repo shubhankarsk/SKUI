@@ -57,6 +57,8 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <!-- What the phone itself calls the buttons of its panel. -->
+        <package android:name="com.android.systemui" />
         <package android:name="com.samsung.android.bixby.agent" />
         <package android:name="com.google.android.tts" />
         <package android:name="com.whatsapp" />
@@ -127,6 +129,16 @@
             android:exported="false"
             android:launchMode="singleInstance"
             android:taskAffinity="com.example.glasslauncher.lock" />
+
+        <!-- The gallery and the editor of lock screens. -->
+        <activity
+            android:name=".StudioActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|fontScale"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity="com.example.glasslauncher.studio"
+            android:theme="@style/Clear"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- Can be chosen as the phone's digital assistant, which puts it on the side button. -->
         <activity

@@ -77,7 +77,14 @@ object Ios {
 
     // The lock screen and Notification Center.
     const val CLOCK_TOP = 97f
-    const val CLOCK_SIZE = 136f
+    const val CLOCK_HIGH = 96.6f
+    /** How much taller the clock can be pulled. */
+    const val CLOCK_REACH = 250f
+    // The widgets of the lock screen: four round ones, or wide ones that take the place of two.
+    const val PIECE = 72f
+    const val PIECE_GAP = 13f
+    /** From the foot of the screen to widgets that stand over the corner buttons. */
+    const val WIDGETS_LOW = 122f
     const val CORNER_BUTTON = 57f
     /** From the side of the screen to the middle of the flashlight and camera buttons, and up from the bottom. */
     const val CORNER_SIDE = 78f
@@ -205,8 +212,7 @@ fun Modifier.rim(shape: Shape): Modifier = drawWithCache {
  * What lies between the glass of a notification and its words. On the iPhone a card is a little lighter
  * than the photo behind it; over a bright photo this darkens it, so that white words stay readable.
  */
-fun Modifier.cardFilm(): Modifier = drawBehind {
-    val light = LauncherState.light
+fun Modifier.cardFilm(light: Float = LauncherState.light): Modifier = drawBehind {
     drawRect(Color.White.copy(alpha = (0.14f - 0.25f * light).coerceAtLeast(0f)))
     drawRect(Color.Black.copy(alpha = (0.55f * light - 0.12f).coerceIn(0f, 0.34f)))
 }

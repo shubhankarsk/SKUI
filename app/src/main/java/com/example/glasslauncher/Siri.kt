@@ -96,6 +96,7 @@ private fun turned(phase: Float): List<Color> = List(13) { step ->
 
 /** Bixby's own settings, where its wake phrase is chosen, or Samsung's Settings if it will not open. */
 fun Context.openBixbySettings() {
+    Bixby.leaveAlone()
     val tries = listOf(Intent(Intent.ACTION_APPLICATION_PREFERENCES).setPackage(BIXBY), Intent(Settings.ACTION_SETTINGS))
     tries.any { runCatching { startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess }
 }
@@ -106,8 +107,10 @@ private const val TYPED = "typed"
  * Calls Siri to listen, or with [typed] to take a written request. On the Home Screen it needs no window of its own.
  * With [overLock] it lights the screen and appears on the locked phone, where it only does what anybody may ask.
  * With [apart] it opens a window even there, which sends away whatever lies over the Home Screen.
+ * When Siri has Bixby answer, spoken requests go there instead.
  */
 fun Context.openSiri(typed: Boolean = false, overLock: Boolean = false, apart: Boolean = false) {
+    if (!typed && LauncherState.prefs.siriBrain == 1) PanelHands.running?.let { return it.callBixby() }
     val home = SiriHost.atHome
     if (home != null && !overLock && !apart) return home.begin(typed)
     SiriActivity.overLock = overLock

@@ -302,15 +302,79 @@ internal class Word(file: DataInputStream) {
     }
 }
 
+/**
+ * The step before the network, as on an iPhone: a listener of 45,000 numbers that runs whenever there is a sound, and wakes the
+ * network only when something was at least a little like "Hey Siri". It takes a hundredth of the work and lets almost no real one pass.
+ */
+internal class Scout(file: DataInputStream) {
+    val span = file.readUnsignedShort()
+    private val first = file.readUnsignedShort()
+    private val second = file.readUnsignedShort()
+    private val w1 = file.halves(span * EACH * first)
+    private val b1 = file.floats(first)
+    private val w2 = file.halves(first * second)
+    private val b2 = file.floats(second)
+    private val w3 = file.floats(second)
+    private val b3 = file.readFloat()
+    private val a = FloatArray(first)
+    private val b = FloatArray(second)
+
+    /** Takes from the [bands] of 80 ms at [from] what it needs: two moments, 16 pitches. */
+    fun outline(bands: FloatArray, from: Int, into: FloatArray, at: Int) {
+        for (half in 0 until 2) for (pitch in 0 until 16) {
+            var sum = 0f
+            for (row in half * 4 until half * 4 + 4) sum += bands[from + row * BANDS + pitch * 2] + bands[from + row * BANDS + pitch * 2 + 1]
+            into[at + half * 16 + pitch] = sum / 8f
+        }
+    }
+
+    /** How likely the last [span] outlines held it. How loud it was makes no difference. */
+    fun of(outlines: FloatArray): Float {
+        var mean = 0f
+        for (value in outlines) mean += value
+        mean /= outlines.size
+        b1.copyInto(a)
+        for (i in outlines.indices) {
+            val by = outlines[i] - mean
+            val row = i * first
+            for (o in 0 until first) a[o] += w1[row + o] * by
+        }
+        b2.copyInto(b)
+        for (i in 0 until first) {
+            val by = a[i]
+            if (by <= 0f) continue
+            val row = i * second
+            for (o in 0 until second) b[o] += w2[row + o] * by
+        }
+        var out = b3
+        for (i in 0 until second) if (b[i] > 0f) out += w3[i] * b[i]
+        return out
+    }
+
+    companion object {
+        const val EACH = 32
+    }
+}
+
 /** Everything together: takes in sound 80 ms at a time and says when "Hey Siri" was in it. */
 internal class Wake(stream: InputStream) {
     private val file = DataInputStream(stream.buffered(1 shl 16))
     private val net = SpeechNet(file)
     private val word = Word(file)
+    private val scout = Scout(file)
     private val gate = Gate()
     val size = word.span * WIDTH
 
+    /** Off while the owner's voice is learned, when nothing may be missed and it is over in a minute. */
+    var sparing = true
+
     var owner: Owner? = null
+        set(value) {
+            field = value
+            // Whoever says it in a way the network is less sure of, for which an accent is enough, must not have to be surer than they can be.
+            allowance = if (value == null) 0f else (3f - value.usual(word::of)).coerceIn(0f, 2.5f)
+        }
+    private var allowance = 0f
 
     /** 0 to 2, from strict to easy. */
     var ease = 1
@@ -318,12 +382,24 @@ internal class Wake(stream: InputStream) {
     /** The last [BEFORE] pieces, and the little that the next step needs of the one before them. */
     private val sound = ShortArray(BEFORE * STEP + REST)
     private val bands = FloatArray(8 * BANDS)
+    /** What the pieces of [sound] look like as pitches, for those that somebody asked about. */
+    private val seen = FloatArray(BEFORE * 8 * BANDS)
+    private val known = BooleanArray(BEFORE)
+    private val outlines = FloatArray(scout.span * Scout.EACH)
+    private var left = 0
     private val sights = FloatArray(size)
     private var steps = 0
 
     /** Whether somebody is making a sound, so that the network runs. */
     var awake = false
         private set
+
+    /** Whether the room is quiet, so that whoever reads the microphone may take its time. */
+    var idle = true
+        private set
+
+    /** How much work it has been: pieces heard, looked at by the scout, and by the network. */
+    val work = IntArray(3)
 
     /** How sure it was just now. See [Word.of]. */
     var sure = NEVER
@@ -332,7 +408,10 @@ internal class Wake(stream: InputStream) {
     fun reset() {
         gate.reset()
         sound.fill(0)
+        known.fill(false)
         awake = false
+        idle = true
+        left = 0
         sure = NEVER
     }
 
@@ -342,28 +421,70 @@ internal class Wake(stream: InputStream) {
     fun hear(piece: ShortArray): Boolean {
         sound.copyInto(sound, 0, STEP, sound.size)
         piece.copyInto(sound, sound.size - STEP)
+        seen.copyInto(seen, 0, 8 * BANDS, seen.size)
+        known.copyInto(known, 0, 1, known.size)
+        known[BEFORE - 1] = false
         sure = NEVER
-        val open = gate.open(piece)
-        if (!open) {
+        work[0]++
+        idle = !gate.open(piece)
+        if (idle) {
             awake = false
+            left = 0
             return false
         }
-        if (awake) look(BEFORE - 1) else {
-            // Goes back to before the sound began, since the network has to know what came before a word.
-            awake = true
-            steps = 0
-            net.reset()
-            for (back in 0 until BEFORE) look(back)
+        if (sparing) {
+            if (guess() > SCOUT) left = STAY else if (left > 0) left--
+            if (left == 0) {
+                awake = false
+                return false
+            }
         }
-        if (steps < 9 + word.span) return false
-        sure = word.of(sights)
+        if (awake) {
+            look(BEFORE - 1)
+            return steps >= 9 + word.span && judge()
+        }
+        // Goes back to before the sound began, since the network has to know what came before a word.
+        awake = true
+        steps = 0
+        net.reset()
+        var called = false
+        for (back in 0 until BEFORE) {
+            look(back)
+            if (steps >= 9 + word.span && judge()) called = true
+        }
+        return called
+    }
+
+    /** What the scout makes of the last second. */
+    private fun guess(): Float {
+        work[1]++
+        for (k in 0 until scout.span) {
+            val at = BEFORE - scout.span + k
+            pitches(at)
+            scout.outline(seen, at * 8 * BANDS, outlines, k * Scout.EACH)
+        }
+        return scout.of(outlines)
+    }
+
+    /** Whether what the network has just seen was "Hey Siri" from its owner. */
+    private fun judge(): Boolean {
+        val now = word.of(sights)
+        if (now > sure) sure = now
         val mine = owner
         // Without having heard its owner it has to be surer. With it, sounding like them helps, and not sounding like them hurts.
-        return if (mine == null) sure > 3f else sure + LIKENESS * (mine.like(sights) - 0.4f) > LIMITS[ease.coerceIn(LIMITS.indices)]
+        return if (mine == null) now > 3f else now + LIKENESS * (mine.like(sights) - 0.4f) > LIMITS[ease.coerceIn(LIMITS.indices)] - allowance
+    }
+
+    private fun pitches(at: Int) {
+        if (known[at]) return
+        known[at] = true
+        for (row in 0 until 8) net.bands(sound, at * STEP + row * HOP, seen, at * 8 + row)
     }
 
     private fun look(at: Int) {
-        for (row in 0 until 8) net.bands(sound, at * STEP + row * HOP, bands, row)
+        work[2]++
+        pitches(at)
+        seen.copyInto(bands, 0, at * 8 * BANDS, (at + 1) * 8 * BANDS)
         val sight = word.level(net.step(bands))
         sights.copyInto(sights, 0, WIDTH, size)
         sight.copyInto(sights, size - WIDTH)
@@ -374,7 +495,10 @@ internal class Wake(stream: InputStream) {
         const val NEVER = -99f
         private const val LIKENESS = 10f
         private val LIMITS = floatArrayOf(3f, 1.5f, 0f)
-        private const val BEFORE = 18
+        private const val BEFORE = 22
+        /** From here on the scout wakes the network, which then stays for 0.4 seconds more. */
+        private const val SCOUT = -1f
+        private const val STAY = 5
         private const val REST = WINDOW - HOP
     }
 }
@@ -388,6 +512,9 @@ internal class Owner(private val takes: List<FloatArray>) {
         for (value in of) sum += value * value
         return sqrt(sum).coerceAtLeast(1e-6f)
     }
+
+    /** How sure [judge] is of the middle one of them. */
+    fun usual(judge: (FloatArray) -> Float): Float = takes.map(judge).sorted().let { if (it.isEmpty()) 3f else it[it.size / 2] }
 
     /** How much [sights] looks like the nearest of them: 1 is the same, and 0.1 is what other words come to. */
     fun like(sights: FloatArray): Float {
@@ -419,6 +546,10 @@ internal class Owner(private val takes: List<FloatArray>) {
 
 /** Waits for the owner to say the phrase while it is being taught. */
 internal class Learner(private val wake: Wake) {
+    init {
+        wake.sparing = false
+    }
+
     enum class Heard { Nothing, Name, Else }
 
     private var best = Wake.NEVER

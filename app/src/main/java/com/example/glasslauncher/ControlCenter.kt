@@ -1,5 +1,7 @@
 package com.example.glasslauncher
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ContentResolver
 import android.content.Intent
 import android.location.LocationManager
@@ -42,6 +44,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -770,13 +773,20 @@ fun ControlCenter(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(told.words, color = Color.White, fontSize = ptText(14f), lineHeight = ptText(18f), modifier = Modifier.weight(1f))
-                    if (told.id != null) Text(
-                        "Open Page", color = Color(0xFF64B5FF), fontSize = ptText(14f), fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.clip(CircleShape).clickable {
-                            PhoneControls.note = null
-                            controls.open(told.id)
-                        }.padding(horizontal = pt(10f), vertical = pt(8f))
-                    )
+                    if (told.id != null) Column(horizontalAlignment = Alignment.End) {
+                        @Composable
+                        fun Word(words: String, onTap: () -> Unit) = Text(
+                            words, color = Color(0xFF64B5FF), fontSize = ptText(14f), fontWeight = FontWeight.SemiBold, maxLines = 1,
+                            modifier = Modifier.clip(CircleShape).clickable {
+                                PhoneControls.note = null
+                                onTap()
+                            }.padding(horizontal = pt(10f), vertical = pt(6f))
+                        )
+                        Word("Open Page") { controls.open(told.id) }
+                        Word("Copy Details") {
+                            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("SKUI", PanelHands.seen))
+                        }
+                    }
                 }
             }
         }
@@ -1012,7 +1022,8 @@ private fun Toggle(id: String, controls: Controls, size: Dp, onHold: () -> Unit)
             .size(size)
             .clip(CircleShape)
             .background(if (on) tintOf(id) else Ios.moduleButton)
-            .combinedClickable(onLongClick = onHold) { controls.act(id) },
+            // The glass around it already lights up. Android's own grey over the button would look as if it could not be used.
+            .combinedClickable(remember { MutableInteractionSource() }, indication = null, onLongClick = onHold) { controls.act(id) },
         contentAlignment = Alignment.Center
     ) {
         Icon(kind.icon, "${kind.label}, ${if (on) "on" else "off"}", Modifier.size(size * 0.48f), Color.White)
@@ -1222,7 +1233,7 @@ private fun GalleryItem(label: String, added: Boolean, onClick: () -> Unit, art:
 }
 
 @Composable
-private fun rememberControls(visible: Boolean, onClose: () -> Unit, onDetail: (Detail) -> Unit): Controls {
+internal fun rememberControls(visible: Boolean, onClose: () -> Unit, onDetail: (Detail) -> Unit): Controls {
     val context = LocalContext.current
     val audio = remember { context.getSystemService(AudioManager::class.java) }
     val torch = rememberTorch()

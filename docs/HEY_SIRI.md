@@ -7,7 +7,7 @@ State: 30 December 2026, version 0.21. The detector was measured on a computer. 
 1. **Apple's hardware route is closed to apps on Android.** Samsung's listening chip answers only to Samsung's own assistant. The one way to it is Bixby, which can learn a phrase of its owner's choosing.
 2. **SKUI therefore offers both.** Bixby hears the phrase at almost no cost and SKUI's Siri takes over. Or SKUI listens by itself, built the way Apple describes its own detector, but on the main processor.
 3. **SKUI's own detector found 98 of 100 phrases in a quiet room** and 84 of 100 with other voices or noise close by. It woke by mistake about once in two hours of uninterrupted talk.
-4. **Nobody has said "Hey Siri" to it yet.** The voices in the measurements are synthetic. A second phrase, trained the same way, was tested on recordings of real people and was found in 113 of 115.
+4. **The voices in the measurements are synthetic.** Its owner says that it wakes on his phone, but nobody has counted how often. A second phrase, trained the same way, was tested on recordings of real people and was found in 113 of 115.
 
 ## What Android allows
 
@@ -27,6 +27,20 @@ State: 30 December 2026, version 0.21. The detector was measured on a computer. 
 Sound is held in memory for 1.5 seconds and never written down. What is kept of the owner's voice are 4,800 numbers in SKUI's private folder, left out of backups. "Forget My Voice" deletes them.
 
 After the phrase the microphone stays open and what follows is handed to the phone's speech recognition, so that "Hey Siri, what's the weather" can be said in one go. A recognizer that does not take sound from apps opens the microphone itself instead.
+
+## Listening for less
+
+Since 0.23 there is a step between the first check and the network, as Apple describes for its own detector: a tiny network ("scout", about 45,000 weights) that listens for anything a little like the phrase. Only then does the large one run, over the last seconds of sound.
+
+| What is heard | Time the large network runs, before | Now |
+|---|---|---|
+| Somebody reading without a pause | 100% | 31% |
+| Speech in noise | 100% | 23% |
+| Noise alone | 87% | 14% |
+
+On 612 recordings of voices it had never heard, it found 87.7% instead of 87.9% in quiet and 77.9% instead of 78.0% in noise, before the owner's voice is compared. Mistakes stayed the same.
+
+The sound is now also read half a second at a time while it is quiet, so the processor wakes up less often. And **After Pick-Up**, which is now the setting to start with, opens the microphone only for 20 seconds when the screen lights up, or while the phone charges.
 
 ## Measurements
 
@@ -50,5 +64,5 @@ Training: 2,359 synthetic "Hey Siri" by 776 voices, 3,600 look-alikes such as "h
 ## Open
 
 - How well it hears the owner, in his rooms and with his accent. Sensitivity is there for that.
-- What it costs in battery. "Screen On or Charging" is the setting it starts with.
+- What it costs in battery. It cannot come near a chip made for this; see `BIXBY_AS_SIRI.md` for the way to that.
 - Whether the phone's recognizer takes over the open microphone.

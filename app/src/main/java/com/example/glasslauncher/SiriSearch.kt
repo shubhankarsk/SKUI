@@ -152,7 +152,7 @@ private fun rememberFinds(asking: Asking): Finds {
  * behind, and the microphone at the end of the line.
  */
 @Composable
-internal fun AskLine(host: SiriHost, asking: Asking) {
+internal fun AskLine(host: SiriFace, asking: Asking) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         // The keyboard comes once the field has nearly opened, so that the two do not fight over the frames.
@@ -224,7 +224,7 @@ internal fun AskLine(host: SiriHost, asking: Asking) {
  * results. [live] is the Home Screen, for the dark glass to soften.
  */
 @Composable
-internal fun SearchResults(host: SiriHost, asking: Asking, live: GraphicsLayer?, modifier: Modifier) {
+internal fun SearchResults(host: SiriFace, asking: Asking, live: GraphicsLayer?, modifier: Modifier) {
     val finds = rememberFinds(asking)
     CompositionLocalProvider(LocalGlassSource provides live, LocalGlassPlain provides (live == null), LocalGlassModule provides true) {
         Box(modifier, contentAlignment = Alignment.TopCenter) {
@@ -255,7 +255,7 @@ internal fun SearchResults(host: SiriHost, asking: Asking, live: GraphicsLayer?,
 }
 
 @Composable
-private fun Results(host: SiriHost, asking: Asking, finds: Finds) {
+private fun Results(host: SiriFace, asking: Asking, finds: Finds) {
     val context = LocalContext.current
     val wanted = asking.text.trim()
     val prefs = LauncherState.prefs

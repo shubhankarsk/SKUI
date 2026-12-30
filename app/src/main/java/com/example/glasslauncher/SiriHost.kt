@@ -67,6 +67,37 @@ class Person(val name: String, val number: String, val kind: String, val picture
 /** Something in the calendar. [end] is the same as [start] for a reminder. */
 class DayEvent(val title: String, val start: Long, val end: Long, val allDay: Boolean, val color: Int, val place: String)
 
+/** Everything Siri's screen shows and asks for, whoever does the thinking: SKUI itself, or Bixby behind it. */
+interface SiriFace {
+    val phase: SiriPhase
+    val shown: Boolean
+    val words: String
+    val asked: String
+    val reply: SiriReply?
+    val typing: Boolean
+    val full: Boolean
+    val turns: List<Turn>
+    val loud: Float
+    val stalled: Boolean
+    var covering: Boolean
+    fun tap()
+    fun touch()
+    fun end()
+    fun gone()
+    fun listen()
+    fun again()
+    fun type()
+    fun fold()
+    fun unfold()
+    fun submit(text: String, typed: Boolean)
+    fun search(text: String)
+    fun open(intent: Intent)
+    fun start(app: InstalledApp, from: Offset? = null)
+    fun help(question: String, app: InstalledApp)
+    fun callFrom(card: SiriCard.Calling)
+    fun send(person: Person, text: String, whatsapp: Boolean)
+}
+
 /** What Siri shows under its sentence. */
 sealed interface SiriCard {
     class Fact(val big: String, val small: String, val credit: String = "") : SiriCard
@@ -125,37 +156,37 @@ private val weekday = DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.US)
  *
  * Must be made in the activity's onCreate, since that is the last moment to register for permissions.
  */
-class SiriHost(private val activity: ComponentActivity, private val onGone: () -> Unit = {}) {
-    var phase by mutableStateOf(SiriPhase.Off)
+class SiriHost(private val activity: ComponentActivity, private val onGone: () -> Unit = {}) : SiriFace {
+    override var phase by mutableStateOf(SiriPhase.Off)
         private set
     /** True from the first drop until the island has swallowed the last of it. */
-    var shown by mutableStateOf(false)
+    override var shown by mutableStateOf(false)
         private set
     /** The words being heard, as they come in. */
-    var words by mutableStateOf("")
+    override var words by mutableStateOf("")
         private set
     /** The last whole request. */
-    var asked by mutableStateOf("")
+    override var asked by mutableStateOf("")
         private set
-    var reply by mutableStateOf<SiriReply?>(null)
+    override var reply by mutableStateOf<SiriReply?>(null)
         private set
     /** Whether something is to be typed: into the field on the body, or into the one under the conversation. */
-    var typing by mutableStateOf(false)
+    override var typing by mutableStateOf(false)
         private set
     /** Whether the card has been pulled open into the whole conversation. */
-    var full by mutableStateOf(false)
+    override var full by mutableStateOf(false)
         private set
     /** What was asked and said since Siri came up. */
-    val turns = mutableStateListOf<Turn>()
-    var loud by mutableFloatStateOf(0f)
+    override val turns = mutableStateListOf<Turn>()
+    override var loud by mutableFloatStateOf(0f)
         private set
     var speaking by mutableStateOf(false)
         private set
     /** A detail is still missing, but nobody said it in time. */
-    var stalled by mutableStateOf(false)
+    override var stalled by mutableStateOf(false)
         private set
     /** Whether the drop is large enough to stand in for the island, which then hides. */
-    var covering by mutableStateOf(false)
+    override var covering by mutableStateOf(false)
 
     /** Starts an app the way the screen around Siri does, or plainly when nothing is set. */
     var launch: ((InstalledApp, Offset?) -> Unit)? = null
@@ -198,7 +229,7 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
         if (typed) phase = SiriPhase.Answer else listen()
     }
 
-    fun listen() {
+    override fun listen() {
         leave?.cancel()
         work?.cancel()
         voice.hush()
@@ -228,7 +259,7 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
     private fun taken(): Boolean = runCatching { audio.activeRecordingConfigurations.isNotEmpty() }.getOrDefault(false)
 
     /** Opens the field for typing. Once something has been said, that is the one under the conversation. */
-    fun type() {
+    override fun type() {
         leave?.cancel()
         ear.stop()
         voice.hush()
@@ -239,16 +270,16 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
     }
 
     /** Pulling the card down opens the whole conversation, and folding it goes back to the card. */
-    fun unfold() = type()
+    override fun unfold() = type()
 
-    fun fold() {
+    override fun fold() {
         if (reply == null) return end()
         full = false
         typing = false
     }
 
     /** A tap on the drop: ends the request, or cuts an answer short to hear the next one. */
-    fun tap() {
+    override fun tap() {
         when (phase) {
             SiriPhase.Listening -> ear.finish()
             SiriPhase.Answer -> listen()
@@ -257,11 +288,11 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
     }
 
     /** Somebody is reading or touching the card, so it no longer goes by itself. */
-    fun touch() {
+    override fun touch() {
         leave?.cancel()
     }
 
-    fun end() {
+    override fun end() {
         if (phase == SiriPhase.Off) return
         leave?.cancel()
         work?.cancel()
@@ -273,7 +304,7 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
     }
 
     /** The drop is back in the island. */
-    fun gone() {
+    override fun gone() {
         if (phase != SiriPhase.Off || !shown) return
         shown = false
         covering = false
@@ -319,7 +350,7 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
 
     private fun names(): List<String> = LauncherState.apps.map { it.label }.distinct()
 
-    fun submit(text: String, typed: Boolean) {
+    override fun submit(text: String, typed: Boolean) {
         if (text.isBlank()) return
         ear.stop()
         voice.hush()
@@ -389,7 +420,7 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
     }
 
     /** Listens for the missing detail, with the question still on the card. */
-    fun again() {
+    override fun again() {
         stalled = false
         words = ""
         loud = 0f
@@ -437,7 +468,7 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
 
     private fun tryOpen(intent: Intent): Boolean = runCatching { activity.startActivity(intent) }.isSuccess
 
-    fun open(intent: Intent) {
+    override fun open(intent: Intent) {
         if (tryOpen(intent)) end()
     }
 
@@ -452,13 +483,13 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
     }
 
     /** Opens [app], which grows out of [from] when its icon was seen there. */
-    fun start(app: InstalledApp, from: Offset? = null) {
+    override fun start(app: InstalledApp, from: Offset?) {
         val show = launch
         end()
         if (show != null) show(app, from) else activity.startApp(app)
     }
 
-    fun search(text: String) = open(Intent(Intent.ACTION_WEB_SEARCH).putExtra(SearchManager.QUERY, text))
+    override fun search(text: String) = open(Intent(Intent.ACTION_WEB_SEARCH).putExtra(SearchManager.QUERY, text))
 
     private var unlocking = false
 
@@ -633,7 +664,7 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
     }
 
     /** The time to change one's mind is up. */
-    fun callFrom(card: SiriCard.Calling) {
+    override fun callFrom(card: SiriCard.Calling) {
         if (phase == SiriPhase.Answer && reply?.card === card) callNow(card.person)
     }
 
@@ -659,7 +690,7 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
     )
 
     /** Opens the message in its app, written out. Android leaves the sending to the person. */
-    fun send(person: Person, text: String, whatsapp: Boolean) {
+    override fun send(person: Person, text: String, whatsapp: Boolean) {
         val intent = if (whatsapp) {
             val phone = activity.getSystemService(TelephonyManager::class.java)
             val country = phone.simCountryIso.ifEmpty { phone.networkCountryIso }.ifEmpty { Locale.getDefault().country }.uppercase()
@@ -1013,7 +1044,7 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
     }
 
     /** Hands the question to another assistant: as shared text where it takes that, otherwise on the clipboard. */
-    fun help(question: String, app: InstalledApp) {
+    override fun help(question: String, app: InstalledApp) {
         LauncherState.update(LauncherState.prefs.copy(siriHelper = app.packageName))
         val share = Intent(Intent.ACTION_SEND).setType("text/plain").setPackage(app.packageName).putExtra(Intent.EXTRA_TEXT, question)
         if (tryOpen(share)) return end()

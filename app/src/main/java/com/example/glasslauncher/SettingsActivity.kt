@@ -143,7 +143,7 @@ class SettingsActivity : ComponentActivity() {
 
     private val wallpaperPicker = registerForActivityResult(
         ActivityResultContracts.GetContent()
-    ) { uri: Uri? -> if (uri != null) LauncherState.importWallpaper(this, uri) }
+    ) { uri: Uri? -> if (uri != null) LauncherState.importWallpaper(uri) }
 
     private val nearbyRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) { given ->
         // Android stops asking after two refusals, and then only its own page can change it.
@@ -254,7 +254,7 @@ private class Palette(dark: Boolean) {
 }
 
 @Composable
-private fun SettingsScreen(
+internal fun SettingsScreen(
     onTeach: () -> Unit, onNearby: () -> Unit, onNetworks: () -> Unit, onPickWallpaper: () -> Unit, onSetDefault: () -> Unit, onBackup: () -> Unit, onRestore: () -> Unit, onReplay: () -> Unit
 ) {
     val colors = Palette(isSystemInDarkTheme())
@@ -355,21 +355,32 @@ private fun SettingsScreen(
                 SettingsPage.Wallpaper -> {
                     val wallpaper = LauncherState.wallpaper
                     var applied by remember { mutableStateOf("Also Set as Phone Wallpaper") }
-                    if (wallpaper != null) {
-                        Image(
-                            bitmap = wallpaper,
-                            contentDescription = "Current wallpaper",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .align(Alignment.CenterHorizontally)
-                                .width(150.dp)
-                                .height(320.dp)
-                                .clip(RoundedCornerShape(24.dp))
-                        )
-                        Spacer(Modifier.height(20.dp))
+                    val design = LockDesigns.now
+                    val facts = rememberLockFacts(remember(design) { listOf(design) })
+                    Row(
+                        Modifier.fillMaxWidth().clickable { Studio.open(context) }.semantics { contentDescription = "Lock Screen and Home Screen, customize" },
+                        horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally)
+                    ) {
+                        listOf("Lock Screen", "Home Screen").forEachIndexed { index, name ->
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Mini(136.dp) { if (index == 0) LockPreview(design, LockDesigns.look, facts) else HomePreview(wallpaper) }
+                                Text(name, color = colors.secondary, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+                            }
+                        }
                     }
+                    Spacer(Modifier.height(20.dp))
                     Group(colors) {
-                        ActionRow("Choose Photo", colors.link, onPickWallpaper)
+                        ActionRow("Customize", colors.link) { Studio.open(context) }
+                        Line(colors)
+                        ActionRow("Add New Wallpaper", colors.link) { Studio.open(context, place = "add") }
+                    }
+                    Footer(
+                        colors,
+                        "Fonts and colors of the clock, widgets, the two buttons, and several Lock Screens to change between, each with its own Home Screen. " +
+                            "Holding SKUI's Lock Screen opens the same gallery, and a swipe in it changes over."
+                    )
+                    Group(colors) {
+                        ActionRow("Choose One Photo for Both", colors.link, onPickWallpaper)
                         if (wallpaper != null) {
                             Line(colors)
                             ActionRow(applied, colors.link) {
@@ -744,7 +755,9 @@ private fun SettingsScreen(
                             LauncherState.update(prefs.copy(lockScreen = it))
                         }
                         Line(colors)
-                        SwitchRow(colors, "Compact Clock", prefs.compactClock) { LauncherState.update(prefs.copy(compactClock = it)) }
+                        SwitchRow(colors, "Compact Clock", LockDesigns.now.tiny) { LockDesigns.put(LockDesigns.now.copy(tiny = it), on = false) }
+                        Line(colors)
+                        ActionRow("Customize Lock Screens", colors.link) { Studio.open(context) }
                         Line(colors)
                         SwitchRow(colors, "Show Previews When Locked", prefs.lockPreviews) {
                             LauncherState.update(prefs.copy(lockPreviews = it))
@@ -759,7 +772,7 @@ private fun SettingsScreen(
                     Footer(
                         colors,
                         "SKUI's lock screen covers Samsung's, which stays on underneath. Swipe up and Android asks for your " +
-                            "fingerprint or PIN as usual. With previews off, a locked phone shows only which app sent something."
+                            "fingerprint or PIN as usual. Hold it to customize it. With previews off, a locked phone shows only which app sent something."
                     )
                     Group(colors) { ActionRow("Preview Lock Screen", colors.link) { LockScreen.open(context) } }
                 }
@@ -812,7 +825,7 @@ private fun SettingsScreen(
                             "topic or currency you ask about, with no account and no location. SKUI uses the internet for nothing else."
                     )
                     Group(colors) {
-                        NavRow(colors, "Hey Siri", Icons.Rounded.GraphicEq, Color(0xFF5E5CE6), if (prefs.heySiri && voice) "On" else if (prefs.siriTakesOver) "Bixby" else "Off") {
+                        NavRow(colors, "Hey Siri", Icons.Rounded.GraphicEq, Color(0xFF5E5CE6), if (prefs.siriBrain == 1 || prefs.siriTakesOver) "Bixby" else if (prefs.heySiri && voice) "SKUI" else "Off") {
                             page = SettingsPage.HeySiri
                         }
                     }
@@ -887,6 +900,56 @@ private fun SettingsScreen(
 
                 SettingsPage.HeySiri -> {
                     val on = prefs.heySiri && voice
+                    GroupTitle(colors, "WITH SAMSUNG’S LISTENING CHIP")
+                    Group(colors) {
+                        ActionRow("Open Bixby Settings", colors.link) { context.openBixbySettings() }
+                    }
+                    Footer(
+                        colors,
+                        "The way that needs almost no battery and no green dot. The chip in a Galaxy answers only to Bixby, so Bixby has to learn the phrase. In Bixby’s settings:\n" +
+                            "1. Labs: turn on Create wake-up phrase, if it is there. Bixby’s language may have to be English (United States).\n" +
+                            "2. Voice registration: create Hey Siri and record it. If it is seldom heard, delete the recording and make a new one in a quiet room, at the distance you usually speak from.\n" +
+                            "3. Wake-up sensitivity: High.\n" +
+                            "4. Wake up when media is playing: on. It is off on some phones, and then music makes Bixby deaf.\n" +
+                            "SKUI cannot train the chip or change these itself. Nothing of SKUI comes in front of Bixby for five minutes after you tap the button."
+                    )
+                    Group(colors) {
+                        ChoiceRow(colors, "Then Bixby Answers, Seen as Siri", prefs.siriBrain == 1) { LauncherState.update(prefs.copy(siriBrain = 1)) }
+                        Line(colors)
+                        ChoiceRow(colors, "Then SKUI’s Siri Answers", prefs.siriBrain == 0 && prefs.siriTakesOver) {
+                            LauncherState.update(prefs.copy(siriBrain = 0, siriTakesOver = true))
+                        }
+                        Line(colors)
+                        ChoiceRow(colors, "Leave Bixby as It Is", prefs.siriBrain == 0 && !prefs.siriTakesOver) {
+                            LauncherState.update(prefs.copy(siriBrain = 0, siriTakesOver = false))
+                        }
+                    }
+                    if (prefs.siriBrain == 1 && !access.hands) {
+                        Group(colors) { ActionRow("Turn On SKUI Quick Panel Buttons", colors.danger) { context.open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } }
+                        Footer(colors, "Needed for this, because only that service may read Bixby’s window and lie in front of it.")
+                    } else if (prefs.siriBrain == 0 && prefs.siriTakesOver && !access.edge) {
+                        Group(colors) { ActionRow("Turn On SKUI Panels", colors.danger) { context.open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } }
+                        Footer(colors, "Needed for this, because it tells SKUI when Bixby wakes up.")
+                    } else {
+                        Footer(
+                            colors,
+                            "With Bixby answering, Bixby hears you, does what you ask and speaks with its own voice, which you choose in its settings. SKUI hides its window and shows its " +
+                                "words as Siri. Woken by voice, Bixby may be seen for a moment before Siri is there. Pull Siri’s card down to see Bixby itself."
+                        )
+                    }
+                    if (prefs.siriBrain == 1) {
+                        Group(colors) {
+                            ActionRow("Try It Now", colors.link) { context.openSiri() }
+                            if (Bixby.last.isNotEmpty()) {
+                                Line(colors)
+                                ActionRow("Copy What Bixby’s Window Said", colors.link) {
+                                    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Bixby", Bixby.result + "\n" + Bixby.last.joinToString("\n")))
+                                }
+                            }
+                        }
+                        Footer(colors, "Last time: ${Bixby.result} Samsung describes Bixby’s window nowhere, so SKUI may take the wrong words for the answer. The copy shows why. It is kept only until SKUI restarts and goes nowhere by itself.")
+                    }
+                    GroupTitle(colors, "WITH SKUI’S OWN EAR")
                     Group(colors) {
                         SwitchRow(colors, "Listen for “Hey Siri”", on) {
                             if (it && !voice) onTeach() else {
@@ -896,7 +959,7 @@ private fun SettingsScreen(
                         }
                         if (on) {
                             Line(colors)
-                            StepRow(colors, "Listen", listOf("Always", "Screen On or Charging", "While Charging"), prefs.heySiriWhen) {
+                            StepRow(colors, "Listen", listOf("Always", "Screen On or Charging", "While Charging", "After Pick-Up"), prefs.heySiriWhen) {
                                 LauncherState.update(prefs.copy(heySiriWhen = it))
                                 HeySiri.sync(context)
                             }
@@ -920,10 +983,11 @@ private fun SettingsScreen(
                     if (on) Footer(colors, "Right now: ${HeySiri.status}.")
                     Footer(
                         colors,
-                        "Built like Apple’s: a tiny check only notices that somebody speaks, and then a neural network in SKUI decides whether it was “Hey Siri”, " +
-                            "said the way you taught it. No sound is kept or sent. But iPhone has a chip of its own for this, and Android lets only Samsung’s apps use " +
-                            "the one in a Galaxy. SKUI runs on the main processor instead, so it takes some battery, and Android’s green dot stays on while the " +
-                            "microphone is open. Power saving pauses it. After a restart it begins when you first see the Home Screen."
+                        "Built in steps like Apple’s: a tiny check notices that somebody speaks, a tiny network whether it may be the phrase, and only then a larger one decides " +
+                            "whether it was “Hey Siri”, said the way you taught it. After Pick-Up opens the microphone for 20 seconds when the screen lights up, " +
+                            "and for longer only on the charger. No sound is kept or sent. But iPhone has a chip of its own for this, and Android lets only Samsung’s apps use " +
+                            "the one in a Galaxy. SKUI runs on the main processor instead, so it takes more battery, and Android’s green dot stays on while the " +
+                            "microphone is open. Power saving pauses it. After a restart it begins when you first see the Home Screen. Use either this or Bixby, not both."
                     )
                     if (on && !access.edge && !access.overlay) {
                         Group(colors) { ActionRow("Turn On SKUI Panels", colors.link) { context.open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } }
@@ -933,21 +997,6 @@ private fun SettingsScreen(
                         colors,
                         "On the locked phone Siri tells the weather, facts and sums and controls music, volume, brightness and the flashlight. Calls, messages, " +
                             "notifications, your calendar, timers and apps need the phone unlocked first."
-                    )
-                    GroupTitle(colors, "WITH SAMSUNG’S OWN LISTENING CHIP")
-                    Group(colors) {
-                        ActionRow("Open Bixby Settings", colors.link) { context.openBixbySettings() }
-                        Line(colors)
-                        SwitchRow(colors, "Open Siri Instead of Bixby", prefs.siriTakesOver) { LauncherState.update(prefs.copy(siriTakesOver = it)) }
-                    }
-                    Footer(
-                        colors,
-                        "The way to the chip leads through Bixby, which can learn a phrase of your own. In Samsung’s Settings:\n" +
-                            "1. Advanced features, Bixby, Labs: turn on Create wake-up phrase.\n" +
-                            "2. Back in Bixby, Voice wake-up: create the phrase Hey Siri and record it.\n" +
-                            "3. Turn on Open Siri Instead of Bixby here, and SKUI Panels under Permissions.\n" +
-                            "Not every Bixby version has this, and Bixby’s language may have to be English (United States). It needs almost no battery and shows no green dot, but Bixby may be seen for a moment before Siri. " +
-                            "Use either this or SKUI’s own listening, not both."
                     )
                 }
 
@@ -989,7 +1038,7 @@ private fun SettingsScreen(
                     Footer(
                         colors,
                         "Music, notifications, timers and badges come from Notification Access. SKUI Panels draws the panels and the island over other apps, and cannot read " +
-                            "the screen. Quick Panel Buttons can, and is only for Samsung's switches; leave it off if you do without them."
+                            "the screen. Quick Panel Buttons can. It is for Samsung's switches and for Bixby answering as Siri; leave it off if you do without them."
                     )
                     Group(colors) {
                         ChoiceRow(colors, "Change System Settings", access.change) { context.open(PhoneControls.writeAccess(context)) }

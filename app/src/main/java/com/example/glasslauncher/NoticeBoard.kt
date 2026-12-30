@@ -5,7 +5,6 @@ import android.content.Intent
 import android.media.AudioManager
 import android.net.Uri
 import android.provider.Settings
-import android.text.format.DateFormat
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
@@ -20,6 +19,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -39,8 +39,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.FlashlightOn
-import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -59,7 +57,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
@@ -75,17 +72,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.time.LocalDate
-import java.time.LocalTime
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -144,7 +136,11 @@ fun NoticeBoard(
     active: Boolean,
     state: LazyListState,
     onOpen: (Notice) -> Unit,
-    onAction: (() -> Unit) -> Unit
+    onAction: (() -> Unit) -> Unit,
+    /** Words that stand where the day usually does. */
+    line: String? = null,
+    /** How much of the clock shows. */
+    clock: () -> Float = { 1f }
 ) {
     val context = LocalContext.current
     val audio = remember { context.getSystemService(AudioManager::class.java) }
@@ -159,6 +155,10 @@ fun NoticeBoard(
         if (singly) seen.sortedByDescending { it.time }.map { listOf(it) } else groupNotices(seen)
     }
     val media = PhoneFeed.media
+    // Over another app there is only the dark film behind the words.
+    val plain = LocalGlassPlain.current
+    val design = LockDesigns.now.let { if (plain) it.copy(color = LockDesign.WHITE, strength = 1f, solid = false) else it }
+    val facts = rememberLockFacts(remember(design) { listOf(design) })
 
     val nothing = locked && groups.isEmpty() && media == null && PhoneFeed.connected
     // With nothing below it, the clock on the lock screen reaches down, and draws up as something arrives.
@@ -174,7 +174,14 @@ fun NoticeBoard(
         ),
         verticalArrangement = Arrangement.spacedBy(pt(Ios.CARD_GAP))
     ) {
-        item(key = "clock") { BigClock(minute) { tall.value } }
+        item(key = "clock") {
+            // Widgets that stand low make way for notifications, and come up under the clock.
+            val under = design.widgets.isNotEmpty() && (!design.low || !nothing)
+            val cut = if (under || plain) null else LockDesigns.look?.cut
+            LockHead(
+                design, facts, line, { tall.value }, cut, Modifier.padding(bottom = pt(if (under) 14f else 20f)).graphicsLayer { alpha = clock() }, under
+            )
+        }
         if (!PhoneFeed.connected) item(key = "access") { AccessCard() }
         if (media != null) item(key = "music") {
             // Set apart from the notifications, as its own thing.
@@ -210,59 +217,31 @@ fun NoticeBoard(
     }
 }
 
-/** The day as iOS writes it, such as "Tue 29 Dec", in the phone's own order and language. */
-private fun shortDate(): String {
-    val today = LocalDate.now()
-    return runCatching {
-        today.format(DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(Locale.getDefault(), "EEEdMMM")))
-    }.getOrElse { today.format(DateTimeFormatter.ofPattern("EEE d MMM")) }.replace(",", "")
-}
+/** What a corner button does without the phone's owner. Everything else first has the phone opened. */
+private val harmless = setOf("torch", "focus", "ringer", "mute", "dark", "record", "assistant")
 
+/** The two buttons in the bottom corners, on the lock screen and in Notification Center. [guarded] opens the phone before it runs something. */
 @Composable
-private fun BigClock(minute: Long, tall: () -> Float) {
-    val context = LocalContext.current
-    val soft = Shadow(Color.Black.copy(alpha = 0.2f), Offset(0f, 1f), 10f)
-    val date = remember(minute) { shortDate() }
-    val time = remember(minute) {
-        LocalTime.now().format(DateTimeFormatter.ofPattern(if (DateFormat.is24HourFormat(context)) "H:mm" else "h:mm"))
-    }
-    val haptics = LocalHapticFeedback.current
-    val small = LauncherState.prefs.compactClock
-    // Holding the clock makes it small, and large again.
-    val hold = Modifier.pointerInput(small) {
-        detectTapGestures(onLongPress = {
-            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-            LauncherState.update(LauncherState.prefs.copy(compactClock = !small))
-        })
-    }
-    if (small) {
-        // The compact lock screen of iOS 27: one line, and the rest is left to the wallpaper.
-        Row(hold.fillMaxWidth().padding(top = pt(2f), bottom = pt(22f)), horizontalArrangement = Arrangement.Center) {
-            listOf(time, date).forEachIndexed { index, words ->
-                Text(
-                    words, color = Color.White, fontSize = ptText(17f), lineHeight = ptText(22f), fontWeight = FontWeight.SemiBold, style = TextStyle(shadow = soft),
-                    modifier = Modifier.padding(start = if (index == 0) 0.dp else pt(14f))
-                )
-            }
-        }
-        return
-    }
-    Column(
-        hold.fillMaxWidth().padding(bottom = pt(20f)), horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(
-            date, color = Color.White, fontSize = ptText(21f), lineHeight = ptText(26f), fontWeight = FontWeight.SemiBold,
-            style = TextStyle(shadow = soft)
-        )
-        Spacer(Modifier.height(pt(10f)))
-        GlassClock(time, tall)
-    }
-}
-
-/** The flashlight and camera in the bottom corners, on the lock screen and in Notification Center. */
-@Composable
-fun CornerButtons(modifier: Modifier = Modifier, onCamera: () -> Unit) {
+internal fun CornerButtons(modifier: Modifier = Modifier, guarded: (() -> Unit) -> Unit = { it() }, onCamera: () -> Unit) {
+    val design = LockDesigns.now
     val torch = rememberTorch()
+    // Only the two every phone starts with are known without asking Android each second how everything else stands.
+    val others = listOf(design.left, design.right).any { it != "torch" && it != "camera" && it.isNotEmpty() }
+    val controls = if (others) rememberControls(true, { }, { }) else null
+    CornerPair(design, modifier, on = { if (it == "torch") torch.on else controls?.on?.invoke(it) == true }) { id ->
+        when (id) {
+            "torch" -> torch.toggle()
+            "camera" -> onCamera()
+            else -> if (id in harmless) controls?.act?.invoke(id) else guarded { controls?.act?.invoke(id) }
+        }
+    }
+}
+
+/** The corner buttons as they look, also in the editor, which puts its own signs on them with [badge]. */
+@Composable
+internal fun CornerPair(
+    design: LockDesign, modifier: Modifier = Modifier, on: (String) -> Boolean = { false }, badge: @Composable BoxScope.(Boolean) -> Unit = { }, onTap: ((String) -> Unit)?
+) {
     val side = pt(Ios.CORNER_BUTTON)
     Row(
         modifier.fillMaxWidth().padding(
@@ -270,18 +249,24 @@ fun CornerButtons(modifier: Modifier = Modifier, onCamera: () -> Unit) {
         ),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        CornerButton(Icons.Rounded.FlashlightOn, "Flashlight", torch.on) { torch.toggle() }
-        CornerButton(Icons.Rounded.PhotoCamera, "Camera", false, onCamera)
+        listOf(design.left, design.right).forEachIndexed { index, id ->
+            Box(Modifier.size(side)) {
+                val kind = if (id.isEmpty()) null else kindOf(id)
+                if (kind != null) CornerButton(kind.icon, kind.label, on(id), onTap?.let { tap -> { tap(id) } })
+                badge(index == 0)
+            }
+        }
     }
 }
 
 @Composable
-private fun CornerButton(icon: ImageVector, label: String, on: Boolean, onClick: () -> Unit) {
+private fun CornerButton(icon: ImageVector, label: String, on: Boolean, onClick: (() -> Unit)?) {
     val side = pt(Ios.CORNER_BUTTON)
+    val light = glassLight()
     Box(Modifier.size(side).glass(side / 2), contentAlignment = Alignment.Center) {
         Box(
-            Modifier.fillMaxSize().background(if (on) Color.White else Color.Black.copy(alpha = 0.3f * LauncherState.light))
-                .clickable(onClick = onClick).semantics { contentDescription = if (on) "$label, on" else label },
+            Modifier.fillMaxSize().background(if (on) Color.White else Color.Black.copy(alpha = 0.3f * light))
+                .then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick)).semantics { contentDescription = if (on) "$label, on" else label },
             contentAlignment = Alignment.Center
         ) { Icon(icon, null, Modifier.size(side * 0.46f), if (on) Color(0xFF5E5CE6) else Color.White) }
     }
@@ -329,7 +314,7 @@ private fun AccessCard() {
 private fun RoundButton(label: String, onClick: () -> Unit) {
     val side = pt(34f)
     Box(Modifier.size(side).glass(side / 2), contentAlignment = Alignment.Center) {
-        Box(Modifier.fillMaxSize().cardFilm().clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize().cardFilm(glassLight()).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
             Icon(Icons.Rounded.Close, label, Modifier.size(side * 0.56f), Color.White)
         }
     }
@@ -489,7 +474,7 @@ private fun Swipeable(clearable: Boolean, onOptions: () -> Unit, onGone: () -> U
 @Composable
 private fun SwipeButton(label: String, modifier: Modifier, enabled: Boolean, onClick: () -> Unit) {
     Box(modifier.glass(pt(Ios.CARD_CORNER), gel = false), contentAlignment = Alignment.Center) {
-        Box(Modifier.fillMaxSize().cardFilm().clickable(enabled = enabled, onClick = onClick), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize().cardFilm(glassLight()).clickable(enabled = enabled, onClick = onClick), contentAlignment = Alignment.Center) {
             Text(label, color = Color.White, fontSize = ptText(14f), fontWeight = FontWeight.Medium, maxLines = 1)
         }
     }
@@ -521,7 +506,7 @@ private fun NoticeCard(
             )
         }
     ) {
-        Box(Modifier.matchParentSize().cardFilm())
+        Box(Modifier.matchParentSize().cardFilm(glassLight()))
         Column(Modifier.padding(start = pt(Ios.CARD_INSET), end = pt(15f), top = pt(13.5f), bottom = pt(13.5f))) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box {

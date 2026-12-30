@@ -78,6 +78,7 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -267,7 +268,7 @@ private fun ClockFace(time: ZonedDateTime, side: Dp, numbers: Boolean) {
 
 // ---- Calendar ----
 
-private fun Context.planned(): List<DayEvent>? {
+internal fun Context.planned(): List<DayEvent>? {
     if (checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) return null
     val now = System.currentTimeMillis()
     val span = CalendarContract.Instances.CONTENT_URI.buildUpon()
@@ -497,25 +498,39 @@ private fun Playing(wide: Boolean, enabled: Boolean, room: Int) {
 // ---- Weather ----
 
 /** The last answer for each city, so that coming back to a page asks nothing. */
-private val skies = HashMap<String, Pair<Long, Sky>>()
+internal object Skies {
+    private val told = ConcurrentHashMap<String, Pair<Long, Sky>>()
+
+    fun last(city: String): Sky? = told[city]?.second
+
+    suspend fun ask(city: String): Sky? {
+        val before = told[city]
+        if (before != null && System.currentTimeMillis() - before.first < 30L * 60_000L) return before.second
+        val now = withContext(Dispatchers.IO) { SiriWeb.sky(city) } ?: return before?.second
+        told[city] = System.currentTimeMillis() to now
+        return now
+    }
+}
+
+/** The weather in [city], asked for again every half hour while anybody looks and [wanted]. */
+@Composable
+internal fun rememberSky(city: String, wanted: Boolean = true): Sky? {
+    val web = LauncherState.prefs.siriWeb
+    val sky by produceState(Skies.last(city), city, web, wanted) {
+        value = Skies.last(city)
+        while (wanted && web && city.isNotBlank()) {
+            value = Skies.ask(city)
+            delay(if (value == null) 60_000L else 10L * 60_000L)
+        }
+    }
+    return sky
+}
 
 @Composable
 private fun WeatherNow(chosen: String, wide: Boolean, room: Int) {
     val prefs = LauncherState.prefs
     val city = chosen.ifBlank { prefs.siriCity }
-    val sky by produceState(skies[city]?.second, city, prefs.siriWeb) {
-        value = skies[city]?.second
-        while (prefs.siriWeb && city.isNotBlank()) {
-            val before = skies[city]
-            if (before == null || System.currentTimeMillis() - before.first > 30L * 60_000L) {
-                withContext(Dispatchers.IO) { SiriWeb.sky(city) }?.let {
-                    skies[city] = System.currentTimeMillis() to it
-                    value = it
-                }
-            }
-            delay(if (value == null) 60_000L else 10L * 60_000L)
-        }
-    }
+    val sky = rememberSky(city)
     val now = sky
     if (now == null) {
         Text(

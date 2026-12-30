@@ -18,8 +18,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.Animatable
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -35,19 +38,25 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Puts SKUI's lock screen in front of Samsung's each time the screen goes off. */
 object LockScreen {
@@ -59,6 +68,7 @@ object LockScreen {
         // Holding the phone to the ear during a call also turns the screen off.
         if (context.getSystemService(AudioManager::class.java).mode != AudioManager.MODE_NORMAL) return
         shownAt = SystemClock.uptimeMillis()
+        LockDesigns.locked()
         open(EdgeService.running ?: context)
     }
 
@@ -90,12 +100,50 @@ object LockScreen {
 class LockScreenActivity : ComponentActivity() {
 
     private var wakes by mutableIntStateOf(0)
+    /** Counts the times the screen lit up on this one. */
+    private var dawns by mutableIntStateOf(0)
+    /** Counts the times a fingerprint opened the phone without a swipe. */
+    private var opened by mutableIntStateOf(0)
+    /** Android knows its owner, and only waits for a swipe. */
+    private var known by mutableStateOf(false)
+    /** What is under this window shows through it, instead of a photo of its own. */
+    private var bare by mutableStateOf(false)
+    /** Android has opened the phone. */
+    private var freed = false
+    private var asked = false
+    /** The phone has been opened only for the editor, and this lock screen comes back after it. */
+    private var staying = false
+    private val guard by lazy { getSystemService(KeyguardManager::class.java) }
 
     private val unlocked = object : BroadcastReceiver() {
         // A fingerprint can unlock the phone without a swipe.
         override fun onReceive(context: Context, intent: Intent) {
-            if (getSystemService(KeyguardManager::class.java).isDeviceSecure) leave()
+            if (asked || freed || staying || !guard.isDeviceSecure) return
+            passThrough()
+            opened++
         }
+    }
+
+    /** Android tells nobody when it has recognised a face, so this looks. */
+    private val watch = object : Runnable {
+        override fun run() {
+            known = !guard.isDeviceLocked
+            window.decorView.postDelayed(this, 200L)
+        }
+    }
+    /** Shows what is there, once Home has had its time, or at once when it is not Home that comes. */
+    private val waitNoLonger = object : Runnable {
+        var again = true
+        override fun run() {
+            if (Crossing.homeComes && again) window.decorView.postDelayed(this, 400L) else Crossing.waitNoLonger()
+            again = false
+        }
+    }
+
+    private fun waitForHome() {
+        waitNoLonger.again = true
+        window.decorView.removeCallbacks(waitNoLonger)
+        window.decorView.postDelayed(waitNoLonger, 170L)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -108,15 +156,23 @@ class LockScreenActivity : ComponentActivity() {
             window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
         }
         enableEdgeToEdge()
+        known = !guard.isDeviceLocked
         registerReceiver(unlocked, IntentFilter(Intent.ACTION_USER_PRESENT))
         setContent {
             // Back must never open the phone.
             BackHandler { }
             LockFace(
-                wakes = wakes,
-                onUnlock = { then, cancelled -> unlock(then, cancelled) },
+                wakes = wakes, dawns = dawns, opened = opened, known = known, secure = guard.isDeviceSecure, bare = { bare },
+                onFree = { after, done, refused -> free(after, done, refused) },
+                onLeft = {
+                    Crossing.left()
+                    waitForHome()
+                },
+                onStayed = { Crossing.stayed() },
+                onGone = { leave() },
+                onStudio = { studio() },
                 onCamera = {
-                    val secure = getSystemService(KeyguardManager::class.java).isKeyguardLocked
+                    val secure = guard.isKeyguardLocked
                     open(Intent(if (secure) MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA_SECURE else MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
                 }
             )
@@ -126,13 +182,21 @@ class LockScreenActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        cover()
         wakes++
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean = VolumeKeys.take(this, event) || super.dispatchKeyEvent(event)
 
+    override fun onStart() {
+        super.onStart()
+        // One that comes late stands in for a lock screen that is already lit.
+        if (intent?.getStringExtra(LockScreen.LATE) == null) dawns++
+    }
+
     override fun onPause() {
         super.onPause()
+        window.decorView.removeCallbacks(watch)
         Front.set(this, false)
     }
 
@@ -144,10 +208,11 @@ class LockScreenActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         // A fingerprint may have opened the phone while a late start was on its way.
-        val guard = getSystemService(KeyguardManager::class.java)
-        if (intent?.getStringExtra(LockScreen.LATE) != null && !guard.isKeyguardLocked) return leave()
+        if (intent?.getStringExtra(LockScreen.LATE) != null && !guard.isKeyguardLocked && !freed && !asked) return leave()
         LockScreen.visible = true
         Front.set(this, true)
+        window.decorView.removeCallbacks(watch)
+        watch.run()
         val bars = WindowCompat.getInsetsController(window, window.decorView)
         bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         bars.isAppearanceLightStatusBars = false
@@ -157,105 +222,321 @@ class LockScreenActivity : ComponentActivity() {
     override fun onDestroy() {
         LockScreen.visible = false
         Front.set(this, false)
+        window.decorView.removeCallbacks(waitNoLonger)
+        if (freed && !isFinishing) Crossing.end()
         unregisterReceiver(unlocked)
         super.onDestroy()
     }
 
     private fun leave() {
         if (isFinishing) return
+        // From here on Home is on its own.
+        Crossing.end()
         finish()
+        // By now the sheet has gone and nothing of this window is left to be seen.
         @Suppress("DEPRECATION")
-        overridePendingTransition(0, android.R.anim.fade_out)
+        overridePendingTransition(0, if (bare) 0 else android.R.anim.fade_out)
     }
 
-    /** Runs [then] and goes away once Android has unlocked the phone, or calls [cancelled]. */
-    private fun unlock(then: () -> Unit, cancelled: () -> Unit) {
-        val guard = getSystemService(KeyguardManager::class.java)
-        if (!guard.isKeyguardLocked) {
-            then()
-            leave()
-            return
+    /** Has Android open the phone. Then [done] is called, or [refused]. With something to do [after] it, this goes away at once. */
+    private fun free(after: (() -> Unit)?, done: () -> Unit, refused: () -> Unit) {
+        fun go() {
+            if (after != null) {
+                after()
+                leave()
+            } else {
+                passThrough()
+                done()
+            }
         }
+        if (freed || !guard.isKeyguardLocked) return go()
+        asked = true
         guard.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
             override fun onDismissSucceeded() {
-                then()
-                leave()
+                asked = false
+                go()
             }
 
-            override fun onDismissCancelled() = cancelled()
-            override fun onDismissError() = cancelled()
+            override fun onDismissCancelled() = onDismissError()
+
+            override fun onDismissError() {
+                asked = false
+                refused()
+            }
         })
+    }
+
+    /** Opens the editor of lock screens, for which the phone has to be open. This stays under it, and is there again afterwards. */
+    private fun studio() {
+        if (asked || freed) return
+        fun go() {
+            staying = true
+            Studio.open(this, fromLock = true)
+        }
+        if (!guard.isKeyguardLocked) return go()
+        asked = true
+        guard.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
+            override fun onDismissSucceeded() {
+                asked = false
+                go()
+            }
+
+            override fun onDismissCancelled() = onDismissError()
+
+            override fun onDismissError() {
+                asked = false
+            }
+        })
+    }
+
+    /** Lets Android show what is under this window, which goes on hiding it behind its own photo until that is ready. */
+    private fun passThrough() {
+        if (freed) return
+        freed = true
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        Crossing.begin {
+            bare = true
+            // The sheet is still leaving, but the icons can be tapped already.
+            window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+        }
+        runCatching { setTranslucent(true) }
+        waitForHome()
+    }
+
+    /** The phone has been locked again before this was gone. */
+    private fun cover() {
+        asked = false
+        staying = false
+        if (!freed) return
+        freed = false
+        bare = false
+        Crossing.end()
+        window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) runCatching { setTranslucent(false) }
     }
 }
 
 @Composable
-private fun LockFace(wakes: Int, onUnlock: (() -> Unit, () -> Unit) -> Unit, onCamera: () -> Unit) {
+internal fun LockFace(
+    wakes: Int, dawns: Int, opened: Int, known: Boolean, secure: Boolean, bare: () -> Boolean,
+    onFree: (after: (() -> Unit)?, done: () -> Unit, refused: () -> Unit) -> Unit,
+    onLeft: () -> Unit, onStayed: () -> Unit, onGone: () -> Unit, onStudio: () -> Unit, onCamera: () -> Unit
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
     val topInset = rememberTopInset()
-    // How far the screen has been lifted, as a share of its height.
+    val battery = rememberBattery()
+    // How far the sheet has been lifted, as a share of the screen's height.
     val lift = remember { Animatable(0f) }
-    var asking by remember { mutableStateOf(false) }
+    // The lock screen's own look, which is gone the moment the phone is open.
+    val look = remember { Animatable(1f) }
     var tall by remember { mutableFloatStateOf(1f) }
+    // The sheet is on its way out, and no finger can take hold of it any more.
+    var gone by remember { mutableStateOf(false) }
+    var asking by remember { mutableStateOf(false) }
+    // Android has been asked while the finger is still on the screen, and the sheet has been let go to leave.
+    var early by remember { mutableStateOf(false) }
+    var leaving by remember { mutableStateOf(false) }
     val settle = iosFloat(0.38f, 0.86f)
+    val latestKnown by rememberUpdatedState(known)
 
-    fun ask(then: () -> Unit) {
+    fun back() {
+        asking = false
+        leaving = false
+        gone = false
+        onStayed()
+        scope.launch { lift.animateTo(0f, settle) }
+        scope.launch { look.animateTo(1f, tween(160)) }
+    }
+
+    /** Carries the sheet away, with the speed of the finger in screens a second. */
+    fun fly(speed: Float) {
+        if (gone) return
+        gone = true
+        onLeft()
+        scope.launch { look.animateTo(0f, tween(50, easing = LinearEasing)) }
+        scope.launch {
+            lift.animateTo(1f, iosFloat(Unlock.SHEET, Unlock.SHEET_GIVE, LauncherState.prefs.animationSpeed), speed)
+            // Android opens the phone in its own time. What is under this is needed before it can go.
+            withTimeoutOrNull(3000L) {
+                while (gone && !bare() && (asking || Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)) delay(16L)
+            }
+            if (!gone) return@launch
+            if (!asking) return@launch onGone()
+            // Android wants a PIN after all. The sheet stands again behind it, and leaves once more when that is done.
+            gone = false
+            onStayed()
+            look.snapTo(1f)
+            lift.snapTo(0f)
+        }
+    }
+
+    fun ask(after: (() -> Unit)?) {
         if (asking) return
         asking = true
-        onUnlock(then) {
+        onFree(after, {
             asking = false
-            scope.launch { lift.animateTo(0f, settle) }
-        }
+            if (leaving) fly(0f)
+        }, { back() })
     }
     LaunchedEffect(wakes) {
         asking = false
+        early = false
+        leaving = false
+        gone = false
+        look.snapTo(1f)
         lift.snapTo(0f)
         list.scrollToItem(0)
     }
+    LaunchedEffect(opened) { if (opened > 0) fly(0f) }
 
-    Box(
+    // The screen comes up out of black, the words ahead of the photo.
+    val dawn = remember { Animatable(1f) }
+    var risen by remember { mutableIntStateOf(0) }
+    LaunchedEffect(dawns) {
+        if (dawns == 0) return@LaunchedEffect
+        dawn.snapTo(0f)
+        risen = dawns
+        dawn.animateTo(1f, tween(240, easing = LinearEasing))
+    }
+    val light = { if (risen != dawns) 0f else dawn.value }
+
+    // The padlock beside the camera turns open once the phone knows its owner, and leaves the island a moment later.
+    var padlock by remember { mutableStateOf(if (secure) Padlock.Closed else Padlock.None) }
+    var puzzled by remember { mutableIntStateOf(0) }
+    LaunchedEffect(known, secure, wakes, dawns) {
+        puzzled = 0
+        if (secure && !known) {
+            padlock = Padlock.Closed
+            // Not recognised so far: the island shrugs, and the line under it says what to do.
+            delay(1100L)
+            puzzled++
+        } else if (padlock != Padlock.None) {
+            padlock = Padlock.Open
+            delay(520L)
+            padlock = Padlock.None
+        }
+    }
+    var fresh by remember { mutableStateOf(true) }
+    var waited by remember { mutableStateOf(false) }
+    LaunchedEffect(wakes, dawns) {
+        fresh = true
+        waited = false
+        delay(1100L)
+        fresh = false
+        delay(1600L)
+        waited = true
+    }
+    val line = when {
+        secure && !known && puzzled > 0 -> "Swipe up to unlock"
+        fresh && battery.known && battery.charging -> "${battery.level}% Charged"
+        else -> null
+    }
+
+    LaunchedEffect(wakes, dawns) {
+        while (true) {
+            LockDesigns.heed()
+            delay(2000L)
+        }
+    }
+    val haptics = LocalHapticFeedback.current
+    val latestStudio by rememberUpdatedState(onStudio)
+    val design = LockDesigns.now
+    val face = LockDesigns.look
+    val glassPhoto = remember(face, design.home) { face?.let { GlassPhoto(it.backdrop, it.frosted, it.light, shade = shadeOf(it, design)) } }
+    CompositionLocalProvider(LocalGlassPhoto provides glassPhoto) { Box(
         Modifier
             .fillMaxSize()
+            // As on an iPhone, holding the lock screen opens the gallery of all of them.
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onLongPress = {
+                        if (!gone && lift.value < 0.01f) {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            latestStudio()
+                        }
+                    },
+                    onTap = { LockDesigns.tapped() }
+                )
+            }
             .liftable(
-                canLift = { !list.canScrollForward },
+                canLift = { !gone && !list.canScrollForward },
                 onStart = { },
-                onLift = { dy -> scope.launch { lift.snapTo((-dy / tall).coerceIn(0f, 1f)) } },
+                onLift = { dy ->
+                    if (!gone) {
+                        val up = (-dy / tall).coerceIn(0f, 1f)
+                        scope.launch { lift.snapTo(up) }
+                        // Where Android needs no more proof it is asked before the finger lets go, so that Home is ready by then.
+                        if (up > 0.08f && latestKnown && !early) {
+                            early = true
+                            ask(null)
+                        }
+                    }
+                },
                 onRelease = { speed ->
-                    if (lift.value - speed / tall * 0.2f > 0.16f) {
-                        ask { }
+                    if (gone) return@liftable
+                    early = false
+                    leaving = lift.value - speed / tall * 0.2f > 0.16f
+                    if (leaving) {
+                        // A phone that still wants its PIN shows that first, over a sheet that is back in its place.
+                        if (latestKnown) fly(-speed / tall) else scope.launch { lift.animateTo(0f, settle, -speed / tall) }
+                        ask(null)
                     } else {
                         scope.launch { lift.animateTo(0f, settle, -speed / tall) }
                     }
                 }
             )
-            .onSizeChanged { tall = it.height.toFloat().coerceAtLeast(1f) }
+            .onSizeChanged {
+                tall = it.height.toFloat().coerceAtLeast(1f)
+                LockDesigns.measured(it.width, it.height)
+            }
     ) {
-        LauncherState.wallpaper?.let {
-            Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        }
-        val shade = if (LauncherState.wallpaper == null) 0.3f else (0.5f * LauncherState.light - 0.08f).coerceIn(0f, 0.4f)
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = shade)))
+        CoverSheet({ lift.value }, { look.value }, bare)
+        Box(Modifier.fillMaxSize().drawBehind { if (light() < 1f) drawRect(Color.Black.copy(alpha = 1f - light())) })
         Box(
             Modifier.fillMaxSize().graphicsLayer {
-                // The words leave with the finger, over a photo that stays where the Home Screen has it.
+                // The words leave with the sheet, over a photo that stays where the Home Screen has it.
                 translationY = -lift.value * size.height
-                alpha = (1f - 1.2f * lift.value).coerceIn(0f, 1f)
+                alpha = (light() * 2.2f).coerceIn(0f, 1f)
             }
         ) {
             NoticeBoard(
                 topInset = topInset, bottomInset = pt(Ios.CORNER_UP + 60f), locked = true, active = true, state = list,
-                onOpen = { notice -> ask { PhoneFeed.open(context, notice) } }, onAction = { ask(it) }
+                onOpen = { notice -> ask { PhoneFeed.open(context, notice) } }, onAction = { ask(it) },
+                line = line, clock = { look.value }
             )
-            CornerButtons(Modifier.align(Alignment.BottomCenter), onCamera)
+            val empty = PhoneFeed.connected && PhoneFeed.notices.none { !it.secret }
+            val low = design.low && design.widgets.isNotEmpty() && empty && PhoneFeed.media == null
+            if (low) {
+                Box(Modifier.align(Alignment.BottomCenter).padding(bottom = pt(Ios.WIDGETS_LOW)).graphicsLayer { alpha = look.value }) {
+                    WidgetRow(design.widgets, rememberLockFacts(remember(design) { listOf(design) }), Color(clockInk(design.color, design.strength)))
+                }
+            }
+            if (empty) {
+                val shows = pt(44f)
+                Text(
+                    "No Older Notifications", color = Color.White.copy(alpha = 0.9f), fontSize = ptText(17f),
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = pt(if (low) 212f else 127f))
+                        .graphicsLayer { alpha = (lift.value * tall / shows.toPx()).coerceIn(0f, 1f) }
+                )
+            }
+            CornerButtons(Modifier.align(Alignment.BottomCenter), { ask(it) }, onCamera)
             Column(Modifier.align(Alignment.BottomCenter), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Swipe up to open", color = Color.White.copy(alpha = 0.8f), fontSize = ptText(14f), modifier = Modifier.padding(bottom = pt(9f)))
+                val hint by animateFloatAsState(if (waited && (known || !secure)) 0.8f else 0f, tween(300), label = "hint")
+                Text("Swipe up to open", color = Color.White.copy(alpha = hint), fontSize = ptText(14f), modifier = Modifier.padding(bottom = pt(9f)))
                 HomeBar()
             }
+            IosStatusBar(
+                topInset, onNotifications = { }, onControls = { }, lead = StatusLead.Network, grabber = true, wide = padlock != Padlock.None
+            )
         }
-        IosStatusBar(topInset, onNotifications = { }, onControls = { }, lead = StatusLead.Network, grabber = true)
         if (LauncherState.prefs.showIsland) {
-            DynamicIsland(Modifier.align(Alignment.TopCenter).padding(top = ((topInset - 34.dp) / 2).coerceAtLeast(2.dp)), locked = true)
+            DynamicIsland(
+                Modifier.align(Alignment.TopCenter).padding(top = ((topInset - 34.dp) / 2).coerceAtLeast(2.dp))
+                    .graphicsLayer { alpha = (light() * 2.2f).coerceIn(0f, 1f) },
+                locked = true, padlock = padlock, shrug = puzzled
+            )
         }
-    }
+    } }
 }

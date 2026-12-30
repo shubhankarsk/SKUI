@@ -26,7 +26,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
-import android.os.Process
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -100,10 +100,11 @@ object HeySiri {
 }
 
 /**
- * Reads the microphone 80 ms at a time and hands it to [each], off the main thread, until it is stopped.
- * What was read is gone as soon as the next piece arrives.
+ * Reads the microphone and hands it to [each], 80 ms at a time, off the main thread, until it is stopped. What was read is gone
+ * as soon as the next piece arrives. While [calm] says that the room is quiet it takes half a second at once, so that the
+ * processor can sleep in between. A sound is then noticed later, but not missed, and what came in the meantime is worked off at once.
  */
-internal class Microphone(@Volatile private var each: (ShortArray) -> Unit, private val broken: () -> Unit) {
+internal class Microphone(@Volatile private var each: (ShortArray) -> Unit, private val calm: () -> Boolean = { false }, private val broken: () -> Unit) {
     @Volatile
     private var on = true
     private var record: AudioRecord? = null
@@ -116,7 +117,7 @@ internal class Microphone(@Volatile private var each: (ShortArray) -> Unit, priv
         val least = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val made = runCatching {
             AudioRecord(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(least, RATE)
+                MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(least, RATE * 4)
             )
         }.getOrNull() ?: return false
         val runs = made.state == AudioRecord.STATE_INITIALIZED && runCatching { made.startRecording() }.isSuccess &&
@@ -131,15 +132,19 @@ internal class Microphone(@Volatile private var each: (ShortArray) -> Unit, priv
     }
 
     private fun read(from: AudioRecord) {
-        Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+        val long = ShortArray(STEP * LONG)
         val piece = ShortArray(STEP)
-        var filled = 0
         while (on) {
-            val got = from.read(piece, filled, STEP - filled)
-            if (got <= 0) break
-            filled += got
-            if (filled == STEP) {
-                filled = 0
+            val wanted = if (calm()) long.size else STEP
+            var filled = 0
+            while (on && filled < wanted) {
+                val got = from.read(long, filled, wanted - filled)
+                if (got <= 0) break
+                filled += got
+            }
+            if (filled < wanted) break
+            for (at in 0 until wanted step STEP) {
+                long.copyInto(piece, 0, at, at + STEP)
                 if (on) each(piece)
             }
         }
@@ -151,6 +156,11 @@ internal class Microphone(@Volatile private var each: (ShortArray) -> Unit, priv
     /** From now on somebody else gets what it hears, without a gap. */
     fun pass(to: (ShortArray) -> Unit) {
         each = to
+    }
+
+    private companion object {
+        /** Pieces of 80 ms in one go. */
+        const val LONG = 6
     }
 
     /** Lets go of the microphone at once, so that Siri can take it. */
@@ -232,6 +242,8 @@ class ListenService : Service() {
             private set
         private const val CHANNEL = "hey_siri"
         private const val NOTE = 73
+        /** For how long it listens after the screen has lit up, if it is only to listen then. */
+        private const val LISTENS = 20_000L
         private const val STOP = "com.example.glasslauncher.STOP_LISTENING"
     }
 
@@ -244,8 +256,13 @@ class ListenService : Service() {
     private val again = Runnable { review() }
 
     private val changes = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = review()
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_ON) litAt = SystemClock.elapsedRealtime()
+            review()
+        }
     }
+    /** When the screen last lit up, after which the phone is likely to be spoken to. */
+    private var litAt = 0L
 
     /** Another app that starts to record, such as the camera or a call, gets the microphone to itself. */
     private val recordings = object : AudioManager.AudioRecordingCallback() {
@@ -270,6 +287,7 @@ class ListenService : Service() {
             return START_NOT_STICKY
         }
         running = this
+        litAt = SystemClock.elapsedRealtime()
         audio = getSystemService(AudioManager::class.java)
         power = getSystemService(PowerManager::class.java)
         registerReceiver(changes, IntentFilter(Intent.ACTION_SCREEN_ON).apply {
@@ -305,7 +323,11 @@ class ListenService : Service() {
         main.removeCallbacks(again)
         if (!HeySiri.ready(this)) return stopSelf()
         val reason = pause()
-        if (reason == null) listen() else {
+        if (reason == null) {
+            listen()
+            // Only for as long as it takes to pick the phone up and speak.
+            if (LauncherState.prefs.heySiriWhen == 3) main.postDelayed(again, LISTENS + 100L)
+        } else {
             deaf()
             HeySiri.status = reason
             // Android does not say when a call is over.
@@ -325,6 +347,7 @@ class ListenService : Service() {
             power.isPowerSaveMode && !plugged -> "Paused in power saving"
             LauncherState.prefs.heySiriWhen == 1 && !lit && !plugged -> "Rests while the screen is off"
             LauncherState.prefs.heySiriWhen == 2 && !plugged -> "Waits for the charger"
+            LauncherState.prefs.heySiriWhen == 3 && !plugged && (!lit || SystemClock.elapsedRealtime() - litAt >= LISTENS) -> "Rests until the screen lights up"
             else -> null
         }
     }
@@ -348,6 +371,7 @@ class ListenService : Service() {
                     main.post { if (microphone === mine) heard(breath) else breath?.close() }
                 }
             },
+            calm = { word.idle && !called },
             broken = {
                 main.post {
                     if (microphone !== mine) return@post
