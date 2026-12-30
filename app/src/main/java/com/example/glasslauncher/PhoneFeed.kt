@@ -68,17 +68,58 @@ data class Media(
     val art: ImageBitmap?,
     /** The cover blurred to a wash of colour, drawn behind the controls. */
     val haze: ImageBitmap?,
+    /** The cover's own colour, light enough to stand on black. The bars beside the camera take it. */
+    val tint: Int,
     val length: Long,
     val position: Long,
     val measuredAt: Long,
     val speed: Float,
     val playing: Boolean,
-    val canSeek: Boolean
+    val canSeek: Boolean,
+    /** The player's own button for liking a song, when it offers one: what to send it, and what it is called. */
+    val like: Pair<String, String>? = null,
+    val liked: Boolean = false
 ) {
     fun positionAt(now: Long): Long {
         val moved = if (playing) ((now - measuredAt) * speed).toLong() else 0L
         return if (length > 0L) (position + moved).coerceIn(0L, length) else (position + moved).coerceAtLeast(0L)
     }
+}
+
+/** The colour of a player without a cover. */
+const val PLAIN_TINT = 0xFFF2F2F7.toInt()
+
+/**
+ * The colour a cover is remembered by: its livelier parts count for more than its greys. It is then made light and
+ * a little pale, so that it can be seen on the black of the island.
+ */
+fun coverTint(pixels: IntArray): Int {
+    var red = 0.0
+    var green = 0.0
+    var blue = 0.0
+    var all = 0.0
+    var lively = 0.0
+    pixels.forEach { pixel ->
+        val r = pixel shr 16 and 255
+        val g = pixel shr 8 and 255
+        val b = pixel and 255
+        val most = maxOf(r, g, b)
+        val least = minOf(r, g, b)
+        val vivid = if (most == 0) 0.0 else (most - least) / most.toDouble()
+        val weight = (vivid * vivid + 0.02) * (most / 255.0)
+        red += r * weight
+        green += g * weight
+        blue += b * weight
+        all += weight
+        lively += vivid * most / 255.0
+    }
+    if (all <= 0.0 || pixels.isEmpty()) return PLAIN_TINT
+    val most = maxOf(red, green, blue)
+    if (most <= 0.0) return PLAIN_TINT
+    // A cover of greys gives nearly white.
+    val pale = (1.0 - (lively / pixels.size * 3.0).coerceAtMost(1.0)).coerceIn(0.3, 1.0)
+    fun part(value: Double): Int = ((value / most * (1.0 - pale) + pale) * 246.0).toInt().coerceIn(0, 255)
+    return (255 shl 24) or (part(red) shl 16) or (part(green) shl 8) or part(blue)
 }
 
 /** Notifications grouped by app, newest group first and newest notice first within it. */
@@ -149,6 +190,12 @@ object PhoneFeed {
     fun previous(audio: AudioManager) =
         controller?.transportControls?.skipToPrevious() ?: key(audio, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
 
+    /** Presses the player's own like button. The player answers with its new state. */
+    fun like() {
+        val action = media?.like?.first ?: return
+        controller?.transportControls?.sendCustomAction(action, null)
+    }
+
     fun seek(to: Long) {
         controller?.transportControls?.seekTo(to)
         // Shown at once; the player confirms it a moment later.
@@ -161,6 +208,9 @@ object PhoneFeed {
     }
 }
 
+private val likeWords = Regex("like|favou?rite|heart|love|thumb.?up|save|add to (?:your )?(?:library|collection)|starred", RegexOption.IGNORE_CASE)
+private val unlikeWords = Regex("unlike|un.?favou?rite|unheart|unsave|remove|liked\\b|un.?star", RegexOption.IGNORE_CASE)
+private val voiceRecorders = setOf("com.sec.android.app.voicenote", "com.google.android.apps.recorder")
 private val recorders = setOf("com.samsung.android.app.smartcapture", "com.samsung.android.app.screenrecorder")
 
 /** Kinds of permanent notification worth showing, much as iOS shows Live Activities. */
@@ -187,6 +237,7 @@ class SkuiNotificationService : NotificationListenerService() {
     private var artKey = ""
     private var art: ImageBitmap? = null
     private var haze: ImageBitmap? = null
+    private var tint = PLAIN_TINT
 
     private val screenOff = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -328,6 +379,11 @@ class SkuiNotificationService : NotificationListenerService() {
             return LiveInfo(LiveKind.Record, 0L, false, null, null, null, time)
         }
         val ticking = extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false) && note.`when` > 0L
+        if (packageName in voiceRecorders) {
+            val time = if (ticking) null else listOf(Notification.EXTRA_TEXT, Notification.EXTRA_TITLE)
+                .firstNotNullOfOrNull { name -> extras.getCharSequence(name)?.let { readClockText(it.toString()) } }
+            return LiveInfo(LiveKind.Record, if (ticking) note.`when` else 0L, false, null, null, null, time, voice = true)
+        }
         val most = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
         val known = most > 0 && !extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false)
         val kind = when {
@@ -400,6 +456,7 @@ class SkuiNotificationService : NotificationListenerService() {
             ?: data.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
         val wanted = "${current.packageName}|$title|$artist|${cover != null}"
         val sameSong = wanted == artKey
+        val like = state?.customActions.orEmpty().firstOrNull { likeWords.containsMatchIn(it.action + " " + it.name) }
         val name = current.packageName
         PhoneFeed.media = Media(
             packageName = name,
@@ -408,17 +465,22 @@ class SkuiNotificationService : NotificationListenerService() {
             artist = artist,
             art = if (sameSong) art else null,
             haze = if (sameSong) haze else null,
+            tint = if (sameSong) tint else PLAIN_TINT,
             length = data.getLong(MediaMetadata.METADATA_KEY_DURATION).coerceAtLeast(0L),
             position = state?.position?.coerceAtLeast(0L) ?: 0L,
             measuredAt = state?.lastPositionUpdateTime?.takeIf { it > 0L } ?: SystemClock.elapsedRealtime(),
             speed = state?.playbackSpeed?.takeIf { it > 0f } ?: 1f,
             playing = state.isRunning(),
-            canSeek = (state?.actions ?: 0L) and PlaybackState.ACTION_SEEK_TO != 0L
+            canSeek = (state?.actions ?: 0L) and PlaybackState.ACTION_SEEK_TO != 0L,
+            like = like?.let { it.action to it.name.toString() },
+            // Once a song is liked, the button offers to take that back.
+            liked = like != null && unlikeWords.containsMatchIn(like.action + " " + like.name)
         )
         if (sameSong) return
         artKey = wanted
         art = null
         haze = null
+        tint = PLAIN_TINT
         val link = data.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI) ?: data.getString(MediaMetadata.METADATA_KEY_ART_URI)
         runCatching {
             work.execute {
@@ -427,11 +489,18 @@ class SkuiNotificationService : NotificationListenerService() {
                 val wash = runCatching {
                     picture?.let { blurred(Bitmap.createScaledBitmap(it, 48, 48, true), 4) }
                 }.getOrNull()
+                val colour = runCatching {
+                    picture?.let {
+                        val small = Bitmap.createScaledBitmap(it, 24, 24, true)
+                        IntArray(24 * 24).also { all -> small.getPixels(all, 0, 24, 0, 0, 24, 24) }
+                    }?.let { coverTint(it) }
+                }.getOrNull() ?: PLAIN_TINT
                 main.post {
                     if (artKey == wanted) {
                         art = picture?.asImageBitmap()
+                        tint = colour
                         haze = wash?.asImageBitmap()
-                        PhoneFeed.media = PhoneFeed.media?.copy(appName = label, art = art, haze = haze)
+                        PhoneFeed.media = PhoneFeed.media?.copy(appName = label, art = art, haze = haze, tint = tint)
                     }
                 }
             }

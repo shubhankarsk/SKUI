@@ -8,6 +8,7 @@ import android.graphics.Shader
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -27,20 +28,23 @@ import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.pow
 import kotlin.math.sin
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
  * Siri's body in iOS 27: a drop of black Liquid Glass that pours out of the Dynamic Island, listens with a band of
- * light, and spreads out into the answer. One shader draws all of it, so that it is one body throughout.
+ * light, draws together into a black capsule to think, and spreads out into the answer. One shader draws all of it,
+ * so that it is one body throughout. The capsule, the field and the card were measured on recordings of iOS 27.
  *
  * The settled size, 170 by 126 points, the three springs and the way the light is mixed follow SiriGlass by
  * Haplo LLC (MIT licence, see docs/THIRD_PARTY_NOTICES.md), whose author measured the drop on iOS 27.
  *
  * Lengths are pixels of the screen, and [unit] is one point. `middle` and `reach` are the centre and half the size
  * of the body, `spread` how far it is from drop (0) to card (1), `strands` the height of each band of light and the
- * loudness, `turns` where each band is in its swing, `line` how far down the light lies.
+ * loudness, `turns` where each band is in its swing, `line` how far down the light lies, `foot` how many points of
+ * clear glass a card ends in, and `glow` the coloured light along its lower edge while it is being pulled open.
  */
 internal const val DROP_SOURCE = """
 uniform shader backdrop;
@@ -56,9 +60,9 @@ uniform float4 strands;
 uniform float4 turns;
 uniform float line;
 uniform float wake;
-uniform float think;
+uniform float foot;
+uniform float glow;
 uniform float time;
-uniform float cover;
 uniform float bright;
 
 float square(float x) { return x * x; }
@@ -124,21 +128,21 @@ half4 main(float2 p) {
         behind.r = float(backdrop.eval(p - shift * 0.95).r);
         behind.b = float(backdrop.eval(p - shift * 1.05).b);
     }
-    float3 rgb = behind.rgb * mix(0.92, 0.84, bright) + float3(0.03) * (1.0 - spread);
+    float3 rgb = behind.rgb * mix(mix(0.92, 0.84, bright), 1.0, spread) + float3(0.03) * (1.0 - spread);
     float a = behind.a;
 
-    // The island's black fills the drop down to its line and thins out below it. Spread out into a card it is an
-    // even dark film, solid only up at the camera.
+    // The island's black fills the drop down to its line and thins out below it. A card is solid black, which over
+    // the last stretch dissolves into perfectly clear glass.
     float y = (p.y - line) / unit;
     float x = (p.x - middle.x) / (reach.x * 1.02);
     float drop = y < 0.0 ? mix(0.45, 1.0, 1.0 - smoothstep(-22.0, 0.0, y)) : 0.45 * (1.0 - smoothstep(3.0, 44.0, y));
     float rise = smoothstep(-38.0, 0.0, y);
     drop *= mix(0.12, 1.0, smoothstep(0.0, mix(3.5, 24.0, rise * rise), depth));
     drop = mix(1.0, drop, smoothstep(0.7, 1.0, grown));
-    float down = (p.y - island.y - island.w) / unit;
-    float card = mix(1.0, cover, smoothstep(4.0, 54.0, down));
+    float height = (middle.y + reach.y - p.y) / unit;
+    float card = foot < 0.5 ? 1.0 : smoothstep(foot * 0.06, foot, height);
     float ink = mix(drop, card, spread);
-    rgb = mix(rgb, float3(0.052, 0.052, 0.058) * grown * mix(1.0, 0.75, spread), ink);
+    rgb = mix(rgb, float3(0.052, 0.052, 0.058) * grown * (1.0 - spread), ink);
     a = mix(a, 1.0, ink);
 
     // The surface of the ink catches the light, and throws some of it into the foot of the drop.
@@ -148,13 +152,12 @@ half4 main(float2 p) {
     float lit = smoothstep(-1.0, 2.0, y) * (1.0 - smoothstep(arc - 3.0, arc + 0.5, y)) * (0.05 + 0.12 * strands.w) * wake * glass;
     rgb = mix(rgb, float3(0.95, 0.95, 0.97), lit);
     a = mix(a, 1.0, lit);
-    float foot = clamp((y - 4.0) / max(reach.y / unit * 0.92 - 4.0, 1.0), 0.0, 1.0);
-    rgb += float3(smoothstep(0.0, 1.0, foot) * exp(-square(x / 0.62)) * (0.20 + 0.06 * strands.w) * wake * glass);
+    float low = clamp((y - 4.0) / max(reach.y / unit * 0.92 - 4.0, 1.0), 0.0, 1.0);
+    rgb += float3(smoothstep(0.0, 1.0, low) * exp(-square(x / 0.62)) * (0.20 + 0.06 * strands.w) * wake * glass);
 
     // The voice: three bands, each between a wave and its mirror, white where they cross and split into colours
-    // along their edges. While Siri thinks they gather in the middle.
-    float gather = mix(1.0, 1.9, think);
-    float at = x * gather;
+    // along their edges, red above and blue below.
+    float at = x;
     float open = wake * 1.15;
     float taper = pow(bell(at), 0.6) * (1.0 - smoothstep(open - 0.3, open, abs(x))) * wake * smoothstep(0.0, 5.0, depth);
     if (taper > 0.001 && abs(y) < strands.x + strands.y + strands.z + 30.0) {
@@ -163,18 +166,18 @@ half4 main(float2 p) {
         float3 outside = max(abs(float3(y) - lean) - abs(tall), float3(0.0)) / (6.0 + 4.0 * strands.w);
         float halo = (exp(-outside.x) + exp(-outside.y) + exp(-outside.z)) / 3.0 * (0.08 + 0.20 * strands.w) * taper;
         rgb += halo * mix(float3(0.50, 0.46, 0.82), float3(0.95, 0.88, 0.95), smoothstep(-9.0, 5.0, y));
-        float apart = (2.6 + 2.0 * strands.w) * sin(1.35 * x + turns.w) * mix(1.0, 1.4 + 0.5 * sin(time * 3.1), think);
+        float apart = (3.4 + 2.8 * strands.w) * (0.72 + 0.28 * sin(1.35 * x + turns.w));
         float3 beam = float3(0.0);
         float3 sum = float3(0.0);
         for (int i = 0; i < 7; i++) {
             float k = float(i) / 3.0 - 1.0;
             float3 l = lobes(y + k * apart, tall, lean, 1.1 + 0.35 * strands.w);
             float3 w = prism(k);
-            beam += (l.x * float3(1.00, 0.52, 0.62) + l.y * float3(0.44, 0.64, 1.00) + l.z * float3(0.86, 0.66, 1.00)) * w;
+            beam += (l.x * float3(1.00, 0.46, 0.44) + l.y * float3(0.40, 0.66, 1.00) + l.z * float3(0.90, 0.78, 1.00)) * w;
             sum += w;
         }
-        beam = beam / sum * mix(1.0, 1.08 + 0.22 * sin(time * 4.2), think);
-        rgb += (float3(1.0) - exp(-beam * (1.8 + 0.6 * strands.w))) * taper;
+        beam = beam / sum;
+        rgb += (float3(1.0) - exp(-beam * (2.0 + 0.7 * strands.w))) * taper;
     }
 
     // Over something bright the rim is shaded, or clear glass would have no outline there.
@@ -182,22 +185,20 @@ half4 main(float2 p) {
     rgb *= 1.0 - shade;
     a = mix(a, 1.0, shade);
 
-    // Light runs round the inside of the rim, brightest underneath. While Siri thinks a coloured gleam circles it.
+    // Light runs round the inside of the rim, brightest underneath.
     float band = exp(-depth / 3.4) * 0.75 * under * glass * smoothstep(0.55, 1.0, grown);
     rgb = mix(rgb, float3(1.0), band);
     a = mix(a, 1.0, band);
     float hair = exp(-square(depth / 0.55));
-    rgb += float3(hair * mix(0.22 + 0.5 * under, 0.14 + 0.16 * under, spread) * grown);
+    rgb += float3(hair * mix(0.22 + 0.5 * under, 0.04 + 0.5 * under * under, spread) * grown);
     float facing = dot(normal, float2(-0.529, -0.849));
     float glint = exp(-square(depth / 1.1)) * (square(max(facing, 0.0)) + 0.45 * pow(max(-facing, 0.0), 3.0));
     rgb += float3((glint * mix(0.42, 0.3, spread) + exp(-depth / 7.0) * 0.07 * glass) * grown);
-    if (think > 0.001) {
-        float2 aim = float2(cos(time * 3.6), sin(time * 3.6));
-        float2 out_ = (p - middle) / reach;
-        float near = clamp(dot(out_ / max(length(out_), 0.001), aim), 0.0, 1.0);
-        float tail = pow(near, 7.0);
-        float3 tint = mix(float3(1.0, 0.55, 0.62), float3(0.50, 0.62, 1.0), 0.5 + 0.5 * sin(time * 1.7));
-        rgb += mix(tint, float3(1.0), 0.45 * pow(near, 40.0)) * tail * (exp(-square(depth / 1.5)) * 1.1 + exp(-depth / 8.0) * 0.45) * think;
+    if (glow > 0.001) {
+        // Pulled open, its lower edge lights up in all the colours of Siri.
+        float3 rain = float3(0.5) + 0.5 * cos(6.2832 * (float3(0.42 * x + 0.06 * time) + float3(0.0, 0.67, 0.36)));
+        float near = exp(-square(depth / 3.2)) + 0.62 * exp(-depth / 24.0);
+        rgb += mix(rain, float3(1.0), 0.28 * exp(-square(depth / 2.0))) * near * smoothstep(0.1, 0.9, normal.y) * glow;
     }
 
     float whole = clamp(0.5 - d, 0.0, 1.0);
@@ -211,7 +212,7 @@ half4 main(float2 p) {
 internal class DropLook(
     val island: Rect, val middle: Offset, val reach: Size, val corner: Float, val neck: Float, val spread: Float,
     val grown: Float, val unit: Float, val strands: FloatArray, val turns: FloatArray, val line: Float,
-    val wake: Float, val think: Float, val time: Float, val cover: Float, val bright: Float
+    val wake: Float, val foot: Float, val glow: Float, val time: Float, val bright: Float
 )
 
 /** The compiled shader, or a simpler drawing on phones older than Android 13. */
@@ -237,21 +238,16 @@ internal class DropPainter {
         setFloatUniform("turns", look.turns[0], look.turns[1], look.turns[2], look.turns[3])
         setFloatUniform("line", look.line)
         setFloatUniform("wake", look.wake)
-        setFloatUniform("think", look.think)
+        setFloatUniform("foot", look.foot)
+        setFloatUniform("glow", look.glow)
         setFloatUniform("time", look.time)
-        setFloatUniform("cover", look.cover)
         setFloatUniform("bright", look.bright)
     }
 
-    /** For the recorded Home Screen: bends it in the drop, and softens it as the drop spreads into a card. */
+    /** For the recorded Home Screen, which it bends in the glass. */
     fun effect(look: DropLook): RenderEffect? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || shader == null) return null
-        val bend = AndroidRenderEffect.createRuntimeShaderEffect(set(look), "backdrop")
-        val soft = look.spread.coerceIn(0f, 1f) * 20f * look.unit
-        if (soft < 0.5f) return bend.asComposeRenderEffect()
-        return AndroidRenderEffect.createChainEffect(
-            bend, AndroidRenderEffect.createBlurEffect(soft, soft, Shader.TileMode.CLAMP)
-        ).asComposeRenderEffect()
+        return AndroidRenderEffect.createRuntimeShaderEffect(set(look), "backdrop").asComposeRenderEffect()
     }
 
     /** Over other apps, whose picture Android keeps to itself: the same glass with nothing in it to bend. */
@@ -267,7 +263,7 @@ internal class DropPainter {
         drawRoundRect(Color.Black, look.island.topLeft, look.island.size, CornerRadius(look.island.height / 2f))
         val at = Offset(look.middle.x - look.reach.width, look.middle.y - look.reach.height)
         val area = Size(look.reach.width * 2f, look.reach.height * 2f)
-        drawRoundRect(Color.Black.copy(alpha = 1f - 0.1f * look.spread.coerceIn(0f, 1f)), at, area, corner)
+        drawRoundRect(Color.Black, at, area, corner)
         if (look.wake < 0.02f) return
         listOf(Color(0xFFFF7A9A), Color(0xFF6EA2FF), Color(0xFFD9A8FF)).forEachIndexed { strand, color ->
             val band = Path()
@@ -326,25 +322,41 @@ internal class Swing {
     }
 }
 
-/** What the body is at any moment. [Card] is as tall as its words need. */
+/** What the body is at any moment. [Card] is as tall as its words need, and ends in [Card.foot] points of clear glass. */
 internal sealed interface Pose {
     data object Gone : Pose
     data object Drop : Pose
     data object Thinking : Pose
-    data class Card(val height: Float, val listening: Boolean) : Pose
+    data class Card(val height: Float, val foot: Float, val listening: Boolean = false) : Pose
+
+    /** The whole of a screen [height] points tall, for the conversation. */
+    data class Full(val height: Float) : Pose
 }
 
-/** The body on its way from one [Pose] to the next, in points. Every spring picks up the speed of the one before it. */
-internal class DropMotion(private val top: Float, private val card: Float) {
+/**
+ * The body on its way from one [Pose] to the next, in points. Every spring picks up the speed of the one before it.
+ * The drop begins at [top], everything flat at [rise], where the island is.
+ */
+internal class DropMotion(private val top: Float, private val rise: Float, private val card: Float) {
     val middle = Animatable(SEED_AT)
     val tall = Animatable(SEED_TALL)
     val wide = Animatable(SEED_WIDE)
     val spread = Animatable(0f)
     val grown = Animatable(0f)
     val wake = Animatable(0f)
-    val think = Animatable(0f)
+    val foot = Animatable(0f)
+    val corner = Animatable(Ios.ISLAND_CORNER)
 
-    val busy: Boolean get() = wake.value > 0.001f || think.value > 0.001f
+    val busy: Boolean get() = wake.value > 0.001f
+
+    /** Where its lower edge is. */
+    val end: Float get() = middle.value + tall.value
+
+    /** Takes over the [points] by which a finger has pulled its lower edge down. */
+    suspend fun absorb(points: Float) {
+        middle.snapTo(middle.value + points / 2f)
+        tall.snapTo(tall.value + points / 2f)
+    }
 
     suspend fun take(pose: Pose) = coroutineScope {
         when (pose) {
@@ -361,55 +373,72 @@ internal class DropMotion(private val top: Float, private val card: Float) {
                 }
                 launch { spread.animateTo(0f, tween(220)) }
                 launch { grown.animateTo(1f, tween(400, easing = CubicBezierEasing(0.4f, 0f, 0.4f, 1f))) }
-                launch { think.animateTo(0f, tween(260)) }
                 launch {
                     if (fresh) delay(160L)
                     wake.animateTo(1f, tween(420))
                 }
             }
             Pose.Thinking -> {
-                // It draws itself together, and the light with it.
-                launch { middle.animateTo(top + TALL * SMALL, iosFloat(0.36f, 0.82f)) }
-                launch { tall.animateTo(TALL * SMALL, iosFloat(0.36f, 0.82f)) }
-                launch { wide.animateTo(WIDE * SMALL, iosFloat(0.36f, 0.82f)) }
-                launch { spread.animateTo(0f, tween(240)) }
-                launch { grown.animateTo(1f, tween(200)) }
-                launch { think.animateTo(1f, tween(320)) }
-                launch { wake.animateTo(1f, tween(260)) }
+                // It draws itself together into a black capsule, and the light goes out.
+                flat(CAPSULE_TALL, CAPSULE_WIDE, 24f, iosFloat(0.38f, 0.86f), Ios.ISLAND_CORNER)
+                launch { wake.animateTo(0f, tween(150)) }
             }
             is Pose.Card -> {
-                val still = spread.value > 0.9f
-                val half = pose.height / 2f
-                launch { middle.animateTo(top + half, iosFloat(if (still) 0.34f else 0.44f, if (still) 0.95f else 0.8f)) }
-                launch { tall.animateTo(half, iosFloat(if (still) 0.34f else 0.44f, if (still) 0.95f else 0.8f)) }
-                launch { wide.animateTo(card / 2f, iosFloat(0.38f, 0.86f)) }
-                launch { spread.animateTo(1f, iosFloat(0.34f, 1f)) }
-                launch { grown.animateTo(1f, tween(200)) }
-                launch { think.animateTo(0f, tween(200)) }
+                // The card is there before its words are. A change of its height, once it is open, is quicker.
+                val still = spread.value > 0.95f && wide.value > card * 0.49f && wide.value < card * 0.51f
+                flat(pose.height, card, pose.foot, if (still) iosFloat(0.34f, 0.95f) else iosFloat(0.42f, 0.84f), Ios.ISLAND_CORNER)
                 launch { wake.animateTo(if (pose.listening) 1f else 0f, tween(if (pose.listening) 380 else 220)) }
+            }
+            is Pose.Full -> {
+                // Its corners come to rest outside the screen.
+                val spring = iosFloat(0.42f, 0.95f)
+                launch { middle.animateTo(pose.height / 2f, spring) }
+                launch { tall.animateTo(pose.height / 2f + 34f, spring) }
+                launch { wide.animateTo(Ios.SCREEN / 2f + 34f, spring) }
+                launch { corner.animateTo(62f, spring) }
+                launch { foot.animateTo(0f, tween(160)) }
+                launch { spread.animateTo(1f, tween(160)) }
+                launch { grown.animateTo(1f, tween(160)) }
+                launch { wake.animateTo(0f, tween(160)) }
             }
             Pose.Gone -> {
                 // A breath outwards, then the island swallows it. The light goes out first.
                 val pull = CubicBezierEasing(0.5f, -0.22f, 0.7f, 0.75f)
+                val time = if (tall.value > 200f) LEAVES + 60 else LEAVES
                 launch { wake.animateTo(0f, tween(200)) }
-                launch { think.animateTo(0f, tween(200)) }
-                launch { spread.animateTo(0f, tween(250)) }
-                launch { tall.animateTo(SEED_TALL, tween(LEAVES, easing = pull)) }
-                launch { wide.animateTo(SEED_WIDE, tween(LEAVES, easing = pull)) }
-                launch { middle.animateTo(SEED_AT, tween(LEAVES, easing = pull)) }
+                launch { corner.animateTo(Ios.ISLAND_CORNER, tween(200)) }
+                launch { foot.animateTo(0f, tween(time)) }
+                launch { spread.animateTo(0f, tween(250, 60)) }
+                launch { tall.animateTo(SEED_TALL, tween(time, easing = pull)) }
+                launch { wide.animateTo(SEED_WIDE, tween(time, easing = pull)) }
+                launch { middle.animateTo(SEED_AT, tween(time, easing = pull)) }
                 launch {
                     delay(90L)
-                    grown.animateTo(0f, tween(LEAVES - 90))
+                    grown.animateTo(0f, tween(time - 90))
                 }
             }
         }
+    }
+
+    /** Any flat shape: it hangs from where the island is. */
+    private fun CoroutineScope.flat(height: Float, width: Float, clear: Float, spring: AnimationSpec<Float>, round: Float) {
+        launch { middle.animateTo(rise + height / 2f, spring) }
+        launch { tall.animateTo(height / 2f, spring) }
+        launch { wide.animateTo(width / 2f, spring) }
+        launch { corner.animateTo(round, spring) }
+        launch { foot.animateTo(clear, tween(240)) }
+        launch { spread.animateTo(1f, tween(170)) }
+        launch { grown.animateTo(1f, tween(200)) }
     }
 
     companion object {
         /** Half of the drop's measured size. */
         const val WIDE = 85f
         const val TALL = 63f
-        private const val SMALL = 0.86f
+
+        /** The capsule it thinks in. */
+        const val CAPSULE_WIDE = 260f
+        const val CAPSULE_TALL = 65f
         private const val SEED_WIDE = 16f
         private const val SEED_TALL = 12f
         private const val SEED_AT = 20f

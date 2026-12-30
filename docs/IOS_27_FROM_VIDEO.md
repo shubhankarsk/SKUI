@@ -1,0 +1,59 @@
+# iOS 27, read off five videos
+
+Sources, all recorded on the owner's phone: a tutorial on the island's gestures (an older iOS, sharp, normal speed);
+"iOS 27 Dynamic Island: All New Features & Animations" (HB DECODE); "iOS 27 Hands-On: Top 5 New Features!" (MKBHD, two
+recordings, one played at double speed); and "New iPhone Timer Design!". Sizes are points on a screen 402 wide and good
+to 1 or 2 points, except in the hand-held shots, where 3 or 4 is fairer. Springs are fits to 30 frames a second.
+
+## The island
+
+| | Measured |
+|---|---|
+| Two activities | The larger part shows only its left sign; gap 8; bubble as high as the island. The camera is in the middle of the whole pair |
+| Swipe towards the camera | Puts the activity away. Once more puts the other away. The island is then empty |
+| Swipe over the empty island | Brings back what went last. An outward swipe brings back the other |
+| Hold, tap | Hold opens the panel, a tap goes to the app |
+| Between two activities | The island goes back to its empty size for about 0.2 s, and the bubble into it |
+| Old words, new words | Gone in 70 ms. New ones follow 100 to 200 ms after the shape, out of a blur |
+| Status bar | Leaves out the signal beside a compact activity, and keeps Wi-Fi and battery |
+
+| Spring | Response | Damping |
+|---|---|---|
+| Takes in an activity | 0.54 s | 0.85 |
+| Lets go of one | 0.48 s | 0.85 |
+| Music opens | 0.35 s | 0.85 |
+| Timer opens | 0.40 s | 0.85 |
+| Any panel folds | 0.50 s | 0.85 |
+
+Music, open: 374 by 184.5. Cover 60 at 19 and 21.7 from the corner. Title and artist 16.5, centred on the cover. Line 6.7
+high at 104.8. Five signs at equal distances, centred at 145. Timer, open: 84 high, buttons 49.6, time 44, digits that roll.
+Timer sign: ring 22.8, line 3.4, the time left clockwise from twelve, a short hand at its end.
+
+Timer dial of iOS 27: 374 by 182. Bars 2.9 by 35, ten points apart, one for each minute, a number at every fifth. The pointer
+stands still under the middle. It begins at 15:00. "Start Timer" is 120 by 41.
+
+Flashlight of iOS 27: 226 by 323, corner 60. The light begins as a ball that runs down into the torch in about 0.6 s. The arc is
+100 above the lens at full strength, with a small sun at its end, and a dotted arc marks the most while a finger dims it.
+Switched off, the panel stays, dark, with a flat line over the torch.
+
+## Siri and Search or Ask
+
+| | Measured |
+|---|---|
+| Listening | The drop, 170 by 126. No words are shown |
+| Thinking | Black capsule 260 by 65 with a turning ring of eight soft dots, 36 across |
+| Answer | Card 374 wide, solid black, the last 90 points clear glass without blur, white handle 49 by 4. Text 17 to 18, regular. The question is not repeated |
+| Field | 374 by 104, text 20 at 37.5 from the left, lower half clear. What Return does stands behind the words in grey |
+| Under the field | Four apps and two things to do, on dark glass, 16 below it. For a question only a "Show Results" pill, 42 high |
+| Behind it | The Home Screen, neither dimmed nor blurred |
+| Pull the card down | Its edge follows the finger and lights up in colours, then the whole conversation, black, questions on the right |
+
+## What SKUI does differently, and why
+
+- The light bars move by themselves. Android gives no app the sound of another app without recording permission each time.
+- The beam of the flashlight cannot be made wider or narrower. The lamp has no lens that moves.
+- "+" and the thumbs of Siri's conversation are left out, because they would do nothing. The two arrows fold it into the card.
+- Things to do under the field come from Android's app shortcuts, which only the default Home app may read.
+- The dial ends at two hours, and holding still before pulling sets quarter minutes. Both come from press reports, not from
+  the videos.
+- Widths beside the camera are about 8% smaller than on an iPhone, as the S24+ has a lower status bar.

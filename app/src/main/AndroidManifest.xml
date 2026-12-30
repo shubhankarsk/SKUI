@@ -10,6 +10,10 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.NFC" />
 
+    <!-- Only for how full earbuds are, and only if switched on in SKUI Settings. -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
     <!-- Siri. Each is asked for the first time a request needs it, except the internet, which SKUI Settings can switch off. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
@@ -22,6 +26,7 @@
 
     <!-- Asking for NFC must not hide SKUI from phones without it. -->
     <uses-feature android:name="android.hardware.nfc" android:required="false" />
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
@@ -108,7 +113,8 @@
             android:label="Siri (SKUI)"
             android:launchMode="singleTask"
             android:taskAffinity="com.example.glasslauncher.siri"
-            android:theme="@style/Clear">
+            android:theme="@style/Clear"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.ASSIST" />
                 <category android:name="android.intent.category.DEFAULT" />

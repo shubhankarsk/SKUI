@@ -44,10 +44,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AirplanemodeActive
-import androidx.compose.material.icons.rounded.FastForward
-import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.ScreenLockRotation
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Wifi
@@ -72,7 +69,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -320,11 +316,11 @@ fun IosStatusBar(
             }
         }
         Spacer(Modifier.weight(1f))
-        // Beside a wide island only the battery still fits.
-        val roomy = !IslandRoom.crowded
+        // Beside an island at work iOS leaves out the signal, and beside a wide one only the battery still fits.
+        val roomy = IslandRoom.taken < 2
         if (roomy && connection.airplane) {
             Icon(Icons.Rounded.AirplanemodeActive, "Airplane mode", Modifier.size(17.dp), Color.White)
-        } else if (roomy) {
+        } else if (IslandRoom.taken == 0) {
             SignalBars(connection.bars)
         }
         if (roomy && connection.wifi) {
@@ -464,33 +460,28 @@ fun rememberTorch(): Torch {
 
 @Composable
 internal fun MediaControls(
-    audio: AudioManager, playing: Boolean, iconSize: Dp, spread: Arrangement.Horizontal = Arrangement.SpaceEvenly
+    audio: AudioManager, playing: Boolean, iconSize: Dp, spread: Arrangement.Horizontal = Arrangement.SpaceEvenly,
+    modifier: Modifier = Modifier.fillMaxWidth()
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier,
         horizontalArrangement = spread,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // iOS draws both as double triangles, a little smaller than the play button.
-        MediaButton(Icons.Rounded.FastRewind, "Previous", iconSize) { PhoneFeed.previous(audio) }
+        MediaButton(PlayerSign.Previous, "Previous", iconSize) { PhoneFeed.previous(audio) }
         PlayButton(audio, playing, iconSize)
-        MediaButton(Icons.Rounded.FastForward, "Next", iconSize) { PhoneFeed.next(audio) }
+        MediaButton(PlayerSign.Next, "Next", iconSize) { PhoneFeed.next(audio) }
     }
 }
 
 @Composable
 internal fun PlayButton(audio: AudioManager, playing: Boolean, iconSize: Dp) {
-    MediaButton(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play or pause", iconSize) {
-        PhoneFeed.playPause(audio)
-    }
+    MediaButton(if (playing) PlayerSign.Pause else PlayerSign.Play, if (playing) "Pause" else "Play", iconSize) { PhoneFeed.playPause(audio) }
 }
 
 @Composable
-private fun MediaButton(icon: ImageVector, label: String, iconSize: Dp, onClick: () -> Unit) {
-    Icon(
-        icon,
-        contentDescription = label,
-        modifier = Modifier.clip(CircleShape).clickable(onClick = onClick).padding(4.dp).size(iconSize),
-        tint = Color.White
+private fun MediaButton(sign: PlayerSign, label: String, iconSize: Dp, onClick: () -> Unit) {
+    PlayerGlyph(
+        sign, Modifier.clip(CircleShape).clickable(onClick = onClick).semantics { contentDescription = label }.padding(4.dp).size(iconSize).padding(iconSize * 0.05f)
     )
 }

@@ -108,7 +108,7 @@ private fun Context.shareApp(app: InstalledApp) {
 }
 
 @Composable
-private fun rememberShortcutArt(shortcut: ShortcutInfo): ImageBitmap? {
+internal fun rememberShortcutArt(shortcut: ShortcutInfo): ImageBitmap? {
     val context = LocalContext.current
     return produceState<ImageBitmap?>(null, shortcut.id) {
         value = withContext(Dispatchers.IO) {

@@ -1,6 +1,5 @@
 package com.example.glasslauncher
 
-import android.app.SearchManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -17,7 +16,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -54,19 +52,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.isImeVisible
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -88,7 +82,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -112,12 +105,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -316,7 +306,8 @@ fun IosExactLauncherScreen(
     val wallpaper = LauncherState.wallpaper
     val frosted = LauncherState.frosted
 
-    val search = remember { Panel() }
+    // How far a pull for Search has dragged the icons down, in pixels.
+    val dip = remember { Animatable(0f) }
     val controls = remember { Panel() }
     val drawer = remember { Panel() }
     val notices = remember { Panel() }
@@ -424,13 +415,12 @@ fun IosExactLauncherScreen(
     fun show(panel: Panel, open: Boolean, velocity: Float = 0f) {
         if (panel.open != open) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         // A keyboard left open by a search would cover the panel that is arriving.
-        if (open && panel !== search) keyboardOwner.clearFocus()
+        if (open) keyboardOwner.clearFocus()
         panel.open = open
         val speed = LauncherState.prefs.animationSpeed
         val motion = when {
             // Long enough to see the cards travel, with just a hint of overshoot on the way in.
             panel === drawer -> if (open) iosFloat(0.6f, 0.86f, speed) else iosFloat(0.5f, 0.95f, speed)
-            panel === search -> Motion.search(open)
             open -> Motion.arrive()
             else -> Motion.leave()
         }
@@ -466,7 +456,6 @@ fun IosExactLauncherScreen(
     val settle = remember(prefs.animationSpeed) { Motion.focus() }
     var libraryPick by remember { mutableStateOf<LibraryPick?>(null) }
     var removing by remember { mutableStateOf<InstalledApp?>(null) }
-    var searchPill by remember { mutableStateOf<LayoutCoordinates?>(null) }
     LaunchedEffect(returnSignal) {
         if (returnSignal > 0) {
             // By the time Home is let through behind a window that is closing, it is halfway back already.
@@ -487,11 +476,11 @@ fun IosExactLauncherScreen(
     )
     // Read only while drawing, so moving a panel never rebuilds the screen. All of Home, wallpaper and Dock
     // included, goes out of focus behind an app, Control Center, Search or a folder.
-    val covered = { maxOf(popup.value, recede.value, controls.progress.value, search.progress.value).coerceIn(0f, 1f) }
+    val covered = { maxOf(popup.value, recede.value, controls.progress.value).coerceIn(0f, 1f) }
     // The softened copy takes over early, while the difference is too small to see.
     val veil = { (covered() * 4f).coerceIn(0f, 1f) }
-    // Behind an app and Search it also draws back a little.
-    val sunk = { maxOf(recede.value, search.progress.value).coerceIn(0f, 1f) }
+    // Behind an app it also draws back a little.
+    val sunk = { recede.value.coerceIn(0f, 1f) }
     // Notification Center has the icons fly apart toward the viewer as it comes down over them.
     val scattered = { notices.progress.value.coerceIn(0f, 1f) }
     val tipFits by remember {
@@ -581,7 +570,7 @@ fun IosExactLauncherScreen(
             if (event == Lifecycle.Event.ON_STOP) {
                 // Nothing pulled down over Home is still there on the way back.
                 island.value = false
-                listOf(controls, notices, search).filter { it.showing }.forEach { panel ->
+                listOf(controls, notices).filter { it.showing }.forEach { panel ->
                     panel.open = false
                     scope.launch {
                         panel.progress.snapTo(0f)
@@ -600,13 +589,12 @@ fun IosExactLauncherScreen(
     }
 
     fun launch(app: InstalledApp, underFinger: Boolean = false) {
-        val onHome = !drawer.open && !search.open && !controls.open && !notices.open && openFolderId == null &&
+        val onHome = !drawer.open && !controls.open && !notices.open && openFolderId == null &&
             pagerState.currentPage < latestLibraryPage
         val seat = if (onHome && !underFinger) iconRect(app.key) else null
         val half = latestIconPx / 2f
         // Opened from a list or a folder, it grows from under the finger.
         val from = seat ?: Rect(lastTouch[0].x - half, lastTouch[0].y - half, lastTouch[0].x + half, lastTouch[0].y + half)
-        if (search.open) show(search, false)
         keyboardOwner.clearFocus()
         openFolderId = null
         menuId = null
@@ -799,9 +787,8 @@ fun IosExactLauncherScreen(
 
     LaunchedEffect(homeSignal) {
         if (homeSignal > 0) {
-            val somethingOpen = search.open || controls.open || drawer.open || notices.open ||
+            val somethingOpen = controls.open || drawer.open || notices.open ||
                 openFolderId != null || menuId != null || libraryPick != null || removing != null || galleryKey != null || editing
-            if (search.open) show(search, false)
             if (controls.open) show(controls, false)
             if (drawer.open) show(drawer, false)
             if (notices.open) show(notices, false)
@@ -834,10 +821,10 @@ fun IosExactLauncherScreen(
     }
 
     DisposableEffect(siri) {
-        siri.launch = { app ->
-            // Without an icon on this page to grow from, the app comes out of the drop.
-            lastTouch[0] = Offset(rootSize.width / 2f, rootSize.width * 0.17f)
-            launch(app)
+        siri.launch = { app, from ->
+            // Without an icon to grow from, the app comes out of the drop.
+            lastTouch[0] = from ?: Offset(rootSize.width / 2f, rootSize.width * 0.17f)
+            launch(app, underFinger = from != null)
         }
         onDispose { siri.launch = null }
     }
@@ -851,7 +838,6 @@ fun IosExactLauncherScreen(
             notices.open -> show(notices, false)
             menuId != null -> menuId = null
             openFolderId != null -> openFolderId = null
-            search.open -> show(search, false)
             controls.open -> show(controls, false)
             drawer.open -> show(drawer, false)
             editing -> editing = false
@@ -880,11 +866,14 @@ fun IosExactLauncherScreen(
                     // A live widget may scroll, so pulls that begin on one belong to it.
                     if (galleryKey != null || removing != null || libraryPick != null || (!top && !editing && (entryAt(down.position)?.let { id ->
                             (layout?.home?.firstOrNull { it.id == id } as? Entry.Widget)?.widgetId ?: 0
-                        } ?: 0) > 0 && !search.open && !controls.open && !drawer.open && !notices.open)
+                        } ?: 0) > 0 && !controls.open && !drawer.open && !notices.open)
                     ) return@awaitEachGesture
-                    // Touching anything else folds an open island away.
-                    if (island.value && down.position.y > 230.dp.toPx()) island.value = false
-                    if (editing || controls.open || search.open || notices.open || openFolderId != null || menuId != null ||
+                    // Touching anything else folds an open island away. What happens on it is its own business.
+                    if (island.value) {
+                        if (IslandRoom.bounds.contains(down.position)) return@awaitEachGesture
+                        island.value = false
+                    }
+                    if (editing || controls.open || notices.open || openFolderId != null || menuId != null ||
                         ((drawer.open || pagerState.currentPage == latestLibraryPage) && !top)
                     ) return@awaitEachGesture
 
@@ -894,11 +883,42 @@ fun IosExactLauncherScreen(
                         top -> Pull.Notifications
                         else -> Pull.Search
                     }
-                    val panel = when (pull) {
-                        Pull.Controls -> controls
-                        Pull.Notifications -> notices
-                        Pull.Search -> search
+                    if (pull == Pull.Search) {
+                        // As on iOS 27, the icons come down a little with the finger, and Search or Ask opens in the island.
+                        val speeds = VelocityTracker()
+                        var start = Float.NaN
+                        while (true) {
+                            val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                            val moved = change.position - down.position
+                            if (start.isNaN()) {
+                                // A long press or a sideways swipe owns this touch instead.
+                                if (!change.pressed || editing || menuId != null || moved.y < -viewConfiguration.touchSlop ||
+                                    (abs(moved.x) > viewConfiguration.touchSlop && abs(moved.x) > moved.y)
+                                ) return@awaitEachGesture
+                                if (moved.y <= viewConfiguration.touchSlop) continue
+                                start = change.position.y
+                            }
+                            val taken = !change.pressed && change.isConsumed
+                            speeds.addPosition(change.uptimeMillis, change.position)
+                            change.consume()
+                            val pulled = (change.position.y - start).coerceAtLeast(0f)
+                            // If Android takes the touch away in the middle of a pull, the pull still counts.
+                            val opens = pulled > 96.dp.toPx() ||
+                                (!change.pressed && pulled > 10.dp.toPx() && (taken || speeds.calculateVelocity().y > 420.dp.toPx()))
+                            if (opens) siri.begin(typed = true)
+                            if (opens || !change.pressed) {
+                                scope.launch { dip.animateTo(0f, iosFloat(0.44f, 0.84f)) }
+                                if (change.pressed) do {
+                                    val rest = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id }
+                                    rest?.consume()
+                                } while (rest?.pressed == true)
+                                break
+                            }
+                            scope.launch { dip.snapTo(rubber(pulled, 130.dp.toPx())) }
+                        }
+                        return@awaitEachGesture
                     }
+                    val panel = if (pull == Pull.Controls) controls else notices
                     // The notification cover stays under the finger; the others arrive over a shorter pull.
                     val travel = if (pull == Pull.Notifications) size.height.toFloat() else pullTravel
                     val tracker = VelocityTracker()
@@ -931,14 +951,13 @@ fun IosExactLauncherScreen(
                             // Catches a panel that is still closing, instead of jumping back to the start.
                             base = panel.progress.value
                             if (top) systemBarUp = true
-                            if (pull != Pull.Search) keyboardOwner.clearFocus()
+                            keyboardOwner.clearFocus()
                         }
                         val cancelled = !change.pressed && change.isConsumed
                         tracker.addPosition(change.uptimeMillis, change.position)
                         change.consume()
                         val reached = (base + (change.position.y - from) / travel).coerceAtLeast(0f)
-                        // Past the end the panel still gives a little, like stretched rubber.
-                        val shown = if (reached <= 1f || pull != Pull.Search) reached.coerceAtMost(1f) else 1f + 0.12f * (1f - exp(1f - reached))
+                        val shown = reached.coerceAtMost(1f)
                         if (change.pressed) {
                             scope.launch {
                                 panel.progress.snapTo(shown)
@@ -964,8 +983,10 @@ fun IosExactLauncherScreen(
                 val edge = 28.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    if (siri.shown || search.open || controls.open || drawer.open || notices.open || openFolderId != null || menuId != null ||
-                        galleryKey != null || pagerState.currentPage == latestLibraryPage
+                    if (siri.shown || controls.open || drawer.open || notices.open || openFolderId != null || menuId != null ||
+                        galleryKey != null || pagerState.currentPage == latestLibraryPage ||
+                        // Holding the island opens the island, not the editing of icons.
+                        (LauncherState.prefs.showIsland && IslandRoom.bounds.contains(down.position))
                     ) return@awaitEachGesture
 
                     val pressedId = entryAt(down.position)
@@ -1068,6 +1089,7 @@ fun IosExactLauncherScreen(
                     val scale = (1f - Motion.SINK * sunk()) * (1f + 0.55f * scattered())
                     scaleX = scale
                     scaleY = scale
+                    translationY = dip.value
                     alpha = (1f - 1.7f * scattered()).coerceIn(0f, 1f)
                 }
             ) {
@@ -1200,9 +1222,7 @@ fun IosExactLauncherScreen(
                         pager = pagerState,
                         count = libraryPage + 1,
                         editing = editing,
-                        away = { search.progress.value },
-                        onPlaced = { searchPill = it },
-                        onSearch = { if (!editing) show(search, true) }
+                        onSearch = { if (!editing) siri.begin(typed = true) }
                     )
                     val dockModifier = Modifier
                         .fillMaxWidth()
@@ -1486,17 +1506,6 @@ fun IosExactLauncherScreen(
                         layout?.let { commit(it.takeAway(app.key)) }
                     },
                     onCancel = { removing = null }
-                )
-            }
-        }
-
-        if (search.showing) {
-            // Over a Home Screen already out of focus a lens would only smear the icons, so this glass is flat.
-            CompositionLocalProvider(LocalGlassModule provides true) {
-                SearchOverlay(
-                    installedApps, topInset, active = search.open, progress = { search.progress.value },
-                    from = { searchPill?.takeIf { it.isAttached }?.boundsInRoot() },
-                    onLaunch = { launch(it) }, onClose = { show(search, false) }
                 )
             }
         }
@@ -2018,146 +2027,10 @@ private fun FolderOverlay(
     }
 }
 
-/**
- * Spotlight. The field grows out of the Search pill, whose place [from] tells, and rises with the keyboard,
- * while the suggestions appear on one card of glass. Go opens the first result.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SearchOverlay(
-    apps: List<InstalledApp>,
-    topInset: Dp,
-    active: Boolean,
-    progress: () -> Float,
-    from: () -> Rect?,
-    onLaunch: (InstalledApp) -> Unit,
-    onClose: () -> Unit
-) {
-    val context = LocalContext.current
-    var query by remember { mutableStateOf("") }
-    var more by remember { mutableStateOf(true) }
-    val focus = remember { FocusRequester() }
-    val recent = LauncherState.recent
-    val wanted = query.trim()
-    val matches = remember(apps, wanted, recent, more) {
-        // Like Spotlight: a few likely apps until something is typed.
-        if (wanted.isEmpty()) {
-            return@remember LauncherState.suggested(homeApps(apps, LauncherState.prefs.showCopies), (if (more) 2 else 1) * COLUMNS)
-        }
-        apps.filter { it.label.contains(wanted, ignoreCase = true) }
-            // Personal apps before the work copies of the same name.
-            .sortedWith(compareBy({ !it.label.startsWith(wanted, ignoreCase = true) }, { it.user != null }))
-    }
-    fun searchWeb() {
-        onClose()
-        context.open(Intent(Intent.ACTION_WEB_SEARCH).putExtra(SearchManager.QUERY, wanted))
-    }
-    val focusManager = LocalFocusManager.current
-    LaunchedEffect(active) { if (active) focus.requestFocus() else focusManager.clearFocus() }
-    // One swipe back leaves Search, rather than one for the keyboard and another for the rest.
-    val keyboard = WindowInsets.isImeVisible
-    var typed by remember { mutableStateOf(false) }
-    LaunchedEffect(keyboard) {
-        if (keyboard) typed = true else if (typed && active && query.isBlank()) onClose()
-    }
-    val dim = if (LauncherState.backdrop == null) 0.5f else Ios.panelDim * 0.8f
-    val seat = remember { arrayOfNulls<LayoutCoordinates>(1) }
-    val start = remember { from() }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .drawBehind { drawRect(Color.Black.copy(alpha = dim * progress().coerceIn(0f, 1f))) }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClose
-            )
-            .navigationBarsPadding()
-            .imePadding()
-            .padding(start = pt(12f), end = pt(12f), top = topInset + 10.dp, bottom = pt(9f))
-    ) {
-        Column(
-            Modifier.weight(1f).padding(horizontal = pt(4f)).graphicsLayer {
-                // Follows once Home is out of focus, drifting up the last few points.
-                val p = ((progress() - 0.3f) / 0.7f).coerceIn(0f, 1f)
-                alpha = p
-                translationY = (1f - p) * 14.dp.toPx()
-            }
-        ) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = pt(4f), vertical = pt(10f)), horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                val style = FontWeight.SemiBold
-                Text(if (wanted.isEmpty()) "Siri Suggestions" else "Apps", color = Color.White, fontSize = ptText(15f), fontWeight = style)
-                if (wanted.isEmpty()) {
-                    Text(
-                        if (more) "Show Less" else "Show More", color = Color.White.copy(alpha = 0.85f), fontSize = ptText(15f), fontWeight = style,
-                        modifier = Modifier.clickable { more = !more }
-                    )
-                }
-            }
-            if (matches.isNotEmpty()) {
-                GlassCard(28, Modifier.fillMaxWidth().weight(1f, fill = false).animateContentSize(iosSpring(0.36f, 0.95f)), gel = false) {
-                    Bouncy(Modifier.clipToBounds()) { LazyVerticalGrid(
-                        columns = GridCells.Fixed(COLUMNS),
-                        verticalArrangement = Arrangement.spacedBy(pt(14f)),
-                        contentPadding = PaddingValues(top = pt(15f), bottom = pt(13f), start = pt(3f), end = pt(3f)),
-                        flingBehavior = iosFling()
-                    ) {
-                        items(matches, key = { it.key }) { app ->
-                            Box(contentAlignment = Alignment.Center) {
-                                AppIcon(app, true) { onLaunch(app) }
-                            }
-                        }
-                    } }
-                }
-            }
-            if (wanted.isNotEmpty()) {
-                Spacer(Modifier.height(pt(10f)))
-                GlassCard(22, Modifier.fillMaxWidth(), gel = false) {
-                    MenuRow("Search the web for “$wanted”", Icons.Rounded.Search) { searchWeb() }
-                }
-            }
-        }
-        Spacer(Modifier.height(pt(9f)))
-        Box(
-            Modifier.onGloballyPositioned { seat[0] = it }.graphicsLayer {
-                val p = progress()
-                val here = seat[0]?.takeIf { it.isAttached }?.boundsInRoot()
-                if (here != null && start != null && here.width > 0f && start.width > 0f) {
-                    val left = 1f - p
-                    scaleX = 1f - left * (1f - start.width / here.width)
-                    scaleY = 1f - left * (1f - start.height / here.height)
-                    translationX = (start.center.x - here.center.x) * left
-                    translationY = (start.center.y - here.center.y) * left
-                }
-                alpha = (p * 5f).coerceIn(0f, 1f)
-            }
-        ) {
-            SearchField(
-                query = query,
-                hint = "Search",
-                onChange = { query = it },
-                onGo = { matches.firstOrNull()?.let(onLaunch) ?: searchWeb() },
-                modifier = Modifier.focusRequester(focus),
-                onTalk = if (LauncherState.prefs.siriButton) {
-                    {
-                        onClose()
-                        context.openSiri()
-                    }
-                } else {
-                    null
-                }
-            )
-        }
-    }
-}
-
 @Composable
 internal fun SearchField(
     query: String, hint: String, onChange: (String) -> Unit, onGo: () -> Unit, modifier: Modifier = Modifier,
-    centred: Boolean = false, onTalk: (() -> Unit)? = null
+    centred: Boolean = false
 ) {
     // In the App Library the name rests in the middle and slides aside to make room for typing.
     var focused by remember { mutableStateOf(false) }
@@ -2186,13 +2059,7 @@ internal fun SearchField(
                         Spacer(Modifier.width(7.dp))
                         if (query.isEmpty()) Text(hint, color = ink, fontSize = if (centred) 19.sp else 17.sp, maxLines = 1)
                     }
-                    Box(Modifier.padding(start = 28.dp, end = if (onTalk != null) 30.dp else 0.dp).fillMaxWidth()) { field() }
-                    if (onTalk != null) {
-                        Icon(
-                            Icons.Rounded.Mic, "Speak", Modifier.align(Alignment.CenterEnd).size(22.dp).clip(CircleShape).clickable(onClick = onTalk),
-                            Color.White.copy(alpha = 0.9f)
-                        )
-                    }
+                    Box(Modifier.padding(start = 28.dp).fillMaxWidth()) { field() }
                 }
             }
         )
@@ -2404,7 +2271,7 @@ private fun AppIcon(app: InstalledApp, showLabel: Boolean, onHold: (() -> Unit)?
 /** iOS shows a Search pill at rest and page dots while the pages move. Sliding along it flicks through pages. */
 @Composable
 private fun PageIndicator(
-    pager: PagerState, count: Int, editing: Boolean, away: () -> Float, onPlaced: (LayoutCoordinates) -> Unit, onSearch: () -> Unit
+    pager: PagerState, count: Int, editing: Boolean, onSearch: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
@@ -2433,8 +2300,7 @@ private fun PageIndicator(
                 ) { SiriOrb(21.dp) }
             }
         }
-        // While Search is open the pill has become its field.
-        GlassCard(15, Modifier.onGloballyPositioned(onPlaced).graphicsLayer { alpha = (1f - 6f * away()).coerceIn(0f, 1f) }) {
+        GlassCard(15) {
             Row(
                 modifier = Modifier
                     .pointerInput(Unit) {

@@ -1,5 +1,7 @@
 # Build a working Siri island on Android
 
+*Written before any footage of iOS 27 was at hand. `IOS_27_FROM_VIDEO.md` now has the card, the thinking sign and the field, measured.*
+
 A normal sideloaded app can build a real version of this: the drop, live listening, spoken answers and most everyday commands. **The best base is one see-through screen (an activity), not an overlay**, because Android 17 ties sound and volume to something visible, and microphone access is only certain there. Three limits remain. WhatsApp messages end with your tap on Send, Wi-Fi and Bluetooth only open their Settings page, and we found no documented way to submit a question to ChatGPT, Gemini or ordinary Claude chat. For the look, the drop's settled size has been measured by a third party, its springs are that person's tuning, and **no source gives the answer card's width, corners or timing**. By Android's rules SKUI also qualifies as the phone's digital assistant, which would put it on the side button in Gemini's place. Nothing here was tested on your S24+, and the last section lists what only the phone can settle.
 
 | Label | Meaning |

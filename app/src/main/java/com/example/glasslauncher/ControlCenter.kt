@@ -845,7 +845,7 @@ private fun Tile(
 private fun tintOf(id: String): Color = when (id) {
     "torch" -> Color(0xFF5E5CE6)
     "focus" -> Color(0xFF5E5CE6)
-    "airplane" -> Color(0xFFFF9F0A)
+    "airplane" -> Color(0xFFFF9230)
     "data" -> Color(0xFF30D158)
     "saver" -> Color(0xFFFFCC00)
     "rotation", "ringer" -> Color(0xFFFF453A)
@@ -1152,7 +1152,11 @@ private fun rememberControls(visible: Boolean, onClose: () -> Unit): Controls {
         },
         act = { id ->
             when (id) {
-                "torch" -> torch.toggle()
+                // As on iOS 27, its panel opens in the island as the light goes on.
+                "torch" -> {
+                    IslandTorch.wanted = !torch.on && Front.any && LauncherState.prefs.showIsland
+                    torch.toggle()
+                }
                 "rotation" -> changeSystem {
                     Settings.System.putInt(
                         context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, if (rotationLocked) 1 else 0
@@ -1175,7 +1179,8 @@ private fun rememberControls(visible: Boolean, onClose: () -> Unit): Controls {
                 "skui" -> context.openSkuiSettings()
                 // As on iOS 27, a timer is set in the island, not in the clock app.
                 "timer" -> if (IslandTimer.fits()) {
-                    onClose()
+                    // On the Home Screen the island stands over Control Center, which stays as it is.
+                    if (!Front.any) onClose()
                     IslandTimer.open()
                 } else {
                     context.openControl(id)

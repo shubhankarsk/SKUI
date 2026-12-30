@@ -63,7 +63,6 @@ object Motion {
     fun page() = iosSpring<Float>(0.314f, 1f)
     fun arrive() = iosFloat(0.4f, 1f, speed())
     fun leave() = iosFloat(0.34f, 1f, speed())
-    fun search(open: Boolean) = iosFloat(if (open) 0.32f else 0.28f, 1f, speed())
     /** A pulled panel springing back up to its place under the released finger. */
     fun recoil() = iosFloat(0.42f, 0.86f, speed())
     /** Icons closing in after an unlock, and how much too large they start. */

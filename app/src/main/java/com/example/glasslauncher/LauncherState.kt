@@ -62,8 +62,10 @@ data class LauncherPreferencesState(
     val siriHush: Boolean = true,
     /** A pull down that starts on the island opens Search or Ask. */
     val siriPull: Boolean = true,
-    /** Shows on the card what was asked. */
-    val siriRequest: Boolean = true,
+    /** Writes down what Siri hears, and what was asked on the card. iOS leaves this off. */
+    val siriCaptions: Boolean = false,
+    /** Eight suggested apps under Search or Ask instead of four. */
+    val searchMore: Boolean = false,
     /** Whether Siri may use the internet for weather, exchange rates and general knowledge. */
     val siriWeb: Boolean = true,
     /** Where the weather is asked about when no place is named. */
@@ -118,7 +120,8 @@ class LauncherPrefsStore(context: Context) {
             siriSpeaks = prefs.getBoolean("siri_speaks", d.siriSpeaks),
             siriHush = prefs.getBoolean("siri_hush", d.siriHush),
             siriPull = prefs.getBoolean("siri_pull", d.siriPull),
-            siriRequest = prefs.getBoolean("siri_request", d.siriRequest),
+            siriCaptions = prefs.getBoolean("siri_captions", d.siriCaptions),
+            searchMore = prefs.getBoolean("search_more", d.searchMore),
             siriWeb = prefs.getBoolean("siri_web", d.siriWeb),
             siriCity = prefs.getString("siri_city", null) ?: d.siriCity,
             siriTakesOver = prefs.getBoolean("siri_takes_over", d.siriTakesOver),
@@ -165,7 +168,8 @@ class LauncherPrefsStore(context: Context) {
             .putBoolean("siri_speaks", state.siriSpeaks)
             .putBoolean("siri_hush", state.siriHush)
             .putBoolean("siri_pull", state.siriPull)
-            .putBoolean("siri_request", state.siriRequest)
+            .putBoolean("siri_captions", state.siriCaptions)
+            .putBoolean("search_more", state.searchMore)
             .putBoolean("siri_web", state.siriWeb)
             .putString("siri_city", state.siriCity)
             .putBoolean("siri_takes_over", state.siriTakesOver)

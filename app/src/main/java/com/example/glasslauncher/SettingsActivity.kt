@@ -127,6 +127,11 @@ class SettingsActivity : ComponentActivity() {
         ActivityResultContracts.GetContent()
     ) { uri: Uri? -> if (uri != null) LauncherState.importWallpaper(this, uri) }
 
+    private val nearbyRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) { given ->
+        // Android stops asking after two refusals, and then only its own page can change it.
+        if (!given && !shouldShowRequestPermissionRationale(Earbuds.PERMISSION)) openAppInfo()
+    }
+
     private val roleRequest = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { }
@@ -137,6 +142,7 @@ class SettingsActivity : ComponentActivity() {
         LauncherState.init(this)
         setContent {
             SettingsScreen(
+                onNearby = { nearbyRequest.launch(Earbuds.PERMISSION) },
                 onPickWallpaper = { wallpaperPicker.launch("image/*") },
                 onSetDefault = { requestHomeRole() },
                 onReplay = {
@@ -165,7 +171,7 @@ class SettingsActivity : ComponentActivity() {
 }
 
 /** What Android currently allows SKUI to do. */
-private data class Access(val home: Boolean = false, val notices: Boolean = false, val overlay: Boolean = false, val edge: Boolean = false)
+private data class Access(val home: Boolean = false, val notices: Boolean = false, val overlay: Boolean = false, val edge: Boolean = false, val nearby: Boolean = false)
 
 fun Context.isDefaultHome(): Boolean = packageManager.resolveActivity(
     Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY
@@ -183,7 +189,7 @@ private class Palette(dark: Boolean) {
 }
 
 @Composable
-private fun SettingsScreen(onPickWallpaper: () -> Unit, onSetDefault: () -> Unit, onReplay: () -> Unit) {
+private fun SettingsScreen(onNearby: () -> Unit, onPickWallpaper: () -> Unit, onSetDefault: () -> Unit, onReplay: () -> Unit) {
     val colors = Palette(isSystemInDarkTheme())
     val prefs = LauncherState.prefs
     var page by remember { mutableStateOf(SettingsPage.Root) }
@@ -197,7 +203,7 @@ private fun SettingsScreen(onPickWallpaper: () -> Unit, onSetDefault: () -> Unit
     // Permissions change on Android's own screens, so their state is read again while this page shows.
     val access by produceState(Access(), page) {
         while (true) {
-            value = Access(context.isDefaultHome(), PhoneFeed.connected, Settings.canDrawOverlays(context), EdgeService.running != null)
+            value = Access(context.isDefaultHome(), PhoneFeed.connected, Settings.canDrawOverlays(context), EdgeService.running != null, Earbuds.allowed(context))
             delay(700L)
         }
     }
@@ -482,6 +488,14 @@ private fun SettingsScreen(onPickWallpaper: () -> Unit, onSetDefault: () -> Unit
                             LauncherState.update(prefs.copy(islandEverywhere = it))
                         }
                     }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        Group(colors) { ChoiceRow(colors, "Show Earbud Battery", access.nearby) { if (!access.nearby) onNearby() } }
+                        Footer(
+                            colors,
+                            "When earbuds connect, the island shows their name and, with this on, how full they are. Android asks for " +
+                                "Nearby Devices, the only way it tells an app. Not all earbuds report a charge."
+                        )
+                    }
                     Footer(
                         colors,
                         "The island shows Siri, calls, timers, directions, music, downloads, the flashlight, recording, charging, " +
@@ -569,9 +583,9 @@ private fun SettingsScreen(onPickWallpaper: () -> Unit, onSetDefault: () -> Unit
                             SwitchRow(colors, "Quiet on Silent and Vibrate", prefs.siriHush) { LauncherState.update(prefs.copy(siriHush = it)) }
                         }
                         Line(colors)
-                        SwitchRow(colors, "Show What I Asked", prefs.siriRequest) { LauncherState.update(prefs.copy(siriRequest = it)) }
+                        SwitchRow(colors, "Always Show Request", prefs.siriCaptions) { LauncherState.update(prefs.copy(siriCaptions = it)) }
                     }
-                    Footer(colors, "Typed requests are always answered without a voice.")
+                    Footer(colors, "Typed requests are always answered without a voice. Always Show Request writes down what Siri hears, which helps when it hears wrongly. Pull the card down for the whole conversation.")
                     Group(colors) {
                         SwitchRow(colors, "Answers from the Web", prefs.siriWeb) { LauncherState.update(prefs.copy(siriWeb = it)) }
                         if (prefs.siriWeb) {

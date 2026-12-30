@@ -29,8 +29,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.AndroidUiDispatcher
@@ -127,9 +129,14 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
         private set
     var reply by mutableStateOf<SiriReply?>(null)
         private set
-    /** Whether the field for typing is open. */
+    /** Whether something is to be typed: into the field on the body, or into the one under the conversation. */
     var typing by mutableStateOf(false)
         private set
+    /** Whether the card has been pulled open into the whole conversation. */
+    var full by mutableStateOf(false)
+        private set
+    /** What was asked and said since Siri came up. */
+    val turns = mutableStateListOf<Turn>()
     var loud by mutableFloatStateOf(0f)
         private set
     var speaking by mutableStateOf(false)
@@ -141,7 +148,7 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
     var covering by mutableStateOf(false)
 
     /** Starts an app the way the screen around Siri does, or plainly when nothing is set. */
-    var launch: ((InstalledApp) -> Unit)? = null
+    var launch: ((InstalledApp, Offset?) -> Unit)? = null
 
     private val scope = CoroutineScope(SupervisorJob() + AndroidUiDispatcher.Main)
     private var work: Job? = null
@@ -171,6 +178,8 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
         asked = ""
         words = ""
         stalled = false
+        turns.clear()
+        full = false
         shown = true
         typing = typed
         byHand = typed
@@ -186,6 +195,8 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
         loud = 0f
         words = ""
         byHand = false
+        typing = false
+        full = false
         phase = SiriPhase.Listening
         work = scope.launch {
             if (!allowed(Manifest.permission.RECORD_AUDIO)) {
@@ -200,14 +211,24 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
         }
     }
 
-    /** Opens the field for typing, as pulling the card down does. */
+    /** Opens the field for typing. Once something has been said, that is the one under the conversation. */
     fun type() {
         leave?.cancel()
         ear.stop()
         voice.hush()
         speaking = false
+        full = turns.isNotEmpty()
         typing = true
         phase = SiriPhase.Answer
+    }
+
+    /** Pulling the card down opens the whole conversation, and folding it goes back to the card. */
+    fun unfold() = type()
+
+    fun fold() {
+        if (reply == null) return end()
+        full = false
+        typing = false
     }
 
     /** A tap on the drop: ends the request, or cuts an answer short to hear the next one. */
@@ -242,6 +263,8 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
         covering = false
         reply = null
         typing = false
+        full = false
+        turns.clear()
         words = ""
         // A launcher runs all day, so it does not keep a voice loaded for the next time.
         voice.end()
@@ -290,6 +313,9 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
         words = ""
         loud = 0f
         stalled = false
+        // The field has done its work. Under the conversation it stays for the next line.
+        if (!full) typing = false
+        turns.add(Turn(asked))
         phase = SiriPhase.Thinking
         work = scope.launch {
             val since = System.currentTimeMillis()
@@ -315,14 +341,15 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
     private fun show(next: SiriReply) {
         reply = next
         slot = next.slot
+        turns.lastOrNull()?.reply = next
         phase = SiriPhase.Answer
         fun onward() {
             speaking = false
             when {
                 phase != SiriPhase.Answer || reply !== next -> Unit
                 next.slot != null && !byHand -> again()
-                next.slot != null -> typing = true
-                next.stay > 0L -> {
+                next.slot != null -> type()
+                next.stay > 0L && !full -> {
                     leave?.cancel()
                     leave = scope.launch {
                         delay(next.stay)
@@ -348,6 +375,8 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
         stalled = false
         words = ""
         loud = 0f
+        typing = false
+        full = false
         phase = SiriPhase.Listening
         ear.start(names())
     }
@@ -404,10 +433,11 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
         }
     }
 
-    fun start(app: InstalledApp) {
+    /** Opens [app], which grows out of [from] when its icon was seen there. */
+    fun start(app: InstalledApp, from: Offset? = null) {
         val show = launch
         end()
-        if (show != null) show(app) else activity.startApp(app)
+        if (show != null) show(app, from) else activity.startApp(app)
     }
 
     fun search(text: String) = open(Intent(Intent.ACTION_WEB_SEARCH).putExtra(SearchManager.QUERY, text))

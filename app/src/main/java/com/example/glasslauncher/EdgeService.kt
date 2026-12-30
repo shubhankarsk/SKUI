@@ -587,9 +587,11 @@ class EdgeService : AccessibilityService() {
             // The window is only large while the island is, so it never blocks touches to the app below.
             snapshotFlow { islandOpen.value to islandCount.intValue }.collectLatest { (open, count) ->
                 // Shrinks only after the island has, and never cuts off the bubble beside it.
-                if (!open) delay(if (count == 2) 40L else 520L)
-                params.width = ((if (open) 404 else if (count == 2) 304 else 250) * density).toInt()
-                params.height = if (open) (330 * density).toInt() else barHeight() + (6 * density).toInt()
+                val card = count == 3
+                if (!open && !card) delay(if (count == 2) 40L else 620L)
+                // Empty, but with something to swipe back into it, it takes no more room than itself.
+                params.width = ((if (open || card) 404 else if (count == 4) 132 else 250) * density).toInt()
+                params.height = if (open) (330 * density).toInt() else if (card) (112 * density).toInt() else barHeight() + (6 * density).toInt()
                 runCatching { windows.updateViewLayout(frame, params) }
             }
         }

@@ -5,6 +5,8 @@ import android.media.AudioManager
 import android.media.MediaRouter2
 import android.os.Build
 import android.os.SystemClock
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -27,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Airplay
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material3.Icon
@@ -46,13 +49,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -96,30 +103,38 @@ fun Haze(media: Media?, modifier: Modifier = Modifier) {
     }
 }
 
-/** Bars that dance while music plays and rest when it stops. */
+/** How tall bar [index] of the six stands [seconds] into a song, from 0 to 1. The outer ones stay lower. */
+fun barHeight(index: Int, seconds: Float): Float {
+    val outer = abs(index - 2.5f) / 2.5f
+    val slow = sin(2.0 * PI * (seconds * (0.9 + 0.23 * (index * 5 % 6)) + index * 0.37)).toFloat()
+    val quick = sin(2.0 * PI * (seconds * (2.1 + 0.31 * (index * 7 % 6)) + index * 0.61)).toFloat()
+    return ((0.62f + 0.24f * slow + 0.2f * quick) * (1f - 0.38f * outer * outer)).coerceIn(0.16f, 1f)
+}
+
+/** The six fine bars iOS shows while something plays. They sink to dots when it stops. */
 @Composable
 fun SoundBars(playing: Boolean, color: Color, modifier: Modifier) {
-    // A few steps a second is enough, and lets the screen rest in between.
-    var beat by remember { mutableFloatStateOf(0f) }
+    var seconds by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(playing) {
+        var last = 0L
         while (playing) {
-            delay(70L)
-            // Waits here while the screen is off or another app is in front.
-            withFrameNanos { }
-            beat = (beat + 0.05f) % 1f
+            // Thirty times a second looks smooth at this size. It waits here while nobody can see it.
+            delay(24L)
+            withFrameNanos { now ->
+                if (last != 0L) seconds = (seconds + ((now - last) / 1e9f).coerceAtMost(0.1f)) % 600f
+                last = now
+            }
         }
     }
+    val awake = animateFloatAsState(if (playing) 1f else 0f, tween(260), label = "bars")
     Canvas(modifier) {
-        val count = 5
-        val wide = size.width / (count * 2 - 1)
+        val count = 6
+        // As wide as the gaps between them, and a little more.
+        val wide = size.width / (count + (count - 1) * 0.86f)
         repeat(count) { index ->
-            val turn = 2.0 * PI * (beat * (index % 3 + 1) + index * 0.23)
-            val tall = if (!playing) wide * 1.2f else size.height * (0.55f + 0.4f * sin(turn).toFloat())
+            val tall = wide * 1.1f + (size.height * barHeight(index, seconds) - wide * 1.1f).coerceAtLeast(0f) * awake.value
             drawRoundRect(
-                color,
-                topLeft = Offset(index * wide * 2f, (size.height - tall) / 2f),
-                size = Size(wide, tall),
-                cornerRadius = CornerRadius(wide / 2f)
+                color, Offset(index * wide * 1.86f, (size.height - tall) / 2f), Size(wide, tall), CornerRadius(wide / 2f)
             )
         }
     }
@@ -127,7 +142,7 @@ fun SoundBars(playing: Boolean, color: Color, modifier: Modifier) {
 
 /** Where the song is, which follows the real player and can be dragged. */
 @Composable
-fun Scrubber(media: Media, active: Boolean = true) {
+fun Scrubber(media: Media, active: Boolean = true, inline: Boolean = false) {
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     var held by remember { mutableStateOf<Float?>(null) }
     val latest by rememberUpdatedState(media)
@@ -142,10 +157,10 @@ fun Scrubber(media: Media, active: Boolean = true) {
     val place = media.positionAt(now)
     val part = held ?: if (media.length > 0L) place / media.length.toFloat() else 0f
     val seconds = if (held != null) (part * media.length).toLong() else place
-    Column {
+    val swell = animateFloatAsState(if (held != null) 11f else if (inline) 6.7f else 6f, iosFloat(0.28f, 0.8f), label = "line")
+    val line = @Composable { room: Modifier ->
         Canvas(
-            Modifier
-                .fillMaxWidth()
+            room
                 .height(24.dp)
                 .semantics { contentDescription = "Song position" }
                 .pointerInput(media.canSeek) {
@@ -170,12 +185,29 @@ fun Scrubber(media: Media, active: Boolean = true) {
                     }
                 }
         ) {
-            val tall = (if (held != null) 11.dp else 6.dp).toPx()
+            val tall = swell.value.dp.toPx()
             val top = (size.height - tall) / 2f
             val round = CornerRadius(tall / 2f)
-            drawRoundRect(Color.White.copy(alpha = 0.28f), Offset(0f, top), Size(size.width, tall), round)
-            drawRoundRect(Color.White, Offset(0f, top), Size(maxOf(tall, size.width * part.coerceIn(0f, 1f)), tall), round)
+            // In the island what has played is only a lighter grey, until a finger takes hold of it.
+            val ink = if (inline && held == null) 0.66f else 1f
+            drawRoundRect(Color.White.copy(alpha = if (inline) 0.17f else 0.28f), Offset(0f, top), Size(size.width, tall), round)
+            clipPath(Path().apply { addRoundRect(RoundRect(0f, top, size.width, top + tall, round)) }) {
+                drawRect(Color.White.copy(alpha = ink), Offset(0f, top), Size(size.width * part.coerceIn(0f, 1f), tall))
+            }
         }
+    }
+    if (inline) {
+        // As in the island: the times stand at either end of the line.
+        val digits = TextStyle(fontFeatureSettings = "tnum")
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (media.length > 0L) Text(clock(seconds), color = Dim, fontSize = ptText(11.4f), maxLines = 1, style = digits)
+            line(Modifier.weight(1f).padding(horizontal = pt(8f)))
+            if (media.length > 0L) Text("-" + clock(media.length - seconds), color = Dim, fontSize = ptText(11.4f), maxLines = 1, style = digits)
+        }
+        return
+    }
+    Column {
+        line(Modifier.fillMaxWidth())
         if (media.length > 0L) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(clock(seconds), color = Dim, fontSize = 12.sp)
@@ -321,6 +353,17 @@ private fun OutputButton(size: Dp) {
         Modifier.size(size).clip(CircleShape).background(Ios.moduleButton).clickable { context.chooseOutput() },
         contentAlignment = Alignment.Center
     ) { Icon(Icons.Rounded.Speaker, "Choose speaker or earbuds", Modifier.size(size * 0.5f), Color.White) }
+}
+
+/** The same without a button around it, as the open island has it. */
+@Composable
+internal fun OutputSign(size: Dp) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+    val context = LocalContext.current
+    Icon(
+        Icons.Rounded.Airplay, "Choose speaker or earbuds",
+        Modifier.clip(CircleShape).clickable { context.chooseOutput() }.padding(pt(5f)).size(size), Color.White.copy(alpha = 0.6f)
+    )
 }
 
 /** Android's own speaker and earbud picker. */
