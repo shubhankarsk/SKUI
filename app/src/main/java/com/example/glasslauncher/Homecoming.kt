@@ -22,9 +22,6 @@ object Homecoming {
     /** Set by the Home Screen: where the icon of an app is on the page in view, or null when it is not on it. */
     var placeOf: ((ComponentName, UserHandle) -> RectF?)? = null
 
-    /** Whether the window now closing is on its way to an icon, so that nothing else has to fly there. */
-    var aimed = false
-
     /** Answers the question in [intent], if it holds one. Returns whether it did. */
     fun answer(intent: Intent): Boolean {
         val asked = runCatching { intent.getBundleExtra(CONTRACT) }.getOrNull() ?: return false
@@ -37,7 +34,7 @@ object Homecoming {
         val reply = Message.obtain()
         reply.copyFrom(back)
         reply.data = Bundle().apply { putParcelable(PLACE, place) }
-        aimed = runCatching { reply.replyTo.send(reply) }.isSuccess
+        runCatching { reply.replyTo.send(reply) }
         return true
     }
 

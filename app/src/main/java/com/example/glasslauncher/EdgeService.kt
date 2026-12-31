@@ -647,7 +647,13 @@ class EdgeService : AccessibilityService() {
     /** Whether the island is there to come down for an app. */
     val ready: Boolean get() = mouthView != null && islandView?.visibility == View.VISIBLE
 
-    /** Under the island, as large as the screen, never touched, and only there while an app is being left. */
+    /** Whether the way of an app into its icon and out of it can be drawn above the phone's own windows, see [Voyage]. */
+    val stageReady: Boolean get() = mouthView != null && resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+
+    /** Has the window for that ready, and takes it away when nothing is on its way any more. */
+    fun stage(on: Boolean) = openMouth(if (on) 1300L else 34L)
+
+    /** Under the island, as large as the screen, never touched, and only there while an app is being left or is opening. */
     private fun addMouth() {
         val frame = FrameLayout(this)
         val params = params(
@@ -670,6 +676,8 @@ class EdgeService : AccessibilityService() {
                 },
                 onDone = { openMouth(60L) }
             )
+            Voyage.home?.takeIf { it.above }?.let { LandingArt(it) }
+            Voyage.out?.let { OpeningArt(it) }
         }
         frame.visibility = View.GONE
         windows.addView(frame, params)
@@ -1032,7 +1040,8 @@ class EdgeService : AccessibilityService() {
         panelOpen = open
         passTouches(!open)
         scope.launch {
-            progress.animateTo(if (open) 1f else 0f, if (open) Motion.arrive() else Motion.leave(), velocity)
+            val quick = panel == EdgePanel.Controls
+            progress.animateTo(if (open) 1f else 0f, if (open) (if (quick) Motion.appear() else Motion.arrive()) else if (quick) Motion.vanish() else Motion.leave(), velocity)
             if (!panelOpen) hide()
         }
         scope.launch { tug.animateTo(0f, Motion.recoil()) }

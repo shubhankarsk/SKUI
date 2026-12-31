@@ -196,7 +196,7 @@ class LauncherPrefsStore(context: Context) {
             showIsland = prefs.getBoolean("show_island", d.showIsland),
             iosStatusBar = prefs.getBoolean("ios_status_bar", d.iosStatusBar),
             unlockAnimation = prefs.getBoolean("unlock_animation", d.unlockAnimation),
-            animationSpeed = prefs.getFloat("animation_speed", d.animationSpeed),
+            animationSpeed = pace(d.animationSpeed),
             lockScreen = prefs.getBoolean("lock_screen", d.lockScreen),
             lockPreviews = prefs.getBoolean("lock_previews", d.lockPreviews),
             // Under new names, so that both start out the iOS way after this update.
@@ -418,14 +418,19 @@ class LauncherPrefsStore(context: Context) {
         return worked && runCatching { load() }.isSuccess
     }
 
+    /**
+     * How fast everything moves. Since 0.25 every spring is as fast as the one measured on iPadOS 27, so what was chosen to
+     * make up for the older ones starts out at 1 again, once. After that it is whatever Settings says.
+     */
+    private fun pace(usual: Float): Float {
+        if (prefs.getBoolean("measured_pace", false)) return prefs.getFloat("animation_speed", usual)
+        prefs.edit().putBoolean("measured_pace", true).putFloat("animation_speed", usual).apply()
+        return usual
+    }
+
     var layoutJson: String?
         get() = prefs.getString("layout_v1", null)
         set(value) = prefs.edit().putString("layout_v1", value).apply()
-
-    /** Whether Android has ever offered to shrink a closing app into its icon here. */
-    var aimsAtIcons: Boolean
-        get() = prefs.getBoolean("aims_at_icons", false)
-        set(value) = prefs.edit().putBoolean("aims_at_icons", value).apply()
 
     /** The way that last led to the control [id] in Samsung's panel or around it, or -1. */
     fun wayTo(id: String): Int = prefs.getInt("way_$id", -1)

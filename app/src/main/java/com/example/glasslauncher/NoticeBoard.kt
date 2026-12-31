@@ -51,6 +51,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -66,6 +67,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
@@ -75,6 +77,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -88,10 +91,13 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import java.time.ZonedDateTime
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -159,7 +165,13 @@ fun NoticeBoard(
     val audio = remember { context.getSystemService(AudioManager::class.java) }
     val minute = rememberMinute()
     var spread by remember { mutableStateOf(emptySet<String>()) }
-    LaunchedEffect(active) { if (!active) spread = emptySet() }
+    // The pile that is opening or closing. What lies below it hangs on to its lower edge meanwhile, and does not run after it.
+    var moving by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(active) {
+        if (active) return@LaunchedEffect
+        spread = emptySet()
+        moving = null
+    }
     val previews = !locked || LauncherState.prefs.lockPreviews
     val all = PhoneFeed.notices
     val singly = LauncherState.prefs.noticeList
@@ -216,8 +228,13 @@ fun NoticeBoard(
         items(groups, key = { if (singly) it.first().key else it.first().owner }) { group ->
             val name = group.first().owner
             NoticeGroup(
-                group, minute * 60000L, previews, locked, name in spread, Modifier.animateItem(),
-                onSpread = { spread = if (name in spread) spread - name else spread + name },
+                group, minute * 60000L, previews, locked, name in spread,
+                Modifier.animateItem(tween(200), if (moving == null) Motion.pile<IntOffset>() else null, tween(160)),
+                onSpread = {
+                    moving = name
+                    spread = if (name in spread) spread - name else spread + name
+                },
+                onRest = { if (moving == name) moving = null },
                 onOpen = onOpen, onAction = onAction
             )
         }
@@ -338,17 +355,26 @@ private fun RoundButton(label: String, onClick: () -> Unit) {
 @Composable
 private fun NoticeGroup(
     group: List<Notice>, now: Long, previews: Boolean, locked: Boolean, spread: Boolean, modifier: Modifier,
-    onSpread: () -> Unit, onOpen: (Notice) -> Unit, onAction: (() -> Unit) -> Unit
+    onSpread: () -> Unit, onRest: () -> Unit, onOpen: (Notice) -> Unit, onAction: (() -> Unit) -> Unit
 ) {
     val context = LocalContext.current
     val first = group.first()
     val stacked = group.size > 1 && !spread
+    // From a pile (0) to a list (1). As on iPadOS 27 every card slides out from behind the first, all of them on this one spring.
+    val apart = remember { Animatable(if (spread) 1f else 0f) }
+    LaunchedEffect(spread) {
+        apart.animateTo(if (spread) 1f else 0f, Motion.pile())
+        onRest()
+    }
+    val open by remember { derivedStateOf { apart.value > 0.002f } }
+    val piled by remember { derivedStateOf { apart.value < 0.998f } }
     // The card whose Options are open, by its key.
     var asking by remember { mutableStateOf<String?>(null) }
-    Column(modifier.fillMaxWidth().animateContentSize(iosSpring(0.36f, 0.9f))) {
-        if (group.size > 1 && spread) {
+    Column(modifier.fillMaxWidth()) {
+        if (group.size > 1 && (spread || open)) {
             Row(
-                Modifier.fillMaxWidth().padding(start = 6.dp, bottom = 8.dp, top = 6.dp),
+                Modifier.fillMaxWidth().drawer { apart.value }.graphicsLayer { alpha = ((apart.value - 0.1f) * 1.6f).coerceIn(0f, 1f) }
+                    .padding(start = 6.dp, bottom = 8.dp, top = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
@@ -364,30 +390,33 @@ private fun NoticeGroup(
                 RoundButton("Clear ${first.appName}") { PhoneFeed.clear(group) }
             }
         }
-        val shown = if (stacked) listOf(first) else group
+        val shown = if (stacked && !open) listOf(first) else group
         shown.forEachIndexed { index, notice ->
-            key(notice.key) {
-                if (index > 0) Spacer(Modifier.height(pt(Ios.CARD_GAP)))
+            key(notice.key) { Column(Modifier.fillMaxWidth().zIndex(-index.toFloat()).then(if (index == 0) Modifier else Modifier.outOfPile(index, pt(Ios.CARD_GAP), pt(8.6f)) { apart.value })
+                .animateContentSize(iosSpring(0.36f, 0.95f))) {
                 Swipeable(
                     clearable = if (stacked) group.any { it.clearable } else notice.clearable,
                     onOptions = { asking = if (asking == notice.key) null else notice.key },
                     onGone = { if (stacked) PhoneFeed.clear(group) else PhoneFeed.clear(notice) }
                 ) {
                     NoticeCard(
-                        notice, now, previews, count = if (stacked) group.size else 1, actions = !locked && previews,
+                        notice, now, previews, count = if (stacked && index == 0) group.size else 1, actions = !locked && previews,
                         onTap = { if (stacked) onSpread() else onOpen(notice) }, onAction = onAction
                     )
                 }
                 if (asking == notice.key) NoticeOptions(
                     notice, later = (if (stacked) group else listOf(notice)).filter { it.clearable }, onSettings = { onAction { context.openNoticeSettings(notice.packageName) } }
                 ) { asking = null }
-            }
+            } }
         }
-        if (stacked) {
+        if (group.size > 1 && (stacked || piled)) {
             // The rest of the stack peeks out underneath, each card as the lit edge of its glass.
             repeat(minOf(group.size - 1, 2)) { depth ->
                 val corner = pt(Ios.CARD_CORNER)
-                Canvas(Modifier.fillMaxWidth().padding(horizontal = pt(12f + depth * 13f)).height(pt(8.6f))) {
+                Canvas(
+                    Modifier.fillMaxWidth().drawer { 1f - apart.value }.padding(horizontal = pt(12f + depth * 13f)).height(pt(8.6f))
+                        .graphicsLayer { alpha = (1f - apart.value * 5f).coerceIn(0f, 1f) }
+                ) {
                     // The bottom edge of a whole card of the same corners, whose top is hidden.
                     val tall = corner.toPx() * 3f
                     val at = Offset(0f, size.height - tall)
@@ -404,6 +433,33 @@ private fun NoticeGroup(
         }
     }
 }
+
+/** Takes up the part [open] of its height, and shows as much, from the top. */
+private fun Modifier.drawer(open: () -> Float): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    layout(placeable.width, (placeable.height * open().coerceAtLeast(0f)).roundToInt()) { placeable.place(0, 0) }
+}
+
+/**
+ * A card of a pile, the [index]th from the front. With [open] at 0 it lies behind the one in front, narrower, and only its lower edge looks out by [peek]. At 1
+ * it has a place of its own, [gap] below the card before it.
+ */
+private fun Modifier.outOfPile(index: Int, gap: Dp, peek: Dp, open: () -> Float): Modifier = this
+    .layout { measurable, constraints ->
+        val placeable = measurable.measure(constraints)
+        val p = open()
+        val space = gap.toPx()
+        val hidden = peek.toPx() * minOf(index, 2) - placeable.height
+        layout(placeable.width, ((placeable.height + space) * p.coerceAtLeast(0f)).roundToInt()) { placeable.place(0, (hidden + (space - hidden) * p).roundToInt()) }
+    }
+    .graphicsLayer {
+        val p = open()
+        val narrow = 1f - (0.03f + 0.035f * minOf(index, 2)) * (1f - p)
+        scaleX = narrow
+        scaleY = narrow
+        transformOrigin = TransformOrigin(0.5f, 1f)
+        alpha = (p * 5f).coerceIn(0f, 1f)
+    }
 
 /** What iOS offers behind Options. Later means later everywhere: Android itself keeps the notification back and brings it again. */
 @Composable

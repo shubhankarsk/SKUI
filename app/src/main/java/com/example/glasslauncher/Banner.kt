@@ -132,7 +132,7 @@ internal fun BannerStage(
     val one = shown ?: return
     val density = LocalDensity.current
     val room = remember { GlassRoom() }
-    val photo = remember(LauncherState.backdrop, LauncherState.frosted) { GlassPhoto(LauncherState.backdrop, LauncherState.frosted, LauncherState.light, room) }
+    val photo = remember(LauncherState.backdrop, LauncherState.frosted, LauncherState.prefs.wallpaperDim) { GlassPhoto(LauncherState.backdrop, LauncherState.frosted, LauncherState.light, room, dim = LauncherState.prefs.wallpaperDim) }
     Box(Modifier.fillMaxSize()) {
         // Stands for the whole screen, so that the glass knows which part of the wallpaper is behind it.
         Box(

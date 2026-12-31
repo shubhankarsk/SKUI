@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -57,6 +58,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
@@ -124,6 +126,8 @@ fun SiriStage(host: SiriFace, live: GraphicsLayer?, islandTop: Dp) {
     val stretch = remember { Animatable(0f) }
     // A finger resting on the drop.
     val poke = remember { Animatable(0f) }
+    // The light under an answer: bright while it is read out, a glimmer while it is only being read.
+    val beam = remember { Animatable(0f) }
 
     val holds = when {
         host.phase == SiriPhase.Off -> Holds.Nothing
@@ -137,9 +141,9 @@ fun SiriStage(host: SiriFace, live: GraphicsLayer?, islandTop: Dp) {
         Holds.Nothing -> Pose.Gone
         Holds.Talk -> if (screen > 0f) Pose.Full(screen / unit) else null
         Holds.Dots -> Pose.Thinking
-        // Its foot is glass. On an iPhone that is the lower half, but icons bent in it look like scraps, so here it is only the rim.
-        Holds.Field -> if (fieldTall > 0f) Pose.Card(fieldTall / unit, minOf(fieldTall / unit * 0.24f, 26f)) else null
-        Holds.Card -> if (cardTall > 0f) (cardTall / unit).let { Pose.Card(it, minOf(it * 0.4f, 90f), host.phase == SiriPhase.Listening) } else null
+        // Its foot is glass, but only as far up as there are no words on it.
+        Holds.Field -> if (fieldTall > 0f) Pose.Card(fieldTall / unit, minOf(fieldTall / unit * 0.24f, 26f), field = true) else null
+        Holds.Card -> if (cardTall > 0f) (cardTall / unit).let { Pose.Card(it, minOf(it * 0.4f, 46f), host.phase == SiriPhase.Listening) } else null
         Holds.Voice -> Pose.Drop
     }
     LaunchedEffect(pose) {
@@ -161,14 +165,22 @@ fun SiriStage(host: SiriFace, live: GraphicsLayer?, islandTop: Dp) {
         if (host.phase == SiriPhase.Off) lift.animateTo(0f, tween(200))
     }
     // The clock of the light. It stands still, and costs nothing, while an answer is only being read.
-    val alight = host.phase == SiriPhase.Listening
-    LaunchedEffect(alight) {
+    val speaks = host.speaking && holds == Holds.Card
+    val alight = host.phase == SiriPhase.Listening || speaks
+    LaunchedEffect(alight, speaks) {
         swing.rest()
-        while (alight || motion.busy) withFrameNanos {
-            swing.tick(it, host.loud)
+        // Once Siri has said it all the light still has to come down.
+        while (alight || motion.busy || beam.value > 0.42f) withFrameNanos {
+            swing.tick(it, if (speaks) host.voiced() else host.loud)
             frame = it
         }
     }
+    val shines = when {
+        speaks -> 1f
+        holds == Holds.Card && host.phase != SiriPhase.Listening -> 0.4f
+        else -> 0f
+    }
+    LaunchedEffect(shines) { beam.animateTo(shines, tween(if (shines > beam.value) 380 else if (shines > 0f) 600 else 180)) }
     BackHandler { if (host.full && host.reply != null) host.fold() else host.end() }
     LeaveWithKeyboard(holds == Holds.Field && asking.text.isBlank()) { host.end() }
 
@@ -176,7 +188,8 @@ fun SiriStage(host: SiriFace, live: GraphicsLayer?, islandTop: Dp) {
         // Everything else on the screen puts Siri away.
         Box(Modifier.fillMaxSize().pointerInput(host) { detectTapGestures { host.end() } })
 
-        val bright = if (live != null) LauncherState.light else 0.5f
+        // What another app shows is not known. Shaded for a bright one the glass keeps its outline there, and on a dark one that does not show.
+        val bright = if (live != null) LauncherState.light else 1f
         val hasIsland = LauncherState.prefs.showIsland
         Box(
             Modifier.fillMaxSize().drawBehind {
@@ -210,9 +223,9 @@ fun SiriStage(host: SiriFace, live: GraphicsLayer?, islandTop: Dp) {
                     middle = middle, reach = reach, corner = motion.corner.value * u, neck = (30f - 29f * grown) * out * u, spread = spread, grown = grown,
                     unit = u, strands = swing.strands, turns = swing.turns, line = inDrop + (inCard - inDrop) * spread,
                     wake = motion.wake.value.coerceIn(0f, 1f), foot = motion.foot.value.coerceAtLeast(0f), glow = (stretch.value / 70f).coerceIn(0f, 1f),
-                    time = swing.time + stretch.value / 90f, bright = bright
+                    time = swing.time + stretch.value / 90f, bright = bright, beam = beam.value
                 )
-                val bottom = minOf(size.height, maxOf(middle.y + reach.height, from + high) + 14f * u).coerceAtLeast(1f)
+                val bottom = minOf(size.height, maxOf(middle.y + reach.height, from + high) + 46f * u).coerceAtLeast(1f)
                 if (live != null && bent != null) {
                     bent.record(IntSize(ceil(size.width).toInt().coerceAtLeast(1), ceil(bottom).toInt())) { drawLayer(live) }
                     bent.renderEffect = painter.effect(look)
@@ -251,12 +264,8 @@ fun SiriStage(host: SiriFace, live: GraphicsLayer?, islandTop: Dp) {
                     .semantics { contentDescription = "Siri is listening. Tap when you are done" }
             )
         }
-        Melt(holds == Holds.Dots, 130, seat) {
-            Box(
-                Modifier.size(pt(DropMotion.CAPSULE_WIDE), pt(DropMotion.CAPSULE_TALL)).pull(host, motion, lift, stretch, unit, scope).padding(start = pt(14f)),
-                contentAlignment = Alignment.CenterStart
-            ) { ThinkingDots(36f) }
-        }
+        if (holds == Holds.Dots) Box(seat.size(pt(DropMotion.CAPSULE_WIDE), pt(DropMotion.CAPSULE_TALL)).pull(host, motion, lift, stretch, unit, scope))
+        Thought(holds == Holds.Dots, motion, unit, lift)
         Melt(holds == Holds.Field, 90, seat.width(pt(Ios.ISLAND_WIDTH)).then(within)) {
             Box(
                 Modifier.onSizeChanged { fieldTall = it.height.toFloat() }.pull(host, motion, lift, stretch, unit, scope)
@@ -267,7 +276,7 @@ fun SiriStage(host: SiriFace, live: GraphicsLayer?, islandTop: Dp) {
         // As tall as the keyboard leaves room for. It hangs from the field, and scrolls when there is more.
         Box(Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
             Melt(
-                holds == Holds.Field, 170,
+                holds == Holds.Field, 90,
                 Modifier.align(Alignment.TopCenter).layout { measurable, limits ->
                     val top = ((motion.end + lift.value + 16f) * unit).roundToInt().coerceAtLeast(0)
                     val settled = ((rise + 16f) * unit + fieldTall).roundToInt()
@@ -275,10 +284,10 @@ fun SiriStage(host: SiriFace, live: GraphicsLayer?, islandTop: Dp) {
                     val placed = measurable.measure(limits.copy(minWidth = 0, minHeight = 0, maxHeight = room))
                     layout(placed.width, limits.maxHeight) { placed.place(0, top) }
                 },
-                small = 0.94f
+                small = 0.76f
             ) { SearchResults(host, asking, live, Modifier.width(pt(370f))) }
         }
-        Melt(holds == Holds.Card, 140, seat.width(pt(Ios.ISLAND_WIDTH)).then(within)) {
+        Melt(holds == Holds.Card, 90, seat.width(pt(Ios.ISLAND_WIDTH)).then(within)) {
             Box(Modifier.onSizeChanged { cardTall = it.height.toFloat() }.pull(host, motion, lift, stretch, unit, scope)) { CardBody(host) }
         }
         // The handle rides on the lower edge of the body.
@@ -288,6 +297,54 @@ fun SiriStage(host: SiriFace, live: GraphicsLayer?, islandTop: Dp) {
         ) { Box(Modifier.size(pt(49f), pt(4f)).background(Color.White.copy(alpha = 0.92f), CircleShape)) }
         Melt(holds == Holds.Talk, 150, Modifier.fillMaxSize()) { SiriTalk(host, islandTop) }
         if (LauncherState.prefs.siriCaptions) Heard(host, motion, unit)
+    }
+}
+
+/**
+ * From listening to thinking. The ribbon of light runs together into one bright point, which shrinks while the drop draws
+ * together, and bursts into the ring once it is in its place. An answer that is there at once finds only the point.
+ */
+@Composable
+private fun Thought(thinking: Boolean, motion: DropMotion, unit: Float, lift: Animatable<Float, AnimationVector1D>) {
+    val clear = remember { Animatable(0f) }
+    // How far the point is on its way from the middle of the light to the middle of the ring, how large it still is, and how far the ring is open.
+    val way = remember { Animatable(0f) }
+    val large = remember { Animatable(1f) }
+    val open = remember { Animatable(0f) }
+    LaunchedEffect(thinking) {
+        if (!thinking) {
+            clear.animateTo(0f, tween(110))
+            return@LaunchedEffect
+        }
+        // Asked with the keyboard there was no light to begin with.
+        val spoken = motion.wake.value > 0.05f
+        way.snapTo(if (spoken) 0f else 1f)
+        large.snapTo(if (spoken) 1f else 0f)
+        open.snapTo(0f)
+        launch { clear.animateTo(1f, tween(if (spoken) 60 else 160, if (spoken) 30 else 60)) }
+        launch { way.animateTo(1f, iosFloat(0.36f, 0.9f)) }
+        launch { large.animateTo(0f, tween(150, 70)) }
+        delay(190L)
+        open.animateTo(1f, iosFloat(0.38f, 0.72f))
+    }
+    val there by remember { derivedStateOf { clear.value > 0.004f } }
+    if (!thinking && !there) return
+    val seconds = rememberSeconds()
+    Canvas(Modifier.fillMaxSize().semantics { contentDescription = "Siri is thinking" }) {
+        val part = way.value
+        val from = Offset(size.width / 2f, (motion.middle.value + LINE_DOWN) * unit)
+        val to = Offset(size.width / 2f + (32f - minOf(motion.wide.value, DropMotion.CAPSULE_WIDE / 2f)) * unit, motion.middle.value * unit)
+        val at = from + (to - from) * part + Offset(0f, lift.value * unit)
+        val big = large.value
+        if (big > 0.004f) {
+            val radius = (4.4f + 5f * big) * unit
+            val halo = radius + 26f * big * unit
+            drawCircle(Brush.radialGradient(0f to Color.White.copy(alpha = 0.75f * big * clear.value), 1f to Color.Transparent, center = at, radius = halo), halo, at)
+            drawCircle(Color.White.copy(alpha = clear.value), radius, at)
+        } else if (open.value <= 0f) {
+            drawCircle(Color.White.copy(alpha = clear.value), 4.4f * unit, at)
+        }
+        if (open.value > 0f) ring(at, unit, seconds.floatValue, open.value, clear.value)
     }
 }
 
@@ -312,7 +369,13 @@ private fun LeaveWithKeyboard(empty: Boolean, onLeave: () -> Unit) {
 @Composable
 private fun Melt(visible: Boolean, wait: Int, modifier: Modifier, small: Float = 1f, content: @Composable () -> Unit) {
     val clear = remember { Animatable(0f) }
-    LaunchedEffect(visible) { clear.animateTo(if (visible) 1f else 0f, if (visible) tween(230, wait) else tween(110)) }
+    LaunchedEffect(visible) { clear.animateTo(if (visible) 1f else 0f, if (visible) tween(300, wait) else tween(100)) }
+    // It grows on a spring of its own, which is still moving when the words are already clear.
+    val size = remember { Animatable(small) }
+    if (small < 1f) LaunchedEffect(visible) {
+        if (visible) delay(wait.toLong())
+        size.animateTo(if (visible) 1f else 0.5f + 0.5f * small, if (visible) Motion.field() else tween(160))
+    }
     val there by remember { derivedStateOf { clear.value > 0.004f } }
     if (!visible && !there) return
     Box(
@@ -320,11 +383,11 @@ private fun Melt(visible: Boolean, wait: Int, modifier: Modifier, small: Float =
             val part = clear.value.coerceIn(0f, 1f)
             alpha = part
             if (small < 1f) {
-                scaleX = small + (1f - small) * part
-                scaleY = scaleX
+                scaleX = size.value
+                scaleY = size.value
                 transformOrigin = TransformOrigin(0.5f, 0f)
             }
-            val soft = (1f - part) * 10.dp.toPx()
+            val soft = (1f - part) * 13.dp.toPx()
             renderEffect = if (soft > 0.5f) BlurEffect(soft, soft, TileMode.Decal) else null
         }
     ) { content() }
@@ -429,7 +492,7 @@ private fun Heard(host: SiriFace, motion: DropMotion, unit: Float) {
 private fun CardBody(host: SiriFace) {
     val reply = host.reply ?: return
     val screen = LocalConfiguration.current.screenHeightDp.dp
-    Column(Modifier.fillMaxWidth().pointerInput(host) { detectTapGestures { host.touch() } }.padding(top = pt(35.5f), bottom = pt(26f))) {
+    Column(Modifier.fillMaxWidth().pointerInput(host) { detectTapGestures { host.touch() } }.padding(top = pt(35.5f), bottom = pt(38f))) {
         if (LauncherState.prefs.siriCaptions && host.asked.isNotEmpty()) {
             Text(
                 host.asked, color = siriDim, fontSize = ptText(14f), lineHeight = ptText(18f), maxLines = 2, overflow = TextOverflow.Ellipsis,

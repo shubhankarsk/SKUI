@@ -17,6 +17,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animate
@@ -141,7 +142,6 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -153,7 +153,6 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -188,6 +187,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 private const val COLUMNS = GRID_COLUMNS
@@ -223,8 +223,25 @@ private class Panel {
 /**
  * Where App Library cards fly out from, and how far they have flown: 0 in the Dock, 1 in place. On a page
  * that is simply swiped to they never leave their places, and [shown] says how much of it is in view.
+ *
+ * Opened by a tap, with [open] saying which way, each card is on a spring of its own and only sets off a little later than the one before it, as on
+ * iPadOS 27. While a finger has [held] of them they keep to the finger.
  */
-private class Flight(val progress: () -> Float, val anchor: () -> Offset, val shown: () -> Float = progress)
+private class Flight(
+    val progress: () -> Float, val anchor: () -> Offset, val shown: () -> Float = progress, val open: (() -> Boolean)? = null, val held: () -> Boolean = { false }
+) {
+    /** How far the card at [index] is with everything at one common progress. */
+    fun together(index: Int): Float {
+        val late = 0.45f * (index % 8) / 7f
+        return ((progress() - late) / (1f - late)).coerceIn(0f, 1.08f)
+    }
+}
+
+/** How much later each card of the App Library sets off than the one before it. */
+private const val CARD_AFTER_CARD = 20L
+
+/** Apps of a category fly out of its card in this many milliseconds one after another, the outermost first, and come back in the opposite order. */
+private const val APPS_APART = 33f
 
 /** The bottom edge of the Notification Center sheet as it comes down, with the rounded corners of the screen. */
 private data class SheetEdge(val bottom: Float, val corner: Float) : Shape {
@@ -375,6 +392,7 @@ fun IosExactLauncherScreen(
     var folderOrigin by remember { mutableStateOf(TransformOrigin.Center) }
 
     val appsByKey = remember(installedApps) { installedApps.associateBy { it.key } }
+    val appOf by rememberUpdatedState(appsByKey)
     val dockGap = rememberDockGap()
     val iconPx = with(LocalDensity.current) { iconSide().toPx() }
     val latestIconPx by rememberUpdatedState(iconPx)
@@ -492,8 +510,10 @@ fun IosExactLauncherScreen(
         val speed = LauncherState.prefs.animationSpeed
         val motion = when {
             // Long enough to see the cards travel, with just a hint of overshoot on the way in.
-            panel === drawer -> if (open) iosFloat(0.6f, 0.86f, speed) else iosFloat(0.5f, 0.95f, speed)
+            // What lies behind the cards, which themselves are each on their own way.
+            panel === drawer -> if (open) iosFloat(0.42f, 1f, speed) else iosFloat(0.5f, 1f, speed)
             panel === today -> Motion.page()
+            panel === controls -> if (open) Motion.appear() else Motion.vanish()
             open -> Motion.arrive()
             else -> Motion.leave()
         }
@@ -528,30 +548,50 @@ fun IosExactLauncherScreen(
         )
     }
     val swipeFlight = remember(flies) { if (flies) Flight({ swiped() }, { dockCorner() }) else Flight({ 1f }, { dockCorner() }, { swiped() }) }
-    val drawerFlight = remember { Flight({ drawer.progress.value }, { dockCorner() }) }
+    var drawerHeld by remember { mutableStateOf(false) }
+    LaunchedEffect(drawerHeld) {
+        // Let go of and staying open, they are free again once they are all back in place.
+        if (drawerHeld) snapshotFlow { drawer.open && drawer.progress.targetValue == 1f && drawer.progress.value > 0.998f || !drawer.showing }.first { it }
+        drawerHeld = false
+    }
+    val drawerFlight = remember { Flight({ drawer.progress.value }, { dockCorner() }, open = { drawer.open }, held = { drawerHeld }) }
 
     // 1 while an app is opening over the Home Screen, springing back to 0 on return.
     val recede = remember { Animatable(0f) }
+    // How far it is out of focus meanwhile. It comes back into focus sooner than into its place, and at once if an icon is seen flying home.
+    val haze = remember { Animatable(0f) }
     val grow = remember { Animatable(0f) }
     var cover by remember { mutableStateOf<LaunchCover?>(null) }
     val latestCover by rememberUpdatedState(cover)
-    val settle = remember(prefs.animationSpeed) { Motion.focus() }
+    suspend fun Animatable<Float, AnimationVector1D>.rest() = animateTo(0f, if (this === haze) Motion.focus() else Motion.home())
+    fun comeBack() {
+        scope.launch { recede.rest() }
+        scope.launch { haze.rest() }
+    }
     var libraryPick by remember { mutableStateOf<LibraryPick?>(null) }
     var removing by remember { mutableStateOf<InstalledApp?>(null) }
     LaunchedEffect(returnSignal) {
         if (returnSignal > 0) {
-            // By the time Home is let through behind a window that is closing, it is halfway back already.
-            recede.snapTo(if (Homecoming.aimed) 0.5f else 1f)
-            Homecoming.aimed = false
-            recede.animateTo(0f, settle)
+            // By the time Home is let through behind a window that is closing, it is on its way back already.
+            recede.snapTo(if (Voyage.home != null) 0.68f else 1f)
+            haze.snapTo(if (Voyage.home != null) 0f else 1f)
+            comeBack()
         }
+    }
+    // Whatever becomes of the window that draws it, no icon stays away for longer than its flight.
+    val landing = Voyage.home
+    LaunchedEffect(landing) {
+        if (landing == null) return@LaunchedEffect
+        delay(1000L)
+        if (Voyage.home === landing) Voyage.settle()
     }
     LaunchedEffect(unlockCycle) {
         cover = null
         grow.snapTo(0f)
         // The phone was locked over an app, so nobody has brought Home forward again.
-        Homecoming.aimed = false
+        Voyage.settle()
         recede.snapTo(0f)
+        haze.snapTo(0f)
     }
 
     val popup = animateFloatAsState(
@@ -561,7 +601,7 @@ fun IosExactLauncherScreen(
     )
     // Read only while drawing, so moving a panel never rebuilds the screen. All of Home, wallpaper and Dock
     // included, goes out of focus behind an app, Control Center, Search or a folder.
-    val covered = { maxOf(popup.value, recede.value, controls.progress.value).coerceIn(0f, 1f) }
+    val covered = { maxOf(popup.value, haze.value, controls.progress.value).coerceIn(0f, 1f) }
     // The softened copy takes over early, while the difference is too small to see.
     val veil = { (covered() * 4f).coerceIn(0f, 1f) }
     // Behind an app it also draws back a little.
@@ -611,15 +651,16 @@ fun IosExactLauncherScreen(
         if (!out.returning) {
             // The app never covered Home, so the card simply shrinks back the way it came.
             IslandGate.inFront = null
-            scope.launch { recede.animateTo(0f, settle) }
+            Voyage.settle()
+            comeBack()
             scope.launch {
-                grow.animateTo(0f, settle)
+                grow.animateTo(0f, Motion.focus())
                 cover = null
             }
             return
         }
-        if (Homecoming.aimed) {
-            // The window itself shrinks into the icon.
+        if (Voyage.home != null) {
+            // Its icon is on the way already, from where the window was let go.
             cover = null
             return
         }
@@ -630,25 +671,23 @@ fun IosExactLauncherScreen(
             IslandGate.take(inside)
             cover = null
             scope.launch { grow.snapTo(0f) }
-            scope.launch { recede.animateTo(0f, settle) }
+            comeBack()
             return
         }
+        // After the Home button there is no window to follow, so the icon sets off from the middle.
         val target = out.homeId?.let { iconRect(it) }
             ?: out.from.takeIf { out.homeId == null && elsewhere() }
-        cover = if (target == null) null else LaunchCover(out.app, target, out.homeId, returning = true)
-        scope.launch { recede.animateTo(0f, settle) }
-        scope.launch {
-            grow.snapTo(1f)
-            grow.animateTo(0f, Motion.close())
-            cover = null
-        }
+        cover = null
+        if (target != null) Voyage.land(out.app, out.homeId, Landing(target, Size(rootSize.width.toFloat(), rootSize.height.toFloat()), led = false, LauncherState.prefs.animationSpeed))
+        comeBack()
+        scope.launch { grow.snapTo(0f) }
     }
 
     /** Where the window of a closing app belongs: its icon, or the folder it is in, on the page in view. */
-    fun homeOf(packageName: String, work: Boolean): Rect? {
+    fun homeOf(packageName: String, work: Boolean): Triple<InstalledApp, String?, Rect>? {
         fun mine(key: String) = key.substringBefore('/') == packageName && (appsByKey[key]?.user != null) == work
         val opened = cover
-        if (elsewhere()) return opened?.takeIf { mine(it.app.key) }?.from
+        if (elsewhere()) return opened?.takeIf { mine(it.app.key) }?.let { Triple(it.app, null, it.from) }
         val spots = (layout?.home.orEmpty() + layout?.dock.orEmpty()).filter { entry ->
             when (entry) {
                 is Entry.App -> mine(entry.key)
@@ -657,13 +696,19 @@ fun IosExactLauncherScreen(
             }
         }
         // The very icon that opened it first, for apps that have more than one.
-        val seen = spots.sortedByDescending { it.id == opened?.homeId }.firstNotNullOfOrNull { iconRect(it.id) } ?: return null
+        val (spot, seen) = spots.sortedByDescending { it.id == opened?.homeId }.firstNotNullOfOrNull { one -> iconRect(one.id)?.let { one to it } } ?: return null
+        val app = when (spot) {
+            is Entry.App -> appsByKey[spot.key]
+            is Entry.Folder -> spot.keys.firstOrNull { mine(it) }?.let { appsByKey[it] }
+            else -> null
+        } ?: return null
         // Home is drawn back a little while an app covers it. The window should land where the icon will come to rest.
         val scale = 1f - Motion.SINK * recede.value.coerceIn(0f, 1f)
         val middle = Offset(rootSize.width / 2f, rootSize.height / 2f)
         val centre = middle + (seen.center - middle) * (1f / scale)
-        val half = latestIconPx / 2f
-        return Rect(centre.x - half, centre.y - half, centre.x + half, centre.y + half)
+        // In a folder it is as small as the pictures there are.
+        val half = latestIconPx / if (spot is Entry.Folder) 7f else 2f
+        return Triple(app, spot.id.takeIf { spot is Entry.App }, Rect(centre.x - half, centre.y - half, centre.x + half, centre.y + half))
     }
     val latestHomeOf by rememberUpdatedState(::homeOf)
     val latestIslandSeat by rememberUpdatedState(::islandSeat)
@@ -671,8 +716,12 @@ fun IosExactLauncherScreen(
         val answer: (ComponentName, UserHandle) -> RectF? = { app, user ->
             val work = user != Process.myUserHandle()
             val inside = if (work) null else IslandGate.activityOf(app.packageName)
-            if (inside != null) IslandGate.take(inside)
-            (if (inside != null) latestIslandSeat() else latestHomeOf(app.packageName, work))?.let { RectF(it.left, it.top, it.right, it.bottom) }
+            val seat = if (inside != null) latestIslandSeat().also { IslandGate.take(inside) } else latestHomeOf(app.packageName, work)?.let { (whose, id, place) ->
+                Voyage.land(whose, id, Landing(place, Size(rootSize.width.toFloat(), rootSize.height.toFloat()), led = true, LauncherState.prefs.animationSpeed))
+                place
+            }
+            // One UI asks for this place and then goes its own way. Should it ever keep to it, its window and the icon end in the same place.
+            seat?.let { RectF(it.left, it.top, it.right, it.bottom) }
         }
         Homecoming.placeOf = answer
         onDispose { if (Homecoming.placeOf === answer) Homecoming.placeOf = null }
@@ -703,10 +752,7 @@ fun IosExactLauncherScreen(
                 // begun by the second frame, and then there is nothing left to do.
                 scope.launch {
                     repeat(2) { withFrameNanos { } }
-                    if (recede.targetValue != 0f && cover?.returning != false) {
-                        Homecoming.aimed = false
-                        recede.animateTo(0f, settle)
-                    }
+                    if ((recede.targetValue != 0f || haze.targetValue != 0f) && cover?.returning != false) comeBack()
                 }
             }
         }
@@ -734,20 +780,26 @@ fun IosExactLauncherScreen(
         libraryPick = null
         val inLibrary = elsewhere()
         cover = LaunchCover(app, from, if (go == null && (seat != null || !inLibrary)) app.key else null, returning = false, island = go != null)
+        Splash.prepare(context, app)
         val opening = Motion.open()
         scope.launch { recede.animateTo(1f, opening) }
+        scope.launch { haze.animateTo(1f, opening) }
         scope.launch {
             grow.snapTo(0f)
-            // Android 14 and later play their own animation for a new app, whatever a launcher asks for. Starting
-            // it a tenth of a second in, once the icon fills most of the screen, leaves almost none of that to see.
+            // Android 14 and later play their own animation for a new app, whatever a launcher asks for. SKUI's card stays over
+            // that until the app has come to rest under it. Without SKUI Panels nothing of SKUI's can lie over another app, but the
+            // app starts once the card fills most of the screen, which leaves little of the second animation to see.
+            val above = Voyage.open(app, from) { grow.value }
             var started = false
             fun start() {
                 if (started) return
                 started = true
+                above?.asked = SystemClock.uptimeMillis()
                 IslandGate.inFront = app.packageName.takeIf { app.user == null }
                 if (go != null) go() else onLaunchApp(app, android.graphics.Rect(from.left.toInt(), from.top.toInt(), from.right.toInt(), from.bottom.toInt()))
             }
-            grow.animateTo(1f, opening) { if (value > 0.62f) start() }
+            val soon = if (above != null) 0.48f else 0.62f
+            grow.animateTo(1f, opening) { if (value > soon) start() }
             start()
             // Still on show after this long means a small window opened, or nothing did.
             delay(1500L)
@@ -1033,6 +1085,9 @@ fun IosExactLauncherScreen(
                     if (siri.shown) return@awaitEachGesture
                     val top = down.position.y < topStrip
                     lastTouch[0] = down.position
+                    // Nobody has to wait for an icon that is still on its way.
+                    if (Voyage.home != null) Voyage.settle()
+                    entryAt(down.position)?.let { appOf[it] }?.let { Splash.prepare(context, it) }
                     // As on iOS 27, a pull that starts on the island itself is for Siri.
                     val onIsland = LauncherState.prefs.siriPull && down.position.y < 44.dp.toPx() && abs(down.position.x - size.width / 2f) < 58.dp.toPx()
                     // A live widget may scroll, so pulls that begin on one belong to it.
@@ -1294,8 +1349,8 @@ fun IosExactLauncherScreen(
                 Modifier
                     .fillMaxSize()
                     .drawBehind {
-                        val libraryDim = (if (frosted == null) 0.45f else 0.08f) * maxOf(library(), today.progress.value.coerceIn(0f, 1f))
-                        drawRect(Color.Black.copy(alpha = (LauncherState.prefs.wallpaperDim + libraryDim).coerceAtMost(0.9f)))
+                        val libraryDim = (if (frosted == null) 0.45f else frostDim()) * maxOf(library(), today.progress.value.coerceIn(0f, 1f))
+                        drawRect(Color.Black.copy(alpha = 1f - (1f - LauncherState.prefs.wallpaperDim.coerceIn(0f, 0.9f)) * (1f - libraryDim)))
                     }
             )
 
@@ -1353,7 +1408,7 @@ fun IosExactLauncherScreen(
                             merging = mergeId == entry.id,
                             reflow = reflow,
                             places = places,
-                            launched = cover?.homeId == entry.id,
+                            launched = cover?.homeId == entry.id || Voyage.away == entry.id,
                             onRemove = { (entry as? Entry.App)?.let { removing = appsByKey[it.key] } },
                             onClick = { open(entry) }
                         )
@@ -1389,7 +1444,8 @@ fun IosExactLauncherScreen(
                     Box(
                         Modifier
                             .fillMaxSize()
-                            .graphicsLayer { alpha = (drawer.progress.value * 4f).coerceIn(0f, 1f) }
+                            // The last card is in the Dock before this has gone.
+                            .graphicsLayer { alpha = (drawer.progress.value * 14f).coerceIn(0f, 1f) }
                             .pointerInput(Unit) { detectTapGestures { show(drawer, false) } }
                             .pointerInput(Unit) {
                                 // Swiping right gathers the cards back into the Dock, under the finger.
@@ -1404,6 +1460,7 @@ fun IosExactLauncherScreen(
                                 ) { change, amount ->
                                     tracker.addPosition(change.uptimeMillis, change.position)
                                     change.consume()
+                                    drawerHeld = true
                                     scope.launch {
                                         drawer.progress.snapTo((drawer.progress.value - amount / size.width).coerceIn(0f, 1f))
                                     }
@@ -1496,7 +1553,7 @@ fun IosExactLauncherScreen(
                                             merging = mergeId == entry.id,
                                             reflow = reflow,
                                             places = places,
-                                            launched = cover?.homeId == entry.id,
+                                            launched = cover?.homeId == entry.id || Voyage.away == entry.id,
                                             onRemove = { (entry as? Entry.App)?.let { removing = appsByKey[it.key] } },
                                             onClick = { open(entry) }
                                         )
@@ -1984,6 +2041,7 @@ fun IosExactLauncherScreen(
         }
 
         cover?.let { AppCover(it) { grow.value } }
+        landing?.takeIf { !it.above }?.let { LandingArt(it) }
 
         if (prefs.iosStatusBar && !editing && !systemBarUp) {
             HomeStatus(
@@ -2227,7 +2285,7 @@ private fun PlainArt(app: InstalledApp, size: Dp, modifier: Modifier = Modifier,
 private val nightTile = Brush.verticalGradient(listOf(Color(nightAt(0f)), Color(nightAt(1f))))
 
 /** For icons that were not made for a style, or not yet: the next best thing. */
-private fun iconFilter(style: Int, tint: Int): ColorFilter? = when (style) {
+internal fun iconFilter(style: Int, tint: Int): ColorFilter? = when (style) {
     ICON_STYLE_DARK -> ColorFilter.colorMatrix(ColorMatrix().apply { setToScale(0.68f, 0.68f, 0.72f, 1f) })
     ICON_STYLE_TINTED -> {
         // Brightness is kept and every hue is replaced by the chosen one.
@@ -2326,14 +2384,17 @@ private fun EntryIcon(
                     translationY = slide.shift.y
                     scaleX = pop.value
                     scaleY = pop.value
-                    // While the icon is out being an app, its place stays empty.
-                    alpha = if (hidden || launched) 0f else if (pressed) 0.75f else 1f
+                    alpha = if (hidden) 0f else 1f
                 }
                 .touches(touch)
                 .clickable(interactionSource = interaction, indication = null, onClick = onClick)
                 .semantics { contentDescription = label }
         ) {
-            Box {
+            // While the icon is out being an app, its place stays empty. Its name stays. A touch darkens it, as on iPadOS 27.
+            Box(
+                Modifier.graphicsLayer { alpha = if (launched) 0f else 1f }
+                    .then(if (pressed && !editing) Modifier.pressedIn() else Modifier)
+            ) {
                 EntryArt(entry, appsByKey)
                 if (LauncherState.prefs.badges) Badge(entry, Modifier.align(Alignment.TopEnd))
                 if (entry is Entry.App) MinusCorner(editing, "Remove $label", Modifier.align(Alignment.TopStart), onRemove)
@@ -2711,55 +2772,21 @@ internal fun WidgetSeat(
     }
 }
 
-/**
- * Draws the icon that is becoming an app, or the app that is becoming an icon again. On the iPhone the icon
- * is stretched to the shape of the app while the two change places, so on the way back it starts out tall.
- */
+/** Darkens what is drawn, and nothing beside it, for as long as a finger rests on it. */
+private fun Modifier.pressedIn(): Modifier = this
+    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        drawRect(Color.Black.copy(alpha = 0.34f), blendMode = BlendMode.SrcAtop)
+    }
+
+/** Draws the icon that is becoming an app, on Home. */
 @Composable
 private fun AppCover(cover: LaunchCover, progress: () -> Float) {
-    val card = if (isSystemInDarkTheme()) Color(0xFF1A1A1A) else Color(0xFFF7F7F8)
-    val style = LauncherState.prefs.iconStyle
-    val tint = LauncherState.prefs.iconTint
-    val filter = remember(style, tint) { iconFilter(style, tint) }
-    Canvas(Modifier.fillMaxSize()) {
-        val p = progress()
-        val from = cover.from
-        fun between(a: Float, b: Float) = a + (b - a) * p
-        val wide: Float
-        val high: Float
-        val centre: Offset
-        val strength: Float
-        if (cover.returning) {
-            wide = between(from.width, from.width * 2f).coerceAtLeast(1f)
-            high = between(from.width, from.width * 3.1f).coerceAtLeast(1f)
-            centre = Offset(between(from.center.x, size.width / 2f), between(from.center.y, size.height * 0.45f))
-            strength = ((1f - p) * 9f).coerceIn(0f, 1f)
-        } else {
-            val left = between(from.left, 0f)
-            val top = between(from.top, 0f)
-            val right = between(from.right, size.width)
-            val bottom = between(from.bottom, size.height)
-            // Keeps the round corners of a small card almost until it fills the screen.
-            val round = if (cover.island) from.height / 2f else from.width * 0.225f
-            val corner = round + (48.dp.toPx() - round) * (p * 4f).coerceAtMost(1f)
-            // Out of the island it comes as black as the island is.
-            val paint = if (cover.island) lerp(Color.Black, card, (p * 1.5f - 0.3f).coerceIn(0f, 1f)) else card
-            drawRoundRect(
-                paint.copy(alpha = (p * 9f).coerceIn(0f, 1f)), Offset(left, top), Size(right - left, bottom - top),
-                CornerRadius(minOf(corner, (right - left) / 2f))
-            )
-            // Android 12 and later open every app with its icon at about this size, so the two meet.
-            wide = between(if (cover.island) from.height * 0.7f else from.width, 108.dp.toPx())
-            high = wide
-            centre = Offset((left + right) / 2f, (top + bottom) / 2f)
-            strength = if (cover.island) (p * 5f - 0.4f).coerceIn(0f, 1f) else 1f
-        }
-        translate(centre.x - wide / 2f, centre.y - high / 2f) {
-            scale(wide / cover.app.icon.width, high / cover.app.icon.height, Offset.Zero) {
-                drawImage(cover.app.icon, Offset.Zero, alpha = strength, colorFilter = filter)
-            }
-        }
-    }
+    if (cover.returning) return
+    val dark = isSystemInDarkTheme()
+    val filter = coverFilter()
+    Canvas(Modifier.fillMaxSize()) { opening(cover.app, cover.from, progress(), Splash.of(cover.app, dark), cover.island, filter) }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -2900,7 +2927,8 @@ private fun AppLibraryPage(
     var query by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
     var openCategory by remember { mutableStateOf<String?>(null) }
-    var origin by remember { mutableStateOf(TransformOrigin.Center) }
+    // The middle of the card that was opened, in the whole screen.
+    var hearth by remember { mutableStateOf(Offset.Zero) }
     val focusManager = LocalFocusManager.current
     val opened = LauncherState.recent
     val copies = LauncherState.prefs.showCopies
@@ -2983,16 +3011,12 @@ private fun AppLibraryPage(
             targetState = view,
             modifier = Modifier.weight(1f),
             transitionSpec = {
-                val zoom = iosFloat(0.42f, 0.84f)
                 when {
                     targetState == "search" || initialState == "search" ->
                         fadeIn(tween(180)) togetherWith fadeOut(tween(120))
-                    targetState.isNotEmpty() ->
-                        (fadeIn(tween(200)) + scaleIn(zoom, initialScale = 0.3f, transformOrigin = origin)) togetherWith
-                            (fadeOut(tween(180)) + scaleOut(tween(260), targetScale = 1.25f, transformOrigin = origin))
-                    else ->
-                        (fadeIn(tween(220)) + scaleIn(zoom, initialScale = 1.25f, transformOrigin = origin)) togetherWith
-                            (fadeOut(tween(160)) + scaleOut(tween(240), targetScale = 0.3f, transformOrigin = origin))
+                    // The apps of a category fly by themselves. The library only gives way to them, and is back before they have landed.
+                    targetState.isNotEmpty() -> fadeIn(tween(1)) togetherWith (fadeOut(tween(150, 20)) + scaleOut(tween(220), targetScale = 0.95f))
+                    else -> (fadeIn(tween(200, 80)) + scaleIn(Motion.arrive(), initialScale = 0.965f)) togetherWith fadeOut(tween(90, 250))
                 }
             },
             label = "library_view"
@@ -3011,7 +3035,7 @@ private fun AppLibraryPage(
                 ) {
                     itemsIndexed(groups, key = { _, group -> group.first }) { index, (name, members) ->
                         CategoryCard(name, members, index, flight, onHold, launchApp) {
-                            origin = it
+                            hearth = it
                             openCategory = name
                         }
                     }
@@ -3019,7 +3043,7 @@ private fun AppLibraryPage(
                     item(key = HIDDEN) {
                         CategoryCard(HIDDEN, emptyList(), groups.size, flight, onHold, launchApp) {
                             Guard.pass(context, Area.Hidden) {
-                                origin = it
+                                hearth = it
                                 openCategory = HIDDEN
                             }
                         }
@@ -3036,12 +3060,20 @@ private fun AppLibraryPage(
                 )
 
                 else -> Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
+                    val leaves = openCategory != shown
+                    // Whatever is scrolled into view later on was there all along.
+                    var settled by remember { mutableStateOf(false) }
+                    val words = remember { Animatable(0f) }
+                    LaunchedEffect(leaves) {
+                        words.animateTo(if (leaves) 0f else 1f, if (leaves) tween(110) else tween(220, 110))
+                        settled = true
+                    }
                     Text(
                         text = "‹  $shown",
                         color = Color.White,
                         fontSize = 26.sp,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clickable { openCategory = null }.padding(8.dp)
+                        modifier = Modifier.graphicsLayer { alpha = words.value }.clickable { openCategory = null }.padding(8.dp)
                     )
                     Spacer(Modifier.height(10.dp))
                     Bouncy(Modifier.fillMaxSize()) { LazyVerticalGrid(
@@ -3051,8 +3083,8 @@ private fun AppLibraryPage(
                         contentPadding = PaddingValues(bottom = 60.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        items(if (shown == HIDDEN) hidden else groups.firstOrNull { it.first == shown }?.second.orEmpty(), key = { it.key }) { app ->
-                            Box(contentAlignment = Alignment.Center) {
+                        itemsIndexed(if (shown == HIDDEN) hidden else groups.firstOrNull { it.first == shown }?.second.orEmpty(), key = { _, app -> app.key }) { index, app ->
+                            Box(Modifier.outOfCard(index, leaves, settled) { hearth }, contentAlignment = Alignment.Center) {
                                 AppIcon(app, true, LauncherState.prefs.libraryBadges, onHold = { onHold(app) }) { launchApp(app) }
                             }
                         }
@@ -3061,6 +3093,36 @@ private fun AppLibraryPage(
             }
         }
     }
+    }
+}
+
+/**
+ * An app of an open category, the [index]th, on its way out of the card at [hearth] and back into it. As measured on iPadOS 27, each app flies by itself: the outer
+ * ones set off first, those in the middle a thirtieth of a second later, and on the way back it is the other way round.
+ */
+@Composable
+private fun Modifier.outOfCard(index: Int, leaves: Boolean, settled: Boolean, hearth: () -> Offset): Modifier {
+    val way = remember { Animatable(if (settled) 1f else 0f) }
+    var place by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    LaunchedEffect(leaves) {
+        val column = abs(index % COLUMNS - (COLUMNS - 1) / 2f) / ((COLUMNS - 1) / 2f)
+        val row = abs(index / COLUMNS - 1.5f) / 2.5f
+        val out = maxOf(column, row).coerceAtMost(1f)
+        delay((APPS_APART * (if (leaves) out else 1f - out)).toLong())
+        way.animateTo(if (leaves) 0f else 1f, if (leaves) Motion.gather() else Motion.spread())
+    }
+    return this.onGloballyPositioned { place = it }.graphicsLayer {
+        val t = way.value
+        if (t == 1f) return@graphicsLayer
+        place?.takeIf { it.isAttached }?.let { here ->
+            val from = hearth() - here.positionInRoot() - Offset(size.width / 2f, size.height / 2f)
+            translationX = from.x * (1f - t)
+            translationY = from.y * (1f - t)
+        }
+        val grown = 0.16f + 0.84f * t
+        scaleX = grown
+        scaleY = grown
+        alpha = (t * 3.2f).coerceIn(0f, 1f)
     }
 }
 
@@ -3133,41 +3195,51 @@ private fun CategoryCard(
     flight: Flight,
     onHold: (InstalledApp) -> Unit,
     onLaunchApp: (InstalledApp) -> Unit,
-    onOpen: (TransformOrigin) -> Unit
+    onOpen: (Offset) -> Unit
 ) {
     var place by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    fun openFromHere() {
-        val here = place?.takeIf { it.isAttached }
-        onOpen(
-            if (here == null) {
-                TransformOrigin.Center
-            } else {
-                val root = here.findRootCoordinates().size
-                val centre = here.boundsInRoot().center
-                TransformOrigin(centre.x / root.width, centre.y / root.height)
-            }
-        )
-    }
+    fun openFromHere() = onOpen(place?.takeIf { it.isAttached }?.boundsInRoot()?.center ?: Offset.Zero)
     var seat by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    // Sideways and in size it goes a little too far and back, upwards it does not, which bends its way into an arc.
+    val still = flight.open == null || flight.progress() > 0.98f
+    val across = remember { Animatable(if (still) 1f else 0f) }
+    val upward = remember { Animatable(if (still) 1f else 0f) }
+    val wing: () -> Pair<Float, Float> = {
+        if (flight.open == null) flight.together(index).let { it to it }
+        else if (flight.held() && flight.open.invoke()) flight.together(index).let { minOf(it, across.value) to minOf(it, upward.value) }
+        else across.value to upward.value
+    }
+    val goes = flight.open?.invoke()
+    LaunchedEffect(goes) {
+        if (goes == null) return@LaunchedEffect
+        if (goes && across.value == 1f && upward.value == 1f) return@LaunchedEffect
+        if (!goes && flight.held()) {
+            // From where the finger has let go of it.
+            val at = flight.together(index)
+            across.snapTo(minOf(at, across.value))
+            upward.snapTo(minOf(at, upward.value))
+        }
+        val turn = index % 8
+        delay((CARD_AFTER_CARD * (if (goes) turn else 7 - turn) / LauncherState.prefs.animationSpeed).toLong())
+        launch { across.animateTo(if (goes) 1f else 0f, if (goes) Motion.card() else Motion.cardBack()) }
+        upward.animateTo(if (goes) 1f else 0f, if (goes) Motion.cardUp() else Motion.cardBack())
+    }
     Box(Modifier.onGloballyPositioned { seat = it }) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.graphicsLayer {
-            // Each card leaves the Dock a moment after the one before it, and returns in reverse.
-            val late = 0.45f * (index % 8) / 7f
-            val t = ((flight.progress() - late) / (1f - late)).coerceIn(0f, 1.08f)
-            if (t != 1f) {
+            val (t, u) = wing()
+            if (t != 1f || u != 1f) {
                 val here = seat?.takeIf { it.isAttached }
                 if (here != null) {
                     val from = flight.anchor() - here.positionInRoot() - Offset(size.width / 2f, size.height / 2f)
                     translationX = from.x * (1f - t)
-                    // Rising faster than it spreads gives the path a slight arc.
-                    translationY = from.y * (1f - t) * (1f - 0.25f * t)
+                    translationY = from.y * (1f - u)
                 }
-                val grown = 0.14f + 0.86f * t
+                val grown = 0.3f + 0.7f * t
                 scaleX = grown
                 scaleY = grown
-                alpha = (t * 5f).coerceIn(0f, 1f)
+                alpha = (t * 6f).coerceIn(0f, 1f)
             }
         }
     ) {

@@ -38,13 +38,15 @@ import kotlinx.coroutines.launch
  * light, draws together into a black capsule to think, and spreads out into the answer. One shader draws all of it,
  * so that it is one body throughout. The capsule, the field and the card were measured on recordings of iOS 27.
  *
- * The settled size, 170 by 126 points, the three springs and the way the light is mixed follow SiriGlass by
- * Haplo LLC (MIT licence, see docs/THIRD_PARTY_NOTICES.md), whose author measured the drop on iOS 27.
+ * The settled size, 170 by 126 points, and the way the light is mixed follow SiriGlass by Haplo LLC (MIT licence,
+ * see docs/THIRD_PARTY_NOTICES.md), whose author measured the drop on iOS 27. The ribbon of light, the light under an
+ * answer and how fast it all moves were measured on recordings of iPadOS 27, see docs/IPAD_MOTION.md.
  *
  * Lengths are pixels of the screen, and [unit] is one point. `middle` and `reach` are the centre and half the size
  * of the body, `spread` how far it is from drop (0) to card (1), `strands` the height of each band of light and the
  * loudness, `turns` where each band is in its swing, `line` how far down the light lies, `foot` how many points of
- * clear glass a card ends in, and `glow` the coloured light along its lower edge while it is being pulled open.
+ * clear glass a card ends in, `glow` the coloured light along its lower edge while it is being pulled open,
+ * and `beam` the light along that edge while an answer is read out.
  */
 internal const val DROP_SOURCE = """
 uniform shader backdrop;
@@ -64,6 +66,7 @@ uniform float foot;
 uniform float glow;
 uniform float time;
 uniform float bright;
+uniform float beam;
 
 float square(float x) { return x * x; }
 
@@ -91,26 +94,22 @@ float body(float2 p) {
     return min(pill, d) - h * h * neck * 0.25;
 }
 
-float bell(float x) {
-    float u = clamp(1.0 - x * x, 0.0, 1.0);
-    return u * sqrt(sqrt(u));
-}
-
-float3 lobes(float y, float3 tall, float3 lean, float edge) {
-    float3 a = abs(tall);
-    float3 dy = abs(float3(y) - lean);
-    float3 lit = float3(1.0) - smoothstep(a - float3(edge), a + float3(edge), dy);
-    float3 r = dy / (a + float3(edge));
-    return lit * (float3(0.62) - 0.22 * r * r) * (float3(0.62) + 0.38 * smoothstep(float3(0.6), float3(7.0), a)) * float3(1.0, 0.72, 0.52);
-}
-
 float3 prism(float k) {
-    return clamp(float3(1.25 - abs(k + 1.0) * 1.05 + 0.3 * smoothstep(0.5, 1.0, k), 1.15 - abs(k) * 1.25, 1.2 - abs(k - 0.8) * 1.1), 0.0, 1.0);
+    return clamp(float3(1.25 - abs(k + 1.0) * 1.05 + 0.3 * smoothstep(0.5, 1.0, k), 1.15 - abs(k) * 1.25, 1.16 - abs(k - 0.62) * 1.15), 0.0, 1.0);
 }
 
 half4 main(float2 p) {
     float d = body(p);
-    if (d > 1.0) return half4(0.0);
+    if (d > 1.0) {
+        // Some of its light falls out on what lies below it.
+        float far = d / unit;
+        float shine = max(wake * (1.0 - spread) * (0.62 + 0.38 * strands.w), beam);
+        if (shine < 0.01 || far > 44.0) return half4(0.0);
+        float2 to = (p - middle) / reach;
+        float down = to.y / max(length(to), 0.001);
+        float out_ = exp(-far / 9.5) * smoothstep(0.1, 0.98, down) * mix(0.26, 0.2 * exp(-square(to.x / 0.6)), spread) * shine * (1.0 - smoothstep(30.0, 44.0, far));
+        return half4(half3(out_), half(out_));
+    }
     float2 slope = float2(
         body(p + float2(1.0, 0.0)) - body(p - float2(1.0, 0.0)),
         body(p + float2(0.0, 1.0)) - body(p - float2(0.0, 1.0)));
@@ -119,14 +118,14 @@ half4 main(float2 p) {
     float under = smoothstep(-0.15, 0.85, normal.y);
 
     // Thick glass: whatever is behind is drawn inwards along the rim, its colours a little apart.
-    float rim = mix(34.0, 16.0, spread);
+    float rim = mix(21.0, 16.0, spread);
     float edge = clamp(1.0 - depth / rim, 0.0, 1.0);
     float curve = 1.0 - sqrt(max(1.0 - edge * edge, 0.0));
-    float2 shift = normal * curve * rim * 1.5 * unit * smoothstep(0.2, 1.0, grown);
+    float2 shift = normal * curve * rim * mix(2.7, 1.5, spread) * unit * smoothstep(0.2, 1.0, grown);
     float4 behind = float4(backdrop.eval(p - shift));
     if (curve > 0.02) {
-        behind.r = float(backdrop.eval(p - shift * 0.95).r);
-        behind.b = float(backdrop.eval(p - shift * 1.05).b);
+        behind.r = float(backdrop.eval(p - shift * 0.985).r);
+        behind.b = float(backdrop.eval(p - shift * 1.015).b);
     }
     float3 rgb = behind.rgb * mix(mix(0.92, 0.84, bright), 1.0, spread) + float3(0.03) * (1.0 - spread);
     float a = behind.a;
@@ -145,39 +144,77 @@ half4 main(float2 p) {
     rgb = mix(rgb, float3(0.052, 0.052, 0.058) * grown * (1.0 - spread), ink);
     a = mix(a, 1.0, ink);
 
-    // The surface of the ink catches the light, and throws some of it into the foot of the drop.
-    float env = bell(x);
-    float arc = 5.0 + 15.0 * env;
+    // Some of the light gathers in the foot of the drop.
     float glass = 1.0 - spread;
-    float lit = smoothstep(-1.0, 2.0, y) * (1.0 - smoothstep(arc - 3.0, arc + 0.5, y)) * (0.05 + 0.12 * strands.w) * wake * glass;
-    rgb = mix(rgb, float3(0.95, 0.95, 0.97), lit);
-    a = mix(a, 1.0, lit);
     float low = clamp((y - 4.0) / max(reach.y / unit * 0.92 - 4.0, 1.0), 0.0, 1.0);
-    rgb += float3(smoothstep(0.0, 1.0, low) * exp(-square(x / 0.62)) * (0.20 + 0.06 * strands.w) * wake * glass);
+    rgb += float3(smoothstep(0.0, 1.0, low) * exp(-square(x / 0.62)) * (0.22 + 0.14 * strands.w) * wake * glass);
 
-    // The voice: three bands, each between a wave and its mirror, white where they cross and split into colours
-    // along their edges, red above and blue below.
-    float at = x;
+    // The voice is a ribbon of light stretched across the glass like silk: one swinging edge above the line, one below
+    // it, and a fold running between them. Glass takes white apart, so each colour has its edges in a slightly different
+    // place. Where all of them meet the ribbon is white, and only its edges are coloured, now one way and then the other.
     float open = wake * 1.15;
-    float taper = pow(bell(at), 0.6) * (1.0 - smoothstep(open - 0.3, open, abs(x))) * wake * smoothstep(0.0, 5.0, depth);
-    if (taper > 0.001 && abs(y) < strands.x + strands.y + strands.z + 30.0) {
-        float3 tall = float3(strands.x * sin(2.827 * at + turns.x), strands.y * sin(4.084 * at + turns.y), strands.z * sin(5.498 * at + turns.z)) * bell(at);
-        float3 lean = float3(0.55 * tall.y, 0.50 * tall.z, 0.45 * tall.x);
-        float3 outside = max(abs(float3(y) - lean) - abs(tall), float3(0.0)) / (6.0 + 4.0 * strands.w);
-        float halo = (exp(-outside.x) + exp(-outside.y) + exp(-outside.z)) / 3.0 * (0.08 + 0.20 * strands.w) * taper;
-        rgb += halo * mix(float3(0.50, 0.46, 0.82), float3(0.95, 0.88, 0.95), smoothstep(-9.0, 5.0, y));
-        float apart = (3.4 + 2.8 * strands.w) * (0.72 + 0.28 * sin(1.35 * x + turns.w));
-        float3 beam = float3(0.0);
+    float2 span = float2(strands.x * 1.25, strands.y * 1.2 + strands.z * 0.3) * mix(1.0, 0.62, spread);
+    float shown = wake * (1.0 - smoothstep(open - 0.3, open, abs(x))) * smoothstep(0.0, 3.0, depth);
+    if (shown > 0.001 && abs(y) < span.x + span.y + 60.0) {
+        float swell = square(clamp(1.0 - x * x, 0.0, 1.0));
+        float above = 0.55 + swell * span.x * (0.3 + 0.7 * (0.5 + 0.5 * sin(2.3 * x + turns.x)));
+        float below = 0.55 + swell * span.y * (0.3 + 0.7 * (0.5 + 0.5 * sin(2.7 * x + turns.y)));
+        float fold = mix(-above, below, 0.5 + 0.42 * sin(3.1 * x + turns.z));
+        float apart = (0.7 + 3.9 * strands.w) * swell * sin(2.4 * x + turns.w) + 0.5 * sin(turns.w);
+        float other = (0.7 + 3.9 * strands.w) * swell * sin(2.0 * x + turns.w * 0.8 + 2.2);
+        float soft = 0.7 + 1.5 * strands.w * swell;
+        float3 light = float3(0.0);
+        float3 sum = float3(0.0);
+        for (int i = 0; i < 9; i++) {
+            float k = float(i) / 4.0 - 1.0;
+            float up = y + k * apart;
+            float dn = y + k * other;
+            float inside = smoothstep(-soft, soft, up + above) * smoothstep(-soft, soft, below - dn);
+            float far = y + k * 0.5 * (other - apart) - fold;
+            float silk = (far < 0.0 ? 0.34 + 0.6 * smoothstep(-11.0, 0.0, far) : 0.62 - 0.26 * smoothstep(0.0, 9.0, far)) + 1.9 * exp(-square(far / 1.9));
+            float3 w = prism(k);
+            light += inside * silk * w;
+            sum += w;
+        }
+        light = light / sum;
+        float thick = 0.3 + 0.7 * smoothstep(0.0, 0.2, swell);
+        rgb += (float3(1.0) - exp(-light * (2.5 - 1.05 * strands.w))) * shown * thick;
+        a = mix(a, 1.0, clamp(light.g * 1.4 * shown * thick, 0.0, 1.0));
+        // It lights up the black above it, and less of what is below, tinged like the edge that it falls from.
+        float over = max(-above - y, 0.0);
+        float beneath = max(y - below, 0.0);
+        float upper = 1.0 - smoothstep(-1.5, 1.5, y);
+        float lit = (exp(-over / (3.0 + 6.0 * strands.w)) * 0.26 + exp(-over / (12.0 + 12.0 * strands.w)) * 0.2) * upper + exp(-beneath / (3.0 + 7.0 * strands.w)) * 0.24 * (1.0 - upper);
+        lit *= (0.4 + 0.6 * strands.w) * shown * smoothstep(0.02, 0.6, swell);
+        float tinge = clamp(mix(-other, apart, upper) / 5.0, -1.0, 1.0) * 0.4;
+        rgb += lit * (float3(1.0) + tinge * float3(-1.0, 0.1, 1.0));
+        // Along the rim it runs up and down a little way, taken apart into its colours.
+        float side = exp(-square(depth / 1.5)) * exp(-abs(y) / (10.0 + 26.0 * strands.w)) * smoothstep(0.55, 0.95, abs(x)) * (0.3 + 0.6 * strands.w) * glass;
+        rgb += side * mix(float3(0.6, 0.88, 1.0), float3(1.0, 0.82, 0.6), smoothstep(-14.0, 14.0, y * (x < 0.0 ? 1.0 : -1.0) + apart * 3.0)) * wake;
+    }
+
+    // Under an answer the same light lies along the lower edge. It rises with the voice that reads the answer out.
+    if (beam > 0.003 && spread > 0.3) {
+        float lean = x - 0.16 * sin(turns.x * 0.6);
+        float middle_ = exp(-square(lean / 0.6));
+        float ends = 1.0 - smoothstep(0.6, 0.97, abs(x));
+        float crest = 1.1 + 11.0 * strands.w * strands.w * middle_ * (0.6 + 0.4 * sin(1.7 * x + turns.y));
+        float apart = (0.6 + 2.0 * strands.w) * sin(1.2 * x + turns.w);
+        float3 light = float3(0.0);
         float3 sum = float3(0.0);
         for (int i = 0; i < 7; i++) {
             float k = float(i) / 3.0 - 1.0;
-            float3 l = lobes(y + k * apart, tall, lean, 1.1 + 0.35 * strands.w);
             float3 w = prism(k);
-            beam += (l.x * float3(1.00, 0.46, 0.44) + l.y * float3(0.40, 0.66, 1.00) + l.z * float3(0.90, 0.78, 1.00)) * w;
+            light += smoothstep(-1.1, 1.1, crest - height + k * apart) * w;
             sum += w;
         }
-        beam = beam / sum;
-        rgb += (float3(1.0) - exp(-beam * (2.0 + 0.7 * strands.w))) * taper;
+        light = (float3(1.0) - exp(-light / sum * 2.6)) * ends * mix(0.75, 1.0, middle_);
+        float up = max(height - crest, 0.0);
+        float3 tint = float3(1.0) + 0.26 * sin(turns.w + 0.9 * x) * float3(-0.9, -0.05, 0.75);
+        float3 mist = clamp(tint, 0.0, 1.4) * (0.34 * exp(-up / (4.0 + 7.0 * strands.w)) + 0.3 * exp(-up / (17.0 + 12.0 * strands.w))) * mix(0.3, 1.0, middle_) * ends;
+        float shine = beam * (0.45 + 0.55 * strands.w) * smoothstep(0.3, 0.9, spread);
+        rgb += (light + mist) * shine;
+        a = mix(a, 1.0, clamp((light.g + mist.g) * shine, 0.0, 1.0));
     }
 
     // Over something bright the rim is shaded, or clear glass would have no outline there.
@@ -212,7 +249,7 @@ half4 main(float2 p) {
 internal class DropLook(
     val island: Rect, val middle: Offset, val reach: Size, val corner: Float, val neck: Float, val spread: Float,
     val grown: Float, val unit: Float, val strands: FloatArray, val turns: FloatArray, val line: Float,
-    val wake: Float, val foot: Float, val glow: Float, val time: Float, val bright: Float
+    val wake: Float, val foot: Float, val glow: Float, val time: Float, val bright: Float, val beam: Float = 0f
 )
 
 /** The compiled shader, or a simpler drawing on phones older than Android 13. */
@@ -242,6 +279,7 @@ internal class DropPainter {
         setFloatUniform("glow", look.glow)
         setFloatUniform("time", look.time)
         setFloatUniform("bright", look.bright)
+        setFloatUniform("beam", look.beam)
     }
 
     /** For the recorded Home Screen, which it bends in the glass. */
@@ -365,7 +403,7 @@ internal sealed interface Pose {
     data object Gone : Pose
     data object Drop : Pose
     data object Thinking : Pose
-    data class Card(val height: Float, val foot: Float, val listening: Boolean = false) : Pose
+    data class Card(val height: Float, val foot: Float, val listening: Boolean = false, val field: Boolean = false) : Pose
 
     /** The whole of a screen [height] points tall, for the conversation. */
     data class Full(val height: Float) : Pose
@@ -400,31 +438,34 @@ internal class DropMotion(private val top: Float, private val rise: Float, priva
         when (pose) {
             Pose.Drop -> {
                 val fresh = grown.value < 0.5f && spread.value < 0.1f
-                launch { middle.animateTo(top + TALL, hertz(2.3f, 0.78f)) }
+                // On an iPad it lets go of the edge after 180 milliseconds and hangs still after 350, with its light on almost from the first.
+                launch { middle.animateTo(top + TALL, iosFloat(0.34f, 0.86f)) }
+                launch { tall.animateTo(TALL, iosFloat(0.36f, if (fresh) 0.74f else 0.86f)) }
                 launch {
-                    if (fresh) delay(30L)
-                    tall.animateTo(TALL, hertz(2f, if (fresh) 0.62f else 0.8f))
+                    if (fresh) delay(40L)
+                    wide.animateTo(WIDE, iosFloat(0.38f, if (fresh) 0.74f else 0.86f))
                 }
+                launch { spread.animateTo(0f, tween(200)) }
+                launch { grown.animateTo(1f, tween(290, easing = CubicBezierEasing(0.4f, 0f, 0.4f, 1f))) }
                 launch {
-                    if (fresh) delay(90L)
-                    wide.animateTo(WIDE, hertz(1.7f, if (fresh) 0.6f else 0.8f))
-                }
-                launch { spread.animateTo(0f, tween(220)) }
-                launch { grown.animateTo(1f, tween(400, easing = CubicBezierEasing(0.4f, 0f, 0.4f, 1f))) }
-                launch {
-                    if (fresh) delay(160L)
-                    wake.animateTo(1f, tween(420))
+                    if (fresh) delay(70L)
+                    wake.animateTo(1f, tween(300))
                 }
             }
             Pose.Thinking -> {
-                // It draws itself together into a black capsule, and the light goes out.
-                flat(CAPSULE_TALL, CAPSULE_WIDE, 24f, iosFloat(0.38f, 0.86f), Ios.ISLAND_CORNER)
-                launch { wake.animateTo(0f, tween(150)) }
+                // It draws itself together into a black capsule, and its light into one bright point: see Thought.
+                flat(CAPSULE_TALL, CAPSULE_WIDE, 24f, iosFloat(0.33f, 0.88f), Ios.ISLAND_CORNER)
+                launch { wake.animateTo(0f, tween(110)) }
             }
             is Pose.Card -> {
                 // The card is there before its words are. A change of its height, once it is open, is quicker.
                 val still = spread.value > 0.95f && wide.value > card * 0.49f && wide.value < card * 0.51f
-                flat(pose.height, card, pose.foot, if (still) iosFloat(0.34f, 0.95f) else iosFloat(0.42f, 0.84f), Ios.ISLAND_CORNER)
+                when {
+                    still -> flat(pose.height, card, pose.foot, iosFloat(0.34f, 0.95f), Ios.ISLAND_CORNER)
+                    // The field of Search or Ask comes with a little more swing across than down.
+                    pose.field -> flat(pose.height, card, pose.foot, Motion.fall(), Ios.ISLAND_CORNER, Motion.field())
+                    else -> flat(pose.height, card, pose.foot, iosFloat(0.35f, 0.86f), Ios.ISLAND_CORNER)
+                }
                 launch { wake.animateTo(if (pose.listening) 1f else 0f, tween(if (pose.listening) 380 else 220)) }
             }
             is Pose.Full -> {
@@ -459,10 +500,10 @@ internal class DropMotion(private val top: Float, private val rise: Float, priva
     }
 
     /** Any flat shape: it hangs from where the island is. */
-    private fun CoroutineScope.flat(height: Float, width: Float, clear: Float, spring: AnimationSpec<Float>, round: Float) {
+    private fun CoroutineScope.flat(height: Float, width: Float, clear: Float, spring: AnimationSpec<Float>, round: Float, across: AnimationSpec<Float> = spring) {
         launch { middle.animateTo(rise + height / 2f, spring) }
         launch { tall.animateTo(height / 2f, spring) }
-        launch { wide.animateTo(width / 2f, spring) }
+        launch { wide.animateTo(width / 2f, across) }
         launch { corner.animateTo(round, spring) }
         launch { foot.animateTo(clear, tween(240)) }
         launch { spread.animateTo(1f, tween(170)) }
@@ -481,8 +522,5 @@ internal class DropMotion(private val top: Float, private val rise: Float, priva
         private const val SEED_TALL = 12f
         private const val SEED_AT = 20f
         private const val LEAVES = 380
-
-        private fun hertz(rate: Float, damping: Float) =
-            spring<Float>(damping, (2f * PI.toFloat() * rate).pow(2), 0.01f)
     }
 }

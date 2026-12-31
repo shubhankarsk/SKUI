@@ -85,6 +85,7 @@ uniform float4 tint;
 uniform float2 light;
 uniform float2 touch;
 uniform float glow;
+uniform float dim;
 
 float edgeDistance(float2 p) {
     float2 q = abs(p) - size * 0.5 + float2(radius);
@@ -119,6 +120,8 @@ half4 main(float2 position) {
         color.r = look(at - shift * (1.0 - fringe)).r;
         color.b = look(at - shift * (1.0 + fringe)).b;
     }
+    // As dark as the photo is shown around it.
+    color.rgb *= 1.0 - dim;
     color = color * (1.0 - tint.a) + float4(tint.rgb * tint.a, tint.a);
 
     float facing = dot(normal, light);
@@ -177,8 +180,20 @@ class GlassRoom {
     var at: LayoutCoordinates? = null
 }
 
-/** Another photo than Home's behind the glass, how bright it is, and how much darker it is shown. In [room] it fills that, and else the whole window. */
-class GlassPhoto(val backdrop: Bitmap?, val frosted: Bitmap?, val light: Float, val room: GlassRoom? = null, val shade: Float = 0f)
+/**
+ * Another photo than Home's behind the glass, how bright it is, and how much darker it is shown, which counts for the clock's digits in [shade] and for all glass
+ * in [dim]. In [room] it fills that, and else the whole window.
+ */
+class GlassPhoto(val backdrop: Bitmap?, val frosted: Bitmap?, val light: Float, val room: GlassRoom? = null, val shade: Float = 0f, val dim: Float = 0f)
+
+/** How much darker the softened wallpaper is shown behind the App Library and Today View. White words have to be read on a bright one, too. */
+fun frostDim(): Float = (0.06f + 0.34f * LauncherState.light).coerceIn(0.08f, 0.34f)
+
+/** That and the owner's own dimming of the wallpaper, one after the other. */
+private fun dimmed(onFrost: Boolean): Float {
+    val own = LauncherState.prefs.wallpaperDim.coerceIn(0f, 0.9f)
+    return if (onFrost) 1f - (1f - own) * (1f - frostDim()) else own
+}
 
 val LocalGlassPhoto = staticCompositionLocalOf<GlassPhoto?> { null }
 
@@ -245,7 +260,7 @@ internal fun moduleMatrix(dim: Float): FloatArray {
 
 private class LensShape(
     val width: Float, val height: Float, val radius: Float, val rim: Float, val bend: Float,
-    val pixel: Float, val tint: Color, val light: Offset, val touch: Offset, val glow: Float
+    val pixel: Float, val tint: Color, val light: Offset, val touch: Offset, val glow: Float, val dim: Float
 )
 
 private val nothing: Bitmap by lazy { Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888) }
@@ -270,6 +285,7 @@ private class Lens {
         shader.setFloatUniform("light", shape.light.x, shape.light.y)
         shader.setFloatUniform("touch", shape.touch.x, shape.touch.y)
         shader.setFloatUniform("glow", shape.glow)
+        shader.setFloatUniform("dim", shape.dim)
     }
 
     /** Bends a photo that covers the screen. With no photo only the light on the glass is drawn. */
@@ -310,6 +326,8 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false, haze
         other != null -> if (onFrost) other.frosted else if (frost) other.frosted ?: other.backdrop else other.backdrop
         else -> if (onFrost) LauncherState.frosted else if (frost) LauncherState.frosted ?: LauncherState.backdrop else LauncherState.backdrop
     }
+    // What the photo is darkened by where no glass lies on it. Glass that forgets it shines like a lamp on a bright wallpaper.
+    val shaded = other?.dim ?: dimmed(onFrost)
     val live = LocalGlassSource.current
     val presence = LocalGlassPresence.current
     val shape = ContinuousShape(radius)
@@ -410,6 +428,7 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false, haze
                         dstOffset = IntOffset(at.x.roundToInt(), at.y.roundToInt()),
                         dstSize = IntSize((backdrop.width * scale).roundToInt(), (backdrop.height * scale).roundToInt())
                     )
+                    drawRect(Color.Black.copy(alpha = shaded))
                 }
                 drawRect(tint)
                 drawRect(Color.White.copy(alpha = 0.12f * press.value.coerceIn(0f, 1f)))
@@ -422,7 +441,7 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false, haze
                 width = size.width, height = size.height,
                 radius = minOf(radius.toPx(), size.minDimension / 2f), rim = rim,
                 bend = rim * 3.4f * prefs.refraction * arrived, pixel = 1.dp.toPx(), tint = tint,
-                light = GlassLight.direction, touch = touch, glow = press.value.coerceIn(0f, 1f)
+                light = GlassLight.direction, touch = touch, glow = press.value.coerceIn(0f, 1f), dim = if (live != null) 0f else shaded
             )
             if (live != null && behind != null) {
                 // Blur and lens as one effect draw nothing at all on a Galaxy, although each of them works by itself: Home was seen through the glass, sharp and

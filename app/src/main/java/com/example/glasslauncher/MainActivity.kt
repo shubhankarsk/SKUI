@@ -25,6 +25,7 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.os.Process
@@ -34,6 +35,7 @@ import android.os.UserManager
 import android.util.DisplayMetrics
 import android.view.KeyEvent
 import android.widget.Toast
+import android.window.SplashScreen
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -347,7 +349,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (Homecoming.answer(intent)) LauncherState.store.aimsAtIcons = true
+        Homecoming.answer(intent)
         // Coming back from an app keeps the page; pressing Home on the Home Screen goes to page one.
         if (intent.hasCategory(Intent.CATEGORY_HOME) && !wasStopped) {
             if (siri.shown) siri.end() else homeSignal++
@@ -475,7 +477,10 @@ class MainActivity : ComponentActivity() {
             .setClassName(app.packageName, app.activityName)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
         // SKUI grows the icon into a full screen itself; the app's window fades in on top as that lands.
-        val zoom = ActivityOptions.makeCustomAnimation(this, R.anim.app_open, R.anim.app_hold).toBundle()
+        val way = ActivityOptions.makeCustomAnimation(this, R.anim.app_open, R.anim.app_hold)
+        // Android would show the icon once more, in the middle of an empty window. The colour alone goes on from where SKUI's own ends.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) way.setSplashScreenStyle(SplashScreen.SPLASH_SCREEN_STYLE_SOLID_COLOR)
+        val zoom = way.toBundle()
         if (app.user != null) {
             // Android itself offers to switch work apps back on if they are paused.
             runCatching {

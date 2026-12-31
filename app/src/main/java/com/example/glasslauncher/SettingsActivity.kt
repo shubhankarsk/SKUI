@@ -1169,9 +1169,8 @@ internal fun SettingsScreen(
                     }
                     Footer(
                         colors,
-                        "At 100% everything moves at the speed measured on an iPhone. Closing apps into their icons: " +
-                            if (LauncherState.store.aimsAtIcons) "this phone offers it to other Home apps." else
-                                "this phone has not offered it to SKUI so far, so Samsung's own closing animation plays."
+                        "At 100% everything moves as fast as on iPadOS 27 and iOS, measured picture by picture. With SKUI Panels on, an app opens out of its " +
+                            "icon in one piece, and its icon flies home when you leave it. The window you swipe away is still moved by Samsung for a tenth of a second."
                     )
                 }
 

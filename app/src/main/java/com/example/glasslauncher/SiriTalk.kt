@@ -1,10 +1,5 @@
 package com.example.glasslauncher
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -37,18 +32,24 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -65,28 +66,44 @@ class Turn(val asked: String) {
     var reply by mutableStateOf<SiriReply?>(null)
 }
 
-/** The ring of eight soft dots that goes round while Siri thinks, [size] points across. */
+/**
+ * Six points of light in a ring [open] of the way out from [at], for points [u] pixels wide, after [seconds]. The ring
+ * creeps round once in eight seconds, while a swell runs round it in less than one. Measured on iPadOS 27.
+ */
+internal fun DrawScope.ring(at: Offset, u: Float, seconds: Float, open: Float = 1f, clear: Float = 1f) {
+    if (clear <= 0.004f) return
+    // It was one point until just now.
+    if (open < 0.4f) drawCircle(Color.White.copy(alpha = clear), 4.4f * u * (1f - open / 0.4f), at)
+    repeat(6) { index ->
+        val angle = 60f * index + 45f * seconds - 90f
+        val turn = angle * PI.toFloat() / 180f
+        val swell = 0.5f + 0.5f * cos(turn - 2f * PI.toFloat() * seconds / 0.87f)
+        val radius = (4.4f + (2f + 2.6f * swell * swell * (3f - 2f * swell) - 4.4f) * open.coerceIn(0f, 1f)) * u
+        val place = at + Offset(cos(turn), sin(turn)) * (12.7f * u * open)
+        val halo = radius * 2.3f
+        drawCircle(Brush.radialGradient(0.3f to Color.White.copy(alpha = 0.3f * clear), 1f to Color.Transparent, center = place, radius = halo), halo, place)
+        // The larger ones are drawn out a little along the ring.
+        val long = radius * (1f + 0.12f * swell * open.coerceIn(0f, 1f))
+        rotate(angle, place) { drawOval(Color.White.copy(alpha = clear), place - Offset(radius, long), Size(radius * 2f, long * 2f)) }
+    }
+}
+
+/** The ring that goes round while Siri thinks, [size] points across. */
 @Composable
 internal fun ThinkingDots(size: Float) {
-    val turn = rememberInfiniteTransition(label = "dots").animateFloat(0f, 1f, infiniteRepeatable(tween(2100, easing = LinearEasing)), label = "dots_turn")
-    Canvas(Modifier.size(pt(size)).semantics { contentDescription = "Siri is thinking" }) {
-        // In thirty-sixths of its width, the size it was measured at.
-        val u = this.size.minDimension / 36f
-        repeat(8) { index ->
-            val angle = 2.0 * PI * (index / 8.0 + turn.value)
-            val at = center + Offset(cos(angle).toFloat(), sin(angle).toFloat()) * (13.6f * u)
-            // A slow swell runs round the ring the other way.
-            val big = 0.5f + 0.5f * sin(2.0 * PI * (index / 8.0 - 2.0 * turn.value)).toFloat()
-            val radius = (2.9f + 0.7f * big) * u
-            drawCircle(
-                Brush.radialGradient(
-                    0f to Color.White.copy(alpha = 0.85f + 0.15f * big), 0.42f to Color.White.copy(alpha = 0.8f + 0.15f * big),
-                    0.62f to Color.White.copy(alpha = 0.22f), 1f to Color.White.copy(alpha = 0f), center = at, radius = radius * 2f
-                ),
-                radius * 2f, at
-            )
-        }
+    val seconds = rememberSeconds()
+    Canvas(Modifier.size(pt(size)).semantics { contentDescription = "Siri is thinking" }) { ring(center, this.size.minDimension / 36f, seconds.floatValue) }
+}
+
+/** Seconds since this came on the screen. */
+@Composable
+internal fun rememberSeconds(): MutableFloatState {
+    val seconds = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        val began = withFrameNanos { it }
+        while (true) withFrameNanos { seconds.floatValue = (it - began) / 1e9f }
     }
+    return seconds
 }
 
 /**

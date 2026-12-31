@@ -3,7 +3,7 @@
 ## SiriGlass
 
 The drop that Siri appears in (`SiriDrop.kt`) follows SiriGlass, https://github.com/haplollc/SiriGlass, at commit 4ba0bb0:
-the size of the settled drop, the rates of its three springs, and the way ink, light and the bands of the voice are
+the size of the settled drop, until version 0.24 the rates of its three springs, and the way ink, light and the bands of the voice are
 mixed. The code here was written anew for Android's shading language and Jetpack Compose, with changes to all of it.
 SiriGlass is used under this licence:
 

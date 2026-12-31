@@ -82,6 +82,10 @@ interface SiriFace {
     val turns: List<Turn>
     val loud: Float
     val stalled: Boolean
+
+    /** While an answer is being read out, and how loud that is just now, from 0 to 1. */
+    val speaking: Boolean get() = false
+    fun voiced(): Float = 0f
     var covering: Boolean
     fun tap()
     fun touch()
@@ -183,7 +187,7 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
     override val turns = mutableStateListOf<Turn>()
     override var loud by mutableFloatStateOf(0f)
         private set
-    var speaking by mutableStateOf(false)
+    override var speaking by mutableStateOf(false)
         private set
     /** A detail is still missing, but nobody said it in time. */
     override var stalled by mutableStateOf(false)
@@ -274,6 +278,8 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
 
     /** Pulling the card down opens the whole conversation, and folding it goes back to the card. */
     override fun unfold() = type()
+
+    override fun voiced(): Float = voice.loud()
 
     override fun fold() {
         if (reply == null) return end()

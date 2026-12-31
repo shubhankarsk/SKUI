@@ -17,7 +17,11 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.Locale
+import kotlin.math.floor
+import kotlin.math.log10
 
 /** English as it is spoken where the phone is, since that is the language Siri understands here. */
 internal fun spokenLocale(): Locale {
@@ -277,14 +281,94 @@ internal class Ear(
     }
 }
 
+/**
+ * How loud an answer is at every moment of it. An engine hands its sound over a little before it is played, so this is
+ * measured on the very sound that comes out of the speaker, and needs no microphone.
+ */
+internal class Loudness {
+    private val steps = ArrayList<Float>()
+    private var format = AudioFormat.ENCODING_PCM_16BIT
+    private var perStep = 0
+    private var sum = 0.0
+    private var count = 0
+    private var began = 0L
+
+    @Synchronized
+    fun clear() {
+        steps.clear()
+        perStep = 0
+        sum = 0.0
+        count = 0
+        began = 0L
+    }
+
+    /** The engine is about to hand over sound of this kind. */
+    @Synchronized
+    fun open(rate: Int, kind: Int, channels: Int) {
+        format = kind
+        perStep = (rate * channels.coerceAtLeast(1) * STEP / 1000).coerceAtLeast(1)
+    }
+
+    @Synchronized
+    fun add(sound: ByteArray) {
+        if (perStep == 0) return
+        val data = ByteBuffer.wrap(sound).order(ByteOrder.LITTLE_ENDIAN)
+        val size = when (format) {
+            AudioFormat.ENCODING_PCM_8BIT -> 1
+            AudioFormat.ENCODING_PCM_FLOAT -> 4
+            else -> 2
+        }
+        while (data.remaining() >= size) {
+            val at = when (size) {
+                1 -> ((data.get().toInt() and 0xFF) - 128) / 128.0
+                4 -> data.getFloat().toDouble()
+                else -> data.getShort() / 32768.0
+            }
+            sum += at * at
+            if (++count == perStep) {
+                // Hearing goes by ratios, so loudness is counted in decibels: from 46 below the loudest possible sound to 12 below it.
+                val level = 10.0 * log10(sum / count + 1e-9)
+                steps += ((level + 46.0) / 34.0).coerceIn(0.0, 1.0).toFloat()
+                sum = 0.0
+                count = 0
+            }
+        }
+    }
+
+    /** The first of it is being played at [now], in milliseconds. */
+    @Synchronized
+    fun begin(now: Long) {
+        began = now
+    }
+
+    /** How loud it is at [now]. An engine that keeps its sound to itself gets a calm, even light. */
+    @Synchronized
+    fun at(now: Long): Float {
+        if (began == 0L) return 0f
+        if (steps.isEmpty()) return 0.3f
+        val place = (now - began - LATE).toFloat() / STEP
+        val step = floor(place).toInt()
+        val from = steps.getOrElse(step) { 0f }
+        return from + (steps.getOrElse(step + 1) { 0f } - from) * (place - step)
+    }
+
+    private companion object {
+        /** Milliseconds that are measured together, and how long the sound takes to reach the speaker. */
+        const val STEP = 32
+        const val LATE = 60L
+    }
+}
+
 /** Reads answers aloud, in the voice chosen in Settings. Samsung keeps its own voices from other apps, so Google's come first. */
 internal class Speaker(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
     private val quiet = Quiet(context)
+    private val loudness = Loudness()
     private var engine: TextToSpeech? = null
     private var ready = false
     private var waiting: String? = null
     private var after: (() -> Unit)? = null
+    @Volatile
     private var turn = 0
 
     fun prepare() {
@@ -314,14 +398,26 @@ internal class Speaker(private val context: Context) {
             voice.setAudioAttributes(Quiet.speech)
             voice.dress(LauncherState.prefs.siriVoice, LauncherState.prefs.siriPace)
             voice.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) = Unit
+                override fun onStart(utteranceId: String?) = mine(utteranceId) { loudness.begin(SystemClock.uptimeMillis()) }
                 override fun onDone(utteranceId: String?) = ended(utteranceId)
+                override fun onBeginSynthesis(utteranceId: String?, sampleRateInHz: Int, audioFormat: Int, channelCount: Int) =
+                    mine(utteranceId) { loudness.open(sampleRateInHz, audioFormat, channelCount) }
+
+                override fun onAudioAvailable(utteranceId: String?, audio: ByteArray?) = mine(utteranceId) { if (audio != null) loudness.add(audio) }
 
                 @Deprecated("Android still asks for it")
                 override fun onError(utteranceId: String?) = ended(utteranceId)
             })
         }
         waiting?.let { speak(it) }
+    }
+
+    /** How loud it speaks just now, from 0 to 1. */
+    fun loud(): Float = loudness.at(SystemClock.uptimeMillis())
+
+    /** These calls come on a thread of the engine's, and some still belong to an answer that was cut short. */
+    private inline fun mine(id: String?, then: () -> Unit) {
+        if (id == turn.toString()) then()
     }
 
     private fun ended(id: String?) {
@@ -351,6 +447,7 @@ internal class Speaker(private val context: Context) {
     private fun speak(text: String) {
         waiting = null
         turn++
+        loudness.clear()
         quiet.hold(listening = false)
         val asked = engine?.speak(text, TextToSpeech.QUEUE_FLUSH, null, turn.toString())
         if (asked != TextToSpeech.SUCCESS) finished()

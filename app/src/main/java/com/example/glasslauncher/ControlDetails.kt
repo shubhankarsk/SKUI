@@ -134,7 +134,7 @@ internal fun DetailCard(
         if (under) Box(
             Modifier.requiredSize(narrow.first, narrow.second).graphicsLayer {
                 val p = open.value.coerceAtLeast(0f)
-                alpha = (1f - p * 3.2f).coerceIn(0f, 1f)
+                alpha = (1f - p * 3.6f).coerceIn(0f, 1f)
                 scaleX = between(1f, 1.5f, p)
                 scaleY = scaleX
             }, contentAlignment = Alignment.Center
@@ -142,7 +142,8 @@ internal fun DetailCard(
         Box(
             Modifier.requiredSize(broad.first, broad.second).graphicsLayer {
                 val p = open.value
-                alpha = ((p - 0.18f) / 0.5f).coerceIn(0f, 1f)
+                // What it holds can be seen while it is still as small as the button, and grows along.
+                alpha = ((p - 0.05f) / 0.36f).coerceIn(0f, 1f)
                 val now = between(from.width, to.width, p) / to.width
                 scaleX = now.coerceIn(0.2f, 1.2f)
                 scaleY = scaleX

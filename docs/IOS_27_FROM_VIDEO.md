@@ -41,7 +41,7 @@ Switched off, the panel stays, dark, with a flat line over the torch.
 | | Measured |
 |---|---|
 | Listening | The drop, 170 by 126. No words are shown |
-| Thinking | Black capsule 260 by 65 with a turning ring of eight soft dots, 36 across |
+| Thinking | Black capsule 260 by 65 with a turning ring of dots, 36 across. Six dots since 0.25, counted on the sharper picture of an iPad |
 | Answer | Card 374 wide, solid black, the last 90 points clear glass without blur, white handle 49 by 4. Text 17 to 18, regular. The question is not repeated |
 | Field | 374 by 104, text 20 at 37.5 from the left, lower half clear. What Return does stands behind the words in grey |
 | Under the field | Four apps and two things to do, on dark glass, 16 below it. For a question only a "Show Results" pill, 42 high |

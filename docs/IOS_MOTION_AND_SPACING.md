@@ -1,5 +1,7 @@
 # Match the iPhone with measured springs
 
+Since 0.25 the springs in SKUI are those of iPadOS 27 in `IPAD_MOTION.md`, which were measured on direct recordings. What this page says about springs is history. Its sizes still hold.
+
 Your recording fills the gap Apple leaves: iPhone system screens settle in roughly **0.2 to 0.4 seconds, almost always without bounce**. Only the closing app and the long-press menu overshoot, and only slightly. Spacing carries over with a single factor, because the S24+ screen has nearly the same shape as this iPhone's: **multiply points by 0.955 to get dp**. Glass brightens what lies behind it and strengthens its colour, which a plain white film cannot copy. iOS 27 changes the look of the glass and several gestures, but we found no evidence that it changed animation timing. SKUI can reproduce all of this on surfaces it draws itself. Android does not let it control another app's window, so opening and closing apps can only be imitated. The recording shows iOS 26, so nothing here is a first-hand iOS 27 measurement, and nothing was tested on your S24+.
 
 **How to read this.** Each value carries one of four labels.
@@ -135,7 +137,7 @@ SKUI's Lock Screen is also an ordinary screen of its own. Android still checks t
 **Two things to check on the phone.** Both need only the phone itself.
 
 - **Opening an app.** SKUI 0.16 starts the app about a tenth of a second after the tap, once the icon has grown over most of the screen, so that little of Samsung's own animation can be seen. A slow-motion recording of a few apps opening shows whether that is early or late enough.
-- **Closing an app.** SKUI Settings, under Motion, says whether One UI has offered to shrink apps into SKUI's icons. If it ever does, closing into the icon becomes possible.
+- **Closing an app.** Answered in 0.25: One UI does not lead its windows to SKUI's icons, so SKUI draws the way home itself, see `IPAD_MOTION.md`.
 
 An app opening lasts only about 26 frames at 120 Hz, so dropped frames show. SKUI's GitHub build is already optimised and not debuggable, which matters because [debug mode costs performance](https://developer.android.com/develop/ui/compose/performance?hl=en).
 

@@ -26,8 +26,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlin.math.sign
+import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
@@ -49,26 +53,60 @@ fun iosFloat(response: Float, damping: Float, speed: Float = 1f): SpringSpec<Flo
 }
 
 /**
- * How each move of the system goes, timed frame by frame on an iPhone. Apple publishes none of these, so
- * they are the springs that fit the recording, to within a frame of a 30 frame video.
+ * How each move of the system goes. Apple publishes none of these. They are the springs that fit iPadOS 27 as the owner's own iPad
+ * recorded it, 60 pictures a second, most of them to within a hundredth of the way (docs/IPAD_MOTION.md). What an iPhone does
+ * differently comes from an older recording of one.
  */
 object Motion {
     /** An icon growing into its app: there in under a quarter of a second, with no bounce at all. */
     fun open() = iosFloat(0.29f, 1f, speed())
-    /** The app falling back into its icon, with the slightest give. */
-    fun close() = iosFloat(0.38f, 0.86f, speed())
-    /** The Home Screen coming back into focus behind it. */
-    fun focus() = iosFloat(0.28f, 1f, speed())
+    /** The Home Screen behind an app that has just been left. It is the last thing to come to rest. */
+    fun home() = iosFloat(0.56f, 1f, speed())
+    /** Back into focus, where nothing has flown away over it. */
+    fun focus() = iosFloat(0.32f, 1f, speed())
     /** One page to the next. */
     fun page() = iosSpring<Float>(0.314f, 1f)
-    fun arrive() = iosFloat(0.4f, 1f, speed())
-    fun leave() = iosFloat(0.34f, 1f, speed())
-    /** A pulled panel springing back up to its place under the released finger. */
-    fun recoil() = iosFloat(0.42f, 0.86f, speed())
+    /** Notification Center on its way down, and up again with a long tail. */
+    fun arrive() = iosFloat(0.36f, 1f, speed())
+    fun leave() = iosFloat(0.42f, 1f, speed())
+    /** Control Center is there at once and gone quickly. */
+    fun appear() = iosFloat(0.34f, 1f, speed())
+    fun vanish() = iosFloat(0.314f, 1f, speed())
+    /** A pulled panel springing back up to its place under the released finger, a little too far and back. */
+    fun recoil() = iosFloat(0.48f, 0.68f, speed())
+    /** The next page of Control Center. */
+    fun leaf() = iosFloat(0.39f, 0.78f)
+    /** A control opening up into what it holds, and folding again without any play. */
+    fun unfold() = iosFloat(0.33f, 0.86f)
+    fun fold() = iosFloat(0.26f, 0.95f)
+    /** Notifications of one app coming out of their pile, and whatever lies below them making room. */
+    fun <T> pile() = iosSpring<T>(0.525f, 0.91f)
+    /** The cards of the App Library, each on its own way out of the Dock and back into it. */
+    fun card() = iosFloat(0.34f, 0.8f, speed())
+    fun cardUp() = iosFloat(0.36f, 0.95f, speed())
+    fun cardBack() = iosFloat(0.32f, 0.92f, speed())
+    /** The apps of a category or a folder spreading out, and drawing together again. */
+    fun spread() = iosFloat(0.48f, 1f, speed())
+    fun gather() = iosFloat(0.33f, 0.95f, speed())
+    /** The field of "Search or Ask" and what it suggests. */
+    fun field() = iosFloat(0.4f, 0.73f)
+    fun fall() = iosFloat(0.41f, 0.82f)
     /** How much of its size the Home Screen gives up while something opens over it. */
     const val SINK = 0.065f
 
     private fun speed() = LauncherState.prefs.animationSpeed
+}
+
+/**
+ * How much is left of a way, from 1 to 0, [t] seconds after setting off on a spring of [response] and [damping]. [push] is how fast it is
+ * already going, in ways a second, and less than nothing towards the end. For moves that several windows draw from one clock.
+ */
+internal fun left(t: Float, response: Float, damping: Float, push: Float = 0f): Float {
+    if (t <= 0f) return 1f
+    val pace = 2f * PI.toFloat() / response
+    if (damping > 0.999f) return exp(-pace * t) * (1f + (push + pace) * t)
+    val swing = pace * sqrt(1f - damping * damping)
+    return exp(-damping * pace * t) * (cos(swing * t) + (push + damping * pace) / swing * sin(swing * t))
 }
 
 /** Lists on iOS lose a five-hundredth of their speed every millisecond, however fast they were going. */
@@ -153,8 +191,8 @@ private class RubberBand(private val scope: CoroutineScope, private val vertical
     override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
         val speed = along(available)
         if (abs(speed) < 60f) return Velocity.Zero
-        // Arriving at the end with speed left over: overshoot, then settle.
-        scope.launch { shift.animateTo(0f, iosSpring(0.5f, 1f), speed.coerceIn(-9000f, 9000f) * 0.6f) }
+        // Arriving at the end with speed left over, it runs on into the bounce with all of it, and takes longer to come back.
+        scope.launch { shift.animateTo(0f, iosSpring(0.65f, 1f), speed.coerceIn(-9000f, 9000f)) }
         return velocityOf(speed)
     }
 }

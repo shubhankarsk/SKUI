@@ -115,6 +115,10 @@ From the owner's third and fourth recordings of 30 December 2026. Everything her
 
 Still Samsung's: the pop-up of a new notification, and the volume slider in other apps.
 
+## Leaving an app (0.25)
+
+The way of an app into its icon is SKUI's own since 0.25, see `IPAD_MOTION.md`. An app with a live activity still goes into the island, as below.
+
 ## An app going into the island (0.24)
 
 From the owner's fifth recording. An app with a live activity is swiped away, and its window ends left of the island.

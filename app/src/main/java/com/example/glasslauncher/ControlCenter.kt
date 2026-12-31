@@ -301,9 +301,9 @@ fun ControlCenter(
             // From one card into another there is nothing to grow out of again.
             if (card == null) cardFrom = LauncherState.controls.firstOrNull { it.id == next.slot } ?: LauncherState.controls.firstOrNull { it.id == "connectivity" && next in setOf(Detail.Wifi, Detail.Bluetooth) }
             card = next
-            spread.animateTo(1f, iosFloat(0.42f, 0.8f))
+            spread.animateTo(1f, Motion.unfold())
         } else if (card != null) {
-            spread.animateTo(0f, iosFloat(0.36f, 0.92f))
+            spread.animateTo(0f, Motion.fold())
             card = null
         }
     }
@@ -313,7 +313,7 @@ fun ControlCenter(
     var stretch by remember { mutableStateOf(Offset.Zero) }
     val leaf = remember { Animatable(0f) }
     fun turnTo(page: Int, speed: Float = 0f) {
-        scope.launch { leaf.animateTo(page.toFloat(), iosFloat(0.36f, 1f), speed) }
+        scope.launch { leaf.animateTo(page.toFloat(), Motion.leaf(), speed) }
     }
     // How things would look if the finger let go now. Saved only when it does.
     var preview by remember { mutableStateOf<List<ControlSlot>?>(null) }
@@ -802,8 +802,8 @@ fun ControlCenter(
         AnimatedVisibility(
             visible = player && song != null,
             modifier = Modifier.zIndex(3f),
-            enter = fadeIn(tween(140)) + scaleIn(iosFloat(0.42f, 0.82f), 0.35f, from),
-            exit = fadeOut(tween(200)) + scaleOut(tween(240), 0.35f, from)
+            enter = fadeIn(tween(90)) + scaleIn(Motion.unfold(), 0.35f, from),
+            exit = fadeOut(tween(150)) + scaleOut(Motion.fold(), 0.35f, from)
         ) {
             Box(
                 Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f))
