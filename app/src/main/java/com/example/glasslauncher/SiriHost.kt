@@ -18,6 +18,7 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
+import android.os.SystemClock
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.provider.ContactsContract
@@ -144,6 +145,7 @@ internal fun personal(ask: Ask): Boolean = when (ask) {
     is Ask.Fact, is Ask.Weather, is Ask.Money, is Ask.Look, is Ask.Think, is Ask.Say, is Ask.Need, is Ask.Torch, is Ask.Volume,
     is Ask.Brightness, is Ask.Media, Ask.Care, Ask.Bye -> false
     is Ask.Device -> ask.what != "battery" && ask.what != "lock"
+    is Ask.Many -> ask.asks.any { personal(it) }
     else -> true
 }
 
@@ -202,7 +204,12 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
     private var work: Job? = null
     private var leave: Job? = null
     private var slot: Slot? = null
+    /** What was asked last and in which words, for "and tomorrow" and "text her". It outlasts Siri's visit by two minutes, and is nowhere but here. */
     private var last: Ask? = null
+    private var lastSaid = ""
+    private var lastAt = 0L
+    /** The phone's switches that are pressed once Siri has left the screen. */
+    private val presses = ArrayList<Pair<String, Boolean?>>()
     private var byHand = false
     private var asking: CompletableDeferred<Map<String, Boolean>>? = null
     private val permissions = activity.registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { given ->
@@ -222,7 +229,7 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
         work?.cancel()
         reply = null
         slot = null
-        last = null
+        if (SystemClock.uptimeMillis() - lastAt > 120_000L) last = null
         asked = ""
         words = ""
         stalled = false
@@ -325,6 +332,8 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
         // A launcher runs all day, so it does not keep a voice loaded for the next time.
         voice.end()
         HeySiri.release(this)
+        if (presses.isNotEmpty()) PhoneControls.pressAll(activity.applicationContext, presses.toList(), audio)
+        presses.clear()
         onGone()
     }
 
@@ -382,10 +391,14 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
             val known = names()
             val now = LocalDateTime.now()
             val ask = withContext(Dispatchers.Default) {
-                (if (open == null) follow(text, last, now) else null) ?: understand(text, known, now, open)
+                sense(text, known, now, open, last, lastSaid)
             }
             slot = null
-            last = ask
+            if (ask != Ask.Bye) {
+                last = ask
+                if (open == null) lastSaid = text
+            }
+            lastAt = SystemClock.uptimeMillis()
             val answer = runCatching { answer(ask, open) }.getOrElse {
                 if (it is CancellationException) throw it
                 SiriReply("Something went wrong with that. Please try again.")
@@ -565,6 +578,8 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
         is Ask.Search -> go(Intent(Intent.ACTION_WEB_SEARCH).putExtra(SearchManager.QUERY, ask.words))
         is Ask.Notices -> notices(ask.from)
         is Ask.Device -> device(ask.what)
+        is Ask.Switch -> switch(ask.id, ask.on)
+        is Ask.Many -> many(ask.asks)
         is Ask.Need -> SiriReply(ask.question, slot = ask.slot)
         is Ask.Say -> if (ask.words.startsWith("Try:")) SiriReply("Here are some things you can ask.", SiriCard.Examples) else SiriReply(ask.words)
         Ask.Care -> care()
@@ -577,6 +592,34 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
                 null
             }
         }
+    }
+
+    /** One after the other. What they say is put together, and the last one that has something to show shows it. */
+    private suspend fun many(asks: List<Ask>): SiriReply? {
+        val told = ArrayList<SiriReply>()
+        asks.forEachIndexed { index, ask ->
+            val reply = carryOut(ask, null)
+            // Music that pauses says nothing by itself.
+            if (reply != null) told.add(reply) else if (index == asks.lastIndex && told.none { it.buttons.isNotEmpty() }) return null
+        }
+        if (told.isEmpty()) return null
+        val shows = told.lastOrNull { it.card != null } ?: told.last()
+        return SiriReply(
+            told.joinToString(" ") { it.say }, shows.card, told.lastOrNull { it.buttons.isNotEmpty() }?.buttons ?: emptyList(), told.last().slot,
+            // Long enough to read all of it.
+            stay = if (told.any { it.slot != null || it.buttons.isNotEmpty() || it.stay == 0L }) 0L else told.sumOf { it.stay } + 600L
+        )
+    }
+
+    /** Presses one of the phone's switches. That happens in Samsung's own panel, out of sight, and only when nothing of Siri is in the way any more. */
+    private fun switch(id: String, on: Boolean?): SiriReply? {
+        val name = kindOf(id)?.label ?: return device(id)
+        val now = PhoneControls.state(activity, id, audio)
+        if (on != null && now == on) return SiriReply("$name is already ${if (on) "on" else "off"}.", stay = 1500L)
+        if (!PhoneControls.reaches(activity, id)) return device(id)
+        presses.add(id to on)
+        val to = on ?: now?.not()
+        return SiriReply(if (to == null) "Switching $name." else "Turning ${if (to) "on" else "off"} $name.", stay = 700L)
     }
 
     private fun care(): SiriReply {

@@ -155,6 +155,9 @@ internal fun isPanel(title: String, names: List<String>): Boolean {
     return names.none { "biometric" in it || "global_action" in it || "credential" in it }
 }
 
+/** Whose windows may be sent away right after earbuds have connected. */
+private val signers = listOf("com.android.systemui", "com.android.bluetooth", "com.samsung.", "com.sec.")
+
 /** Whether it is a notification that has popped up, and not the bar with the clock, which is there all the time. */
 internal fun isPopUp(place: Rect, wide: Int, tall: Int, density: Float): Boolean =
     place.width() > wide * 0.5f && place.top < 90 * density && place.bottom > 66 * density && place.height() < tall * 0.5f
@@ -342,6 +345,11 @@ class PanelHands : AccessibilityService() {
         return shoot(app)
     }
 
+    /** The windows of apps that can be seen right now, only as numbers. Nothing is asked about what is in them. */
+    internal suspend fun appWindows(): Set<Int> = withContext(Dispatchers.Default) {
+        runCatching { windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.map { it.id }.toSet() }.getOrDefault(emptySet())
+    }
+
     /** A picture of the screen as it is, if this phone gives one. Android gives only a few in a second, so a second one may have to wait. */
     private suspend fun shoot(window: Int? = null): Bitmap? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
@@ -463,6 +471,19 @@ class PanelHands : AccessibilityService() {
     /** Where Samsung shows a notification that has just come, or null. */
     internal suspend fun popUp(): Rect? = withContext(Dispatchers.Default) {
         samsungs().map { it.first }.firstOrNull { isPopUp(it, resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels, resources.displayMetrics.density) }
+    }
+
+    /** The small sign with which Samsung greets earbuds, whichever of its apps that comes from, and what that calls itself. Asked for only right after they have connected. */
+    internal suspend fun greeting(): Pair<Rect, String>? = withContext(Dispatchers.Default) {
+        val screen = resources.displayMetrics
+        runCatching {
+            windows.firstNotNullOfOrNull { one ->
+                val place = Rect().also { one.getBoundsInScreen(it) }
+                if (!isSign(place, screen.widthPixels, screen.heightPixels, screen.density)) return@firstNotNullOfOrNull null
+                val from = one.root?.packageName?.toString() ?: return@firstNotNullOfOrNull null
+                if (from == packageName || signers.none { from.startsWith(it) }) null else place to from
+            }
+        }.getOrNull()
     }
 
     /** Sends that notification back up, the way a finger would. It stays in the list. Whatever lies over it has to let touches through by then. */

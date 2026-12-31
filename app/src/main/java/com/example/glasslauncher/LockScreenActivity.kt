@@ -18,6 +18,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -32,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -68,11 +70,16 @@ object LockScreen {
         // Holding the phone to the ear during a call also turns the screen off.
         if (context.getSystemService(AudioManager::class.java).mode != AudioManager.MODE_NORMAL) return
         shownAt = SystemClock.uptimeMillis()
+        if (used) PhoneFeed.leftAt = System.currentTimeMillis()
+        used = false
         LockDesigns.locked()
         open(EdgeService.running ?: context)
     }
 
     private var shownAt = 0L
+
+    /** Somebody has opened the phone since the screen last went dark. */
+    internal var used = true
 
     /** Some phones drop a screen started while the display is off, so this tries again as it lights up. */
     fun showAgain(context: Context) {
@@ -230,6 +237,7 @@ class LockScreenActivity : ComponentActivity() {
 
     private fun leave() {
         if (isFinishing) return
+        LockScreen.used = true
         // From here on Home is on its own.
         Crossing.end()
         finish()
@@ -293,6 +301,7 @@ class LockScreenActivity : ComponentActivity() {
     private fun passThrough() {
         if (freed) return
         freed = true
+        LockScreen.used = true
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         Crossing.begin {
             bare = true
@@ -316,6 +325,9 @@ class LockScreenActivity : ComponentActivity() {
     }
 }
 
+/** How much darker the photo is behind the open list, as measured on an iPhone. */
+private const val DUSK = 0.36f
+
 @Composable
 internal fun LockFace(
     wakes: Int, dawns: Int, opened: Int, known: Boolean, secure: Boolean, bare: () -> Boolean,
@@ -325,6 +337,7 @@ internal fun LockFace(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
+    val shelf = remember { Shelf() }
     val topInset = rememberTopInset()
     val battery = rememberBattery()
     // How far the sheet has been lifted, as a share of the screen's height.
@@ -387,8 +400,9 @@ internal fun LockFace(
         gone = false
         look.snapTo(1f)
         lift.snapTo(0f)
-        list.scrollToItem(0)
     }
+    // Whenever the screen lights up the notifications lie low again.
+    LaunchedEffect(wakes, dawns) { list.scrollToItem(0) }
     LaunchedEffect(opened) { if (opened > 0) fly(0f) }
 
     // The screen comes up out of black, the words ahead of the photo.
@@ -440,11 +454,16 @@ internal fun LockFace(
             delay(2000L)
         }
     }
+    // The photo darkens behind the notifications once they are on their way up, and takes half a second for that. It is the last thing to clear up again.
+    val raised by remember { derivedStateOf { shelf.extra > 0 && shelf.low(list) < 0.62f } }
+    val dusk = animateFloatAsState(if (raised) 1f else 0f, tween(520, easing = FastOutSlowInEasing), label = "dusk")
+    // With the clock out of sight the time stands beside the island.
+    val away by remember { derivedStateOf { list.firstVisibleItemIndex > 0 } }
     val haptics = LocalHapticFeedback.current
     val latestStudio by rememberUpdatedState(onStudio)
     val design = LockDesigns.now
     val face = LockDesigns.look
-    val glassPhoto = remember(face, design.home) { face?.let { GlassPhoto(it.backdrop, it.frosted, it.light, shade = shadeOf(it, design)) } }
+    val glassPhoto = remember(face, design.home) { face?.let { GlassPhoto(it.backdrop, it.frosted, it.light, shade = shadeOf(it, design), soft = it.soft) } }
     CompositionLocalProvider(LocalGlassPhoto provides glassPhoto) { Box(
         Modifier
             .fillMaxSize()
@@ -461,7 +480,7 @@ internal fun LockFace(
                 )
             }
             .liftable(
-                canLift = { !gone && !list.canScrollForward },
+                canLift = { !gone && (shelf.bare || !list.canScrollForward) },
                 onStart = { },
                 onLift = { dy ->
                     if (!gone) {
@@ -492,7 +511,7 @@ internal fun LockFace(
                 LockDesigns.measured(it.width, it.height)
             }
     ) {
-        CoverSheet({ lift.value }, { look.value }, bare)
+        CoverSheet({ lift.value }, { look.value }, bare) { DUSK * dusk.value }
         Box(Modifier.fillMaxSize().drawBehind { if (light() < 1f) drawRect(Color.Black.copy(alpha = 1f - light())) })
         Box(
             Modifier.fillMaxSize().graphicsLayer {
@@ -501,19 +520,19 @@ internal fun LockFace(
                 alpha = (light() * 2.2f).coerceIn(0f, 1f)
             }
         ) {
+            val low = design.low && design.widgets.isNotEmpty()
             NoticeBoard(
-                topInset = topInset, bottomInset = pt(Ios.CORNER_UP + 60f), locked = true, active = true, state = list,
+                topInset = topInset, bottomInset = pt(noticesEnd(low)), locked = true, active = true, state = list,
                 onOpen = { notice -> ask { PhoneFeed.open(context, notice) } }, onAction = { ask(it) },
-                line = line, clock = { look.value }
+                line = line, clock = { look.value }, shelf = shelf, low = low
             )
             val empty = PhoneFeed.connected && PhoneFeed.notices.none { !it.secret }
-            val low = design.low && design.widgets.isNotEmpty() && empty && PhoneFeed.media == null
             if (low) {
                 Box(Modifier.align(Alignment.BottomCenter).padding(bottom = pt(Ios.WIDGETS_LOW)).graphicsLayer { alpha = look.value }) {
                     WidgetRow(design.widgets, rememberLockFacts(remember(design) { listOf(design) }), Color(clockInk(design.color, design.strength)))
                 }
             }
-            if (empty) {
+            if (empty && PhoneFeed.media == null) {
                 val shows = pt(44f)
                 Text(
                     "No Older Notifications", color = Color.White.copy(alpha = 0.9f), fontSize = ptText(17f),
@@ -528,7 +547,7 @@ internal fun LockFace(
                 HomeBar()
             }
             IosStatusBar(
-                topInset, onNotifications = { }, onControls = { }, lead = StatusLead.Network, grabber = true, wide = padlock != Padlock.None
+                topInset, onNotifications = { }, onControls = { }, lead = if (away) StatusLead.Time else StatusLead.Network, grabber = true, wide = padlock != Padlock.None
             )
         }
         if (LauncherState.prefs.showIsland) {

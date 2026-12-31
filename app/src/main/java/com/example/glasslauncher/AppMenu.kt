@@ -192,7 +192,7 @@ internal fun QuickActions(
                 .glass(radius, gel = false, haze = 24.dp)
         ) {
             Column(
-                Modifier.background(if (dark) Color(0xFF1E1E22).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.8f))
+                Modifier.background(menuFilm(dark))
                     .padding(top = pt(11f), bottom = pt(9f))
             ) {
                 if (ask.inLibrary) {
@@ -273,7 +273,7 @@ internal fun EditMenu(
         Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { onClose() } }) {
             Box(modifier.width(pt(Ios.MENU_WIDTH)).glass(pt(Ios.MENU_CORNER), gel = false, frost = true)) {
                 Column(
-                    Modifier.background(if (dark) Color(0xFF1E1E22).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.8f))
+                    Modifier.background(menuFilm(dark))
                         .padding(vertical = pt(9f))
                 ) {
                     // As on iOS 27, the last changes can be taken back, and made again.
@@ -295,6 +295,9 @@ internal fun EditMenu(
         }
     }
 }
+
+/** What lies between the glass of a menu and its words. */
+internal fun menuFilm(dark: Boolean): Color = if (dark) Color(0xFF1E1E22).copy(alpha = GlassMix.under(0.66f)) else Color.White.copy(alpha = GlassMix.under(0.76f))
 
 @Composable
 internal fun MenuRow(label: String, icon: ImageVector?, color: Color = Color.White, onClick: () -> Unit) =

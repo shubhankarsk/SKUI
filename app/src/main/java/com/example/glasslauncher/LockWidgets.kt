@@ -58,6 +58,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import java.time.Instant
@@ -164,7 +165,7 @@ internal fun besideDay(line: String, facts: LockFacts): String? = when (line) {
 }
 
 /** Which part of a lock screen something is, for the frames that the editor draws around them. */
-enum class LockPart { Day, Clock, Widgets }
+enum class LockPart { Day, Clock, Small, Widgets }
 
 /** The time as the clock shows it. */
 @Composable
@@ -198,15 +199,22 @@ internal fun LockHead(
     val beside = besideDay(design.line, facts)
     val time = lockTime(design, facts.minute)
     Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        part(LockPart.Day) {
-            Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                val size = if (design.tiny) 17f else 21f
-                if (design.tiny) {
+        Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            val size = if (design.tiny) 17f else 21f
+            if (design.tiny) {
+                val context = LocalContext.current
+                val own = remember(design.tinyFont, design.weight, design.figures) {
+                    if (design.tinyFont < 0) null else FontFamily(clockTypeface(context, design.copy(font = design.tinyFont)))
+                }
+                part(LockPart.Small) {
                     Text(
-                        time, color = ink, fontSize = ptText(17f), lineHeight = ptText(22f), fontWeight = FontWeight.SemiBold, style = TextStyle(shadow = soft),
-                        modifier = Modifier.padding(end = pt(12f))
+                        time, color = ink, fontSize = ptText(17f), lineHeight = ptText(22f), fontWeight = if (own == null) FontWeight.SemiBold else null, fontFamily = own,
+                        style = TextStyle(shadow = soft), maxLines = 1
                     )
                 }
+                Spacer(Modifier.width(pt(12f)))
+            }
+            part(LockPart.Day) {
                 val shown = line ?: if (beside == null) day else "$day  $beside"
                 AnimatedContent(shown, transitionSpec = { fadeIn(tween(110, 60)) togetherWith fadeOut(tween(70)) }, contentAlignment = Alignment.Center, label = "day") { words ->
                     Text(

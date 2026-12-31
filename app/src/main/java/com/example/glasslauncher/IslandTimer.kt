@@ -181,6 +181,7 @@ internal fun TimerDial() {
 @Composable
 private fun TimerRuler(place: Animatable<Float, AnimationVector1D>, held: Boolean, onHeld: (Boolean) -> Unit, modifier: Modifier) {
     val haptics = LocalHapticFeedback.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val measurer = rememberTextMeasurer(96)
     val bySeconds = IslandTimer.bySeconds
@@ -198,6 +199,7 @@ private fun TimerRuler(place: Animatable<Float, AnimationVector1D>, held: Boolea
             if (next != IslandTimer.seconds) {
                 IslandTimer.seconds = next
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                Chimes.play(context, Chime.Tick)
             }
         }
     }

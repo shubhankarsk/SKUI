@@ -144,6 +144,7 @@ internal object Guard {
             asking = false
             stop = null
             show(if (yes) Sign.Passed else if (tried) Sign.Failed else Sign.None)
+            if (yes && title == Area.Installs.title) Chimes.play(context, Chime.Done)
             main.postDelayed({ if (!asking) show(Sign.None) }, 1100L)
             done(yes)
         }

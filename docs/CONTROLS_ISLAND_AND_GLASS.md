@@ -128,3 +128,30 @@ SKUI asks Android for the middle of the island. Samsung does not go there: once 
 So the island takes over. As the window begins to shrink, a drop in the shape of the window comes down over it from the island, with the last look of the app where SKUI has one, and is drawn up into the middle within 232 ms. The island swells by a little as it swallows it, and settles. On the iPhone in the same recording it takes about 270 ms. `Gulp.kt` has the shapes, `IslandGate.kt` the timing.
 
 Played over the eleven closings in the recording, there is an island in every picture, and nothing of Samsung's window shows beside the drop. In one closing of twelve Android's signal came late, and the drop began for about 50 ms a little larger than the window. It needs SKUI Panels, and looks best with "SKUI's status bar in apps" on, since only then does SKUI know the app's last look.
+
+## One glass for everything (0.26)
+
+The sliders in Settings, Liquid Glass reached only the Dock and a few buttons. Now every surface asks the same place, `GlassMix.kt`, what they mean: Dock, search button, folders, App Library, Control Center, Notification Center, banners, menus, sheets, Siri and Search. At the first settings each looks as before.
+
+| Slider | What it does |
+|---|---|
+| Clear to Tinted | How much of its own colour glass has, and how much of what is behind it comes through |
+| Frost | How soft that is, also on the lock screen, where the pictures are made anew 0.35 s after the slider rests |
+| Refraction | How far the rim bends light, and how bright it is where nothing can be bent |
+| Dark Glass | Black or white as the tint |
+
+The settings page shows a card, a button and a menu made of that glass above the sliders.
+
+## Control Center (0.26)
+
+- **On its side.** With the phone in landscape the controls stand in four rows beside each other, in the order they have upright. The panel can be pulled down in every app there too. Editing is only possible upright.
+- **What was just switched** is said in place of the status line for 1.5 s, "Portrait Orientation Lock: On", once the phone says that it is so. From the owner's recording of an iPhone.
+- Notification Center in landscape has the clock on the left and the list on the right, and banners are 560 dp wide.
+
+## Top edge, App Library, edit mode (0.26)
+
+- The App Library's cards fade under its search field instead of covering it.
+- A long network name is shortened beside the island ("Jio True5G" becomes "Jio"), and left out if even that does not fit.
+- Over SKUI Settings the bar has exactly the colour of the page. In the gallery and the editor of lock screens the island stands above, and Cancel and Done begin below it.
+- The two buttons of edit mode are as high as the island and in line with it.
+

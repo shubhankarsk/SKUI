@@ -57,3 +57,12 @@ The key may have been read before. There is no sign that it was, and no way to t
 - **Android's app switcher** shows a picture of a store that was open.
 - **The padlock holds on SKUI's Home.** The new app can still be opened from Android's settings or a store.
 - SKUI is not a virus scanner. Google Play Protect is, and should stay on.
+
+## Since 0.26
+
+No permission was added. Three things are new to know:
+
+- For 6.5 seconds after earbuds connect, SKUI Quick Panel Buttons looks at where small windows of Samsung's are and whose they are, to send away its sign for earbuds. It does not read what is in them. The name and size of the last one are kept on the phone and shown in Settings, Dynamic Island.
+- SKUI keeps a picture of its own Home Screen in memory, so that closing an app shows no gap. It is never saved.
+- Siri remembers the last request for two minutes, for follow-up questions. On the locked phone the same rule holds as before: anything personal needs it unlocked, also as one of several requests in a sentence.
+

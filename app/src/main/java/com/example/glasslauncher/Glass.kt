@@ -184,7 +184,11 @@ class GlassRoom {
  * Another photo than Home's behind the glass, how bright it is, and how much darker it is shown, which counts for the clock's digits in [shade] and for all glass
  * in [dim]. In [room] it fills that, and else the whole window.
  */
-class GlassPhoto(val backdrop: Bitmap?, val frosted: Bitmap?, val light: Float, val room: GlassRoom? = null, val shade: Float = 0f, val dim: Float = 0f)
+class GlassPhoto(
+    val backdrop: Bitmap?, val frosted: Bitmap?, val light: Float, val room: GlassRoom? = null, val shade: Float = 0f, val dim: Float = 0f,
+    /** Between the two, for glass with words on it. */
+    val soft: Bitmap? = frosted
+)
 
 /** How much darker the softened wallpaper is shown behind the App Library and Today View. White words have to be read on a bright one, too. */
 fun frostDim(): Float = (0.06f + 0.34f * LauncherState.light).coerceIn(0.08f, 0.34f)
@@ -240,13 +244,13 @@ val LocalPanelDim = staticCompositionLocalOf<Float?> { null }
 /**
  * What an iPhone's modules do to the screen behind them, taken from a hundred pairs of points just inside and just
  * outside their rims: colour a third stronger, and everything lighter by nearly a fifth. [dim] is how much the panel
- * darkens the screen beside them.
+ * darkens the screen beside them. A denser glass lets less [through] and adds less [light].
  */
-internal fun moduleMatrix(dim: Float): FloatArray {
-    val through = (1f - dim).coerceIn(0f, 1f)
+internal fun moduleMatrix(dim: Float, through: Float = 1f, light: Float = 0.19f): FloatArray {
+    val through = (1f - dim).coerceIn(0f, 1f) * through
     val colour = 1.36f * through
     val grey = 0.96f * through - colour
-    val lift = 0.19f * 255f
+    val lift = light * 255f
     val red = 0.2126f * grey
     val green = 0.7152f * grey
     val blue = 0.0722f * grey
@@ -314,17 +318,17 @@ val lensProblem: String? by lazy {
 /**
  * Liquid Glass. On the Home Screen it bends the SKUI wallpaper photo; in panels it bends the Home
  * Screen itself, softened by [haze]. [frost] softens the photo as well, for glass with words on it: a clear lens would bend whatever has hard edges into smears
- * behind them. [lucid] glass has no tint and hardly any blur. Touching it lights it from the fingertip and makes it swell and stretch like gel.
+ * behind them. It throws a shadow as if it stood [cast] above that. [lucid] glass has no tint and hardly any blur. Touching it lights it from the fingertip and makes it swell and stretch like gel.
  */
 @Composable
-fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false, haze: Dp = 8.dp, frost: Boolean = false): Modifier {
+fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false, haze: Dp = 8.dp, frost: Boolean = false, cast: Dp = 10.dp): Modifier {
     val prefs = LauncherState.prefs
     val onFrost = LocalGlassOnFrost.current
     val other = LocalGlassPhoto.current
     val backdrop = when {
         LocalGlassPlain.current -> null
-        other != null -> if (onFrost) other.frosted else if (frost) other.frosted ?: other.backdrop else other.backdrop
-        else -> if (onFrost) LauncherState.frosted else if (frost) LauncherState.frosted ?: LauncherState.backdrop else LauncherState.backdrop
+        other != null -> if (onFrost) other.frosted else if (frost) other.soft ?: other.backdrop else other.backdrop
+        else -> if (onFrost) LauncherState.frosted else if (frost) LauncherState.soft ?: LauncherState.backdrop else LauncherState.backdrop
     }
     // What the photo is darkened by where no glass lies on it. Glass that forgets it shines like a lamp on a bright wallpaper.
     val shaded = other?.dim ?: dimmed(onFrost)
@@ -335,7 +339,9 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false, haze
     val plain = LocalGlassPlain.current
     val mist = LocalMist.current
     val dim = if (module) LocalPanelDim.current ?: Ios.panelDim else 0f
-    val material = remember(dim) { Paint().apply { colorFilter = ColorFilter.colorMatrix(ColorMatrix(moduleMatrix(dim))) } }
+    val through = GlassMix.through()
+    val lift = GlassMix.lift()
+    val material = remember(dim, through, lift) { Paint().apply { colorFilter = ColorFilter.colorMatrix(ColorMatrix(moduleMatrix(dim, through, lift))) } }
     var origin by remember { mutableStateOf(Offset.Zero) }
     var root by remember { mutableStateOf(IntSize.Zero) }
     // Falls back to plain glass if the phone is too old for shaders or rejects this one.
@@ -345,14 +351,14 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false, haze
     val behind = if (live != null && lens != null) rememberGraphicsLayer() else null
     // Soft glass needs no more than a quarter of the picture. Clear glass keeps all of it.
     val smaller = if (haze >= 6.dp && !lucid) 4f else 1f
-    val base = if (prefs.darkGlassTint) Color(0xFF0B0E14) else Color.White
+    val base = GlassMix.base
     // With no photo there is nothing opaque to look through, so the glass gets a little body of its own.
     // Over live icons it is a little denser, so that labels on it stay readable.
     val tint = when {
         lucid -> Color.Transparent
-        live != null -> base.copy(alpha = (prefs.glassTint + 0.2f).coerceAtMost(0.8f))
+        live != null -> GlassMix.live()
         backdrop == null -> Color.White.copy(alpha = 0.15f)
-        onFrost -> Color.White.copy(alpha = 0.16f)
+        onFrost -> GlassMix.onFrost()
         else -> base.copy(alpha = prefs.glassTint)
     }
 
@@ -399,7 +405,7 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false, haze
             translationX = leanX * 7.dp.toPx()
             translationY = leanY * 7.dp.toPx()
         }
-        .then(if (backdrop != null && !module) Modifier.shadow(10.dp, shape, clip = false) else Modifier)
+        .then(if (backdrop != null && !module) Modifier.shadow(cast, shape, clip = false) else Modifier)
         .clip(shape)
         .drawBehind {
             if (module) {
@@ -414,7 +420,7 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false, haze
                     }
                 } else {
                     // Over other apps the panel dims the screen evenly itself, whatever the wallpaper.
-                    drawRect(if (plain) Color.White.copy(alpha = 0.2f) else Ios.module)
+                    drawRect(if (plain) Color.White.copy(alpha = GlassMix.film(0.2f)) else Ios.module)
                 }
                 drawRect(Color.White.copy(alpha = 0.16f * press.value.coerceIn(0f, 1f)))
                 return@drawBehind
@@ -449,7 +455,7 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false, haze
                 behind.record(IntSize(ceil(size.width / smaller).toInt().coerceAtLeast(1), ceil(size.height / smaller).toInt().coerceAtLeast(1))) {
                     scale(1f / smaller, 1f / smaller, Offset.Zero) { translate(-origin.x, -origin.y) { drawLayer(live) } }
                 }
-                val soft = ((if (lucid) 1.5.dp else haze).toPx() / smaller).coerceAtLeast(0.5f)
+                val soft = ((if (lucid) 1.5.dp else haze * GlassMix.soften(prefs.glassBlur)).toPx() / smaller).coerceAtLeast(0.5f)
                 behind.renderEffect = BlurEffect(soft, soft, TileMode.Clamp)
                 scale(smaller, smaller, Offset.Zero) { drawLayer(behind) }
                 drawRect(lens.brush(null, form, origin, Offset.Zero, 1f))
@@ -463,7 +469,7 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false, haze
         .then(
             // The lens draws its own lit rim; plain glass needs an outline.
             if (module) {
-                Modifier.rim(shape)
+                Modifier.rim(shape, GlassMix.rim())
             } else if (lens != null) {
                 Modifier
             } else {

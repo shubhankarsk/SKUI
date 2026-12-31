@@ -160,3 +160,23 @@ No published source answers these for One UI 9 on an S24+. A diagnostics page in
 The hard part is not the one it seems. Commands and listening rest on documented Android features, while the visual match rests on one stranger's measurement and a handful of descriptions. **A direct screen recording of the new Siri on an iPhone with a Dynamic Island would improve the result most.** Measured frame by frame like your earlier video, it would settle the springs, the card and the loading sign at once.
 
 Until then, spend effort on what users notice in either system: react at once, show the words as they are heard, and never claim something was done when it was only handed over.
+
+## Understanding more (0.26)
+
+`SiriSense.kt` lies around the older rules in `SiriMind.kt`. It needs no network and no model.
+
+| What | Examples |
+|---|---|
+| Follow-up questions, for two minutes | "And tomorrow?", "Make it 10", "Text her that I'm late", "How old is he?", "Plus 18 percent", "Turn it off", "Again" |
+| Several requests in one sentence, up to five | "Turn on Wi-Fi and Bluetooth and open Spotify". What stays on the screen is done first, and at most one that leads into an app comes last |
+| Looser words | "It's too dark in here", "Let Asha know I'm on my way", "Don't let me forget to pay the rent", "Do I need an umbrella?", "Kitna baja hai", "Gaana bajao" |
+| Slips in typed words | "Set an alram", "wether tomorow" |
+| A need instead of an app's name | "Book me a cab", "I'm hungry". It opens the app that is on the phone, and orders nothing |
+| Small sums | "Split 2400 between 5 people", "15% tip on 860", "How long until 5 pm" |
+
+**Switches.** With SKUI Quick Panel Buttons on, Siri presses Wi-Fi, Bluetooth, mobile data, flight mode, hotspot, power saving and location itself, as Control Center does, once it has left the screen. Before, it only opened the page. Without that service it still does.
+
+**What it does not guess.** After "text", "tell", "remind me" and the like, an "and" belongs to the words, and only "and then" starts something new. An alarm that is changed gets a new one, and Siri says that the old one is still on, because no app may remove an alarm.
+
+125 sentences are checked by a test, 60 of them follow-ups. What a speech recognizer makes of them on the phone is another matter.
+

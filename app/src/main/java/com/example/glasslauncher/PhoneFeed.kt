@@ -34,12 +34,17 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.view.KeyEvent
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
 import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.util.concurrent.Executors
 
 /** One notification, ready to draw. */
@@ -144,14 +149,30 @@ fun coverTint(pixels: IntArray): Int {
 fun groupNotices(notices: List<Notice>): List<List<Notice>> =
     notices.sortedByDescending { it.time }.groupBy { it.owner }.values.toList()
 
-/** "now", "5m ago", "3h ago", "2d ago", as iOS writes it. */
-fun ago(now: Long, then: Long): String {
+/** The words of a notification without the holes that some apps leave in them for Android's own layout: "Download complete •" and, on a line of its own, "      5.03 MB". */
+internal fun tidied(words: String): String {
+    val lines = words.lines().map { line -> line.trim().replace(Regex("[ \\t\u00A0\u200B]{2,}"), " ") }.filter { it.isNotEmpty() }
+    return buildString {
+        lines.forEach { line ->
+            if (isNotEmpty()) append(if (last() in "•·,–-" || line.first() in "•·") ' ' else '\n')
+            append(line)
+        }
+    }
+}
+
+/** "now", "5m ago", and then the time itself: "1:56 PM" for today, "Mon, 6:51 PM" for this week and "24 Dec" for what is older, as iOS 27 writes it. */
+fun ago(now: Long, then: Long, hours24: Boolean = false, zone: ZoneId = ZoneId.systemDefault()): String {
     val minutes = (now - then) / 60000L
+    if (minutes < 1L) return "now"
+    if (minutes < 60L) return "${minutes}m ago"
+    val at = Instant.ofEpochMilli(then).atZone(zone)
+    val days = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().toEpochDay() - at.toLocalDate().toEpochDay()
+    val time = at.format(DateTimeFormatter.ofPattern(if (hours24) "H:mm" else "h:mm a", Locale.ENGLISH))
     return when {
-        minutes < 1L -> "now"
-        minutes < 60L -> "${minutes}m ago"
-        minutes < 1440L -> "${minutes / 60L}h ago"
-        else -> "${minutes / 1440L}d ago"
+        days <= 0L -> time
+        days == 1L -> "Yesterday, $time"
+        days < 7L -> at.format(DateTimeFormatter.ofPattern("EEE, ", Locale.ENGLISH)) + time
+        else -> at.format(DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH))
     }
 }
 
@@ -166,6 +187,12 @@ object PhoneFeed {
         internal set
     var media by mutableStateOf<Media?>(null)
         internal set
+
+    /** When SKUI's Notification Center was last put away. What came later is new. */
+    var seenUntil by mutableLongStateOf(0L)
+
+    /** When the phone was last put down after it had been in use. On the lock screen, what came before that waits out of sight. */
+    var leftAt by mutableLongStateOf(System.currentTimeMillis())
 
     /** How many notifications each app has, for the red badges. */
     var counts by mutableStateOf<Map<String, Int>>(emptyMap())
@@ -377,8 +404,10 @@ class SkuiNotificationService : NotificationListenerService() {
         val secret = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && rank.lockscreenVisibilityOverride == Notification.VISIBILITY_SECRET
         runCatching {
             work.execute {
-                val notice = runCatching { build(sbn, secret) }.getOrNull()?.takeIf { it.title.isNotBlank() || it.text.isNotBlank() } ?: return@execute
-                main.post { Banners.show(notice) }
+                // Work apps may keep their words to themselves. Samsung then shows the name alone, and so does SKUI, or Samsung's would be the only one there.
+                val notice = runCatching { build(sbn, secret, silent = "Notification") }.getOrNull() ?: return@execute
+                // What Samsung says about earbuds that have just connected is on SKUI's card already.
+                main.post { if (!(BudsCard.fresh && ofBuds(sbn.packageName))) Banners.show(notice) }
             }
         }
     }
@@ -436,19 +465,21 @@ class SkuiNotificationService : NotificationListenerService() {
         }
     }
 
-    private fun build(sbn: StatusBarNotification, hidden: Boolean): Notice {
+    /** [silent] is what it says if the app has put no words into it at all. */
+    private fun build(sbn: StatusBarNotification, hidden: Boolean, silent: String = ""): Notice {
         val note = sbn.notification
         val extras = note.extras
         val user = sbn.user.takeIf { it != Process.myUserHandle() }
         val (name, icon) = appArt(sbn.packageName, user)
+        val title = tidied(extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty())
         val body = extras.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: extras.getCharSequence(Notification.EXTRA_TEXT)
         return Notice(
             key = sbn.key,
             packageName = sbn.packageName,
             appName = name,
             icon = icon ?: draw(note.smallIcon?.loadDrawable(this)),
-            title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty(),
-            text = body?.toString().orEmpty(),
+            title = title,
+            text = tidied(body?.toString().orEmpty()).ifEmpty { if (title.isEmpty()) silent else "" },
             time = if (note.`when` > 0L) note.`when` else sbn.postTime,
             picture = draw(note.getLargeIcon()?.loadDrawable(this)),
             open = note.contentIntent,
@@ -636,3 +667,6 @@ class SkuiNotificationService : NotificationListenerService() {
         .firstOrNull { it.packageName == name && it.notification.extras.containsKey(Notification.EXTRA_MEDIA_SESSION) }
         ?.notification?.getLargeIcon()?.loadDrawable(this)?.toIcon(false)
 }
+
+/** Whether an app with that [name] is one of those that look after Samsung's earbuds and watches. */
+internal fun ofBuds(name: String): Boolean = name.startsWith("com.samsung.accessory") || name.startsWith("com.samsung.android.app.watchmanager") || "galaxybuds" in name

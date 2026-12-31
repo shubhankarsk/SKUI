@@ -230,7 +230,7 @@ internal fun SearchResults(host: SiriFace, asking: Asking, live: GraphicsLayer?,
         Box(modifier, contentAlignment = Alignment.TopCenter) {
             if (finds.request && !asking.results) {
                 Row(
-                    Modifier.glass(pt(21f), gel = false, haze = 20.dp).background(Color.Black.copy(alpha = 0.62f)).clickable { asking.results = true }
+                    Modifier.glass(pt(21f), gel = false, haze = 20.dp).background(Color.Black.copy(alpha = GlassMix.under(0.56f))).clickable { asking.results = true }
                         .height(pt(42f)).padding(start = pt(12f), end = pt(16f)),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(pt(8f))
                 ) {
@@ -244,7 +244,7 @@ internal fun SearchResults(host: SiriFace, asking: Asking, live: GraphicsLayer?,
                 }
             } else {
                 Box(
-                    Modifier.fillMaxWidth().glass(pt(40f), gel = false, haze = 24.dp).background(Color.Black.copy(alpha = 0.64f))
+                    Modifier.fillMaxWidth().glass(pt(40f), gel = false, haze = 24.dp).background(Color.Black.copy(alpha = GlassMix.under(0.58f)))
                         // Touches between the rows stay here, rather than closing it all.
                         .pointerInput(Unit) { detectTapGestures { } }
                         .animateContentSize(iosSpring(0.36f, 0.95f))

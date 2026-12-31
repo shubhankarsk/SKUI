@@ -182,10 +182,10 @@ private class SheetLens {
 /**
  * Everything behind the words of the lock screen: the photo as Home shows it, darker below the sheet, and the sheet itself,
  * a pane of clear glass with the lock screen's own look on it. [lift] is how much of the screen the sheet has given free,
- * [look] how much of the lock screen's look is left, and with [bare] the photo is Home's own.
+ * [look] how much of the lock screen's look is left, and with [bare] the photo is Home's own. [dusk] is how much darker the open notifications make it.
  */
 @Composable
-internal fun CoverSheet(lift: () -> Float, look: () -> Float, bare: () -> Boolean) {
+internal fun CoverSheet(lift: () -> Float, look: () -> Float, bare: () -> Boolean, dusk: () -> Float = { 0f }) {
     val prefs = LauncherState.prefs
     val photo = LauncherState.wallpaper
     val own = LockDesigns.look
@@ -233,14 +233,14 @@ internal fun CoverSheet(lift: () -> Float, look: () -> Float, bare: () -> Boolea
             val now = lift()
             val up = now * size.height
             val sheet = shape(size.width, size.height)
-            if (look() > 0.004f) clipPath(sheet) { drawRect(Color.Black.copy(alpha = shade * look())) }
+            if (look() > 0.004f) clipPath(sheet) { drawRect(Color.Black.copy(alpha = (1f - (1f - shade) * (1f - dusk())) * look())) }
             if (up < 0.5f) return@drawBehind
             clipPath(sheet, ClipOp.Difference) { drawRect(Color.Black.copy(alpha = Unlock.shade(1f - now))) }
             val edge = size.height - up
             if (edge < 1f) return@drawBehind
             if (lens != null && face != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 val rim = 30f * unit
-                val dim = shade * look() + prefs.wallpaperDim * (1f - look())
+                val dim = (1f - (1f - shade) * (1f - dusk())) * look() + prefs.wallpaperDim * (1f - look())
                 // The glass begins to bend as it lifts off, so that it does not show before.
                 val bend = rim * 2.4f * prefs.refraction * (up / (70f * unit)).coerceIn(0f, 1f)
                 val seen = frosted?.takeIf { look() < 0.5f && LockDesigns.sameOnHome } ?: face.asAndroidBitmap()

@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -67,6 +68,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -262,6 +264,9 @@ internal fun LockEditor(
                     LockPart.Day -> FrameBox(14f, sheet == Sheet.Day, Modifier.clickable { sheet = Sheet.Day }.semantics { contentDescription = "Change what stands beside the day" }) {
                         Box(Modifier.padding(horizontal = pt(12f), vertical = pt(4f))) { content() }
                     }
+                    LockPart.Small -> FrameBox(14f, sheet == Sheet.Clock, Modifier.clickable { sheet = Sheet.Clock }.semantics { contentDescription = "Change the clock" }) {
+                        Box(Modifier.padding(horizontal = pt(12f), vertical = pt(4f))) { content() }
+                    }
                     LockPart.Clock -> ClockFrame(draft, sheet == Sheet.Clock, { draft = it }, { sheet = Sheet.Clock }, content)
                     LockPart.Widgets -> Pieces(draft, facts, sheet == Sheet.Widgets, findFoot, { draft = it }) { sheet = Sheet.Widgets }
                 }
@@ -318,7 +323,7 @@ internal fun LockEditor(
             )
         }
         Row(
-            Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = pt(18f)).padding(top = pt(26f)), horizontalArrangement = Arrangement.SpaceBetween
+            Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = pt(18f)).padding(top = editorTop()), horizontalArrangement = Arrangement.SpaceBetween
         ) {
             TopButton("Cancel", false) { onCancel() }
             TopButton(if (new) "Add" else "Done", true) { if (new) sheet = Sheet.Pair else onDone(draft, false) }
@@ -328,8 +333,10 @@ internal fun LockEditor(
         if (sheet != Sheet.None) Box(Modifier.fillMaxWidth().height(pt(330f)).pointerInput(Unit) { detectTapGestures { sheet = Sheet.None } })
         var last by remember { mutableStateOf(Sheet.None) }
         if (sheet != Sheet.None) last = sheet
+        // The sheets are glass over this very picture, and not over Home's.
+        val behindSheet = remember(look) { GlassPhoto(look?.backdrop, look?.frosted, look?.light ?: 0.3f, soft = look?.soft) }
         Rising(sheet != Sheet.None) {
-            Box(Modifier.align(Alignment.BottomCenter).imePadding().onSizeChanged { sheetHigh = it.height }) {
+            Box(Modifier.align(Alignment.BottomCenter).imePadding().onSizeChanged { sheetHigh = it.height }) { CompositionLocalProvider(LocalGlassPhoto provides behindSheet) {
                 when (last) {
                     Sheet.Clock -> ClockSheet(draft, look?.colors.orEmpty(), { draft = it }) { sheet = Sheet.None }
                     Sheet.Day -> DaySheet(draft, facts, { draft = it }) { sheet = Sheet.None }
@@ -350,10 +357,14 @@ internal fun LockEditor(
                     }
                     Sheet.None -> Unit
                 }
-            }
+            } }
         }
     }
 }
+
+/** Where the two buttons at the top begin: below the island and whatever else belongs to the top edge. */
+@Composable
+private fun editorTop() = maxOf(rememberTopInset() + 3.dp, pt(38f))
 
 @Composable
 private fun TopButton(words: String, main: Boolean, onClick: () -> Unit) {
@@ -433,7 +444,8 @@ private fun Pieces(design: LockDesign, facts: LockFacts, chosen: Boolean, modifi
 @Composable
 internal fun SheetCard(title: String, onClose: () -> Unit, most: Float = 460f, extra: @Composable () -> Unit = { }, content: @Composable ColumnScope.() -> Unit) {
     Column(
-        Modifier.padding(horizontal = pt(8f)).padding(bottom = pt(8f)).fillMaxWidth().clip(RoundedCornerShape(pt(38f))).background(Color(0xF21A1A1C)).pointerInput(Unit) { detectTapGestures { } }
+        Modifier.padding(horizontal = pt(8f)).padding(bottom = pt(8f)).fillMaxWidth().glass(pt(38f), gel = false, haze = 24.dp, frost = true).background(Color(0xFF161618).copy(alpha = GlassMix.under(0.66f)))
+            .pointerInput(Unit) { detectTapGestures { } }
             .padding(top = pt(16f), bottom = pt(22f))
     ) {
         Row(Modifier.fillMaxWidth().padding(horizontal = pt(18f)), verticalAlignment = Alignment.CenterVertically) {
@@ -484,15 +496,35 @@ private fun ClockSheet(design: LockDesign, own: List<Int>, onChange: (LockDesign
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         onChange(next)
     }
-    SheetCard("Font & Color", onClose, extra = {
-        // The small clock of iOS 27, which leaves the photo alone.
-        Box(
-            Modifier.width(pt(48f)).height(pt(34f)).clip(RoundedCornerShape(pt(11f))).background(if (design.tiny) Color.White else Color.White.copy(alpha = 0.18f))
-                .clickable { set(design.copy(tiny = !design.tiny)) }.semantics { contentDescription = if (design.tiny) "Compact clock, on" else "Compact clock" },
-            contentAlignment = Alignment.TopCenter
-        ) { Box(Modifier.padding(top = pt(8f)).width(pt(22f)).height(pt(5f)).background(if (design.tiny) Color.Black else Color.White, CircleShape)) }
-    }) {
-        if (!design.tiny) {
+    SheetCard("Font & Color", onClose) {
+        // The small clock of iOS 27 leaves the photo alone.
+        Choice(listOf("Large Clock", "Small Clock"), if (design.tiny) 1 else 0) { set(design.copy(tiny = it == 1)) }
+        Spacer(Modifier.height(pt(14f)))
+        if (design.tiny) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(pt(9f))) {
+                (-1 until clockTypes.size).forEach { font ->
+                    val one = LockDesign(0L, font = maxOf(font, 0), weight = design.weight)
+                    Tile(design.tinyFont == font && (font < 0 || design.figures == Figures.Western), if (font < 0) "The font of the day" else "Font ${font + 1}", {
+                        set(design.copy(tinyFont = font, figures = if (font < 0) design.figures else Figures.Western))
+                    }) {
+                        Text(
+                            "9:41", color = Color.White, fontSize = ptText(18f), maxLines = 1, fontWeight = if (font < 0) FontWeight.SemiBold else null,
+                            fontFamily = if (font < 0) null else remember(one) { FontFamily(clockTypeface(context, one)) }
+                        )
+                    }
+                }
+                Figures.entries.drop(1).forEach { figures ->
+                    Tile(design.figures == figures, "Figures ${figures.title}", { set(design.copy(figures = figures)) }) {
+                        Text(figures.title.take(2), color = Color.White, fontSize = ptText(20f), fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
+                }
+            }
+            if (design.tinyFont >= 0 && clockTypes[design.tinyFont].let { it.bold > it.thin }) {
+                Spacer(Modifier.height(pt(10f)))
+                IosSlider(design.weight, "Thickness") { onChange(design.copy(weight = it)) }
+            }
+            Spacer(Modifier.height(pt(16f)))
+        } else {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(pt(9f))) {
                 clockTypes.indices.forEach { font ->
                     val one = LockDesign(0L, font = font, weight = design.weight)
@@ -680,11 +712,18 @@ internal fun HomeEditor(start: LockDesign, onPick: (Boolean, (List<String>) -> U
         }.background(Color.Black).pointerInput(Unit) { detectTapGestures { } }
     ) {
         HomePreview(picture)
-        Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = pt(18f)).padding(top = pt(26f)), horizontalArrangement = Arrangement.SpaceBetween) {
+        Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = pt(18f)).padding(top = editorTop()), horizontalArrangement = Arrangement.SpaceBetween) {
             TopButton("Cancel", false, onCancel)
             TopButton("Done", true) { onDone(draft) }
         }
-        Box(Modifier.align(Alignment.BottomCenter)) {
+        val soft by produceState<Bitmap?>(null, picture) {
+            value = picture?.let { all ->
+                withContext(Dispatchers.Default) {
+                    runCatching { blurred(Bitmap.createScaledBitmap(all.asAndroidBitmap(), SOFT_WIDE, (SOFT_WIDE * all.height / all.width).coerceAtLeast(1), true), softFor(LauncherState.prefs.glassBlur)) }.getOrNull()
+                }
+            }
+        }
+        Box(Modifier.align(Alignment.BottomCenter)) { CompositionLocalProvider(LocalGlassPhoto provides remember(soft) { GlassPhoto(soft, soft, 0.4f) }) {
             SheetCard("Home Screen", onCancel) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     HomeSide.entries.forEach { side ->
@@ -713,7 +752,7 @@ internal fun HomeEditor(start: LockDesign, onPick: (Boolean, (List<String>) -> U
                     Swatches(sceneColors, draft.homeHue) { draft = draft.copy(homeHue = it) }
                 }
             }
-        }
+        } }
     }
 }
 

@@ -27,3 +27,14 @@ A banner appears by Android's own rules for pop-ups: important enough, not silen
 - Sending a banner away makes one gesture: SKUI flicks Samsung's pop-up up after it. Android then keeps that app's pop-ups back for about a minute.
 - On Home the cover for the status bar works only where SKUI has its own wallpaper, and while nothing is open.
 - How One UI 9 names its panel for accessibility services is not known. If SKUI does not recognise it, it stays open as before.
+
+## Samsung's status bar over SKUI's panels (0.26)
+
+Every pull from the very top of Home also calls Android's own status bar for about a second, and no app can prevent that. In 0.25 it lay over SKUI's panel. Now a pull that begins at the very top opens the panel in the window of SKUI Panels, which lies above that bar. A picture of Home without its status bar stands behind it. A touch at the top that turns out to be something else is handed back to Home.
+
+**Left open:** a pull on the island for Siri or Search still goes to Home itself, so there Samsung's bar can show for a moment.
+
+Notification Center comes down as a pane of clear glass whose edge bends what is behind it, and Home stands still under it. The list, the clock and the buttons are those of the lock screen, see `LOCK_SCREEN.md`.
+
+For Samsung's sign when earbuds connect see `EARBUDS_AND_SOUNDS.md`.
+

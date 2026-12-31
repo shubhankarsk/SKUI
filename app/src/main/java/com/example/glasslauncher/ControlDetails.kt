@@ -102,7 +102,9 @@ private fun between(a: Float, b: Float, p: Float) = a + (b - a) * p
  */
 @Composable
 internal fun DetailCard(
-    open: Animatable<Float, AnimationVector1D>, from: Rect, to: Rect, startCorner: Dp, small: @Composable () -> Unit, large: @Composable () -> Unit
+    open: Animatable<Float, AnimationVector1D>, from: Rect, to: Rect, startCorner: Dp,
+    /** How much smaller than its natural size it is, where there is no room for that. */
+    shrink: Float = 1f, small: @Composable () -> Unit, large: @Composable () -> Unit
 ) {
     val corner = pt(38f)
     // Two moments on the way, and not every step of it, are what this has to be put together anew for.
@@ -140,12 +142,12 @@ internal fun DetailCard(
             }, contentAlignment = Alignment.Center
         ) { small() }
         Box(
-            Modifier.requiredSize(broad.first, broad.second).graphicsLayer {
+            Modifier.requiredSize(broad.first / shrink, broad.second / shrink).graphicsLayer {
                 val p = open.value
                 // What it holds can be seen while it is still as small as the button, and grows along.
                 alpha = ((p - 0.05f) / 0.36f).coerceIn(0f, 1f)
                 val now = between(from.width, to.width, p) / to.width
-                scaleX = now.coerceIn(0.2f, 1.2f)
+                scaleX = now.coerceIn(0.2f, 1.2f) * shrink
                 scaleY = scaleX
             }
         ) { large() }

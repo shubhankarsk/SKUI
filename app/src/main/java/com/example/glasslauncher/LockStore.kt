@@ -35,7 +35,7 @@ const val CUT_FOOT = 0.62f
 
 /** The picture of a lock screen, cut to this screen, and what the glass on it needs. */
 class LockLook(
-    val of: String, val photo: ImageBitmap, val backdrop: Bitmap, val frosted: Bitmap, val light: Float,
+    val of: String, val photo: ImageBitmap, val backdrop: Bitmap, val soft: Bitmap, val frosted: Bitmap, val light: Float,
     /** The subject alone, from [CUT_TOP] to [CUT_FOOT] of the screen, where the photo has one that may stand in front of the clock. */
     val cut: ImageBitmap?,
     /** The colors that stand out in it. */
@@ -297,7 +297,7 @@ object LockDesigns {
         while (kept.size > 1 && kept.values.sumOf { bytes(it) } > 64_000_000L) kept.remove(kept.keys.first())
     }
 
-    fun name(design: LockDesign, across: Int): String = "$across|${design.depth}|${keyOf(design)}"
+    fun name(design: LockDesign, across: Int): String = "$across|${design.depth}|${LauncherState.prefs.glassBlur}|${keyOf(design)}"
 
     fun ready(design: LockDesign, across: Int): LockLook? = synchronized(kept) { kept[name(design, across)] }
 
@@ -311,16 +311,17 @@ object LockDesigns {
         val high = (across * tall).toInt()
         val scene = draw(design, across, high) ?: return null
         fun scaled(width: Int) = Bitmap.createScaledBitmap(scene, width, (width * tall).toInt().coerceAtLeast(1), true)
-        val frosted = blurred(scaled(120), 5)
+        val frost = LauncherState.prefs.glassBlur
+        val frosted = blurred(scaled(FROST_WIDE), frostFor(frost))
         val few = IntArray(frosted.width * frosted.height)
         frosted.getPixels(few, 0, frosted.width, 0, 0, frosted.width, frosted.height)
-        val plain = scaled(120)
+        val plain = scaled(FROST_WIDE)
         val clear = IntArray(few.size)
         plain.getPixels(clear, 0, plain.width, 0, 0, plain.width, plain.height)
         val name = shownPhoto(design)
         val mask = if (design.scene.hasPhoto && design.depth && name != null) who(name, search) else null
         val done = LockLook(
-            of, scene.asImageBitmap(), blurred(scaled(minOf(540, across)), LauncherState.prefs.glassBlur), frosted, averageLight(few),
+            of, scene.asImageBitmap(), blurred(scaled(minOf(540, across)), frost), blurred(scaled(SOFT_WIDE), softFor(frost)), frosted, averageLight(few),
             mask?.let { cut(design, scene, it, name!!) }, if (design.scene.hasPhoto) outstanding(clear, 4) else emptyList()
         )
         // One without its subject, because nobody has looked for it yet, is not the final picture.
@@ -456,10 +457,19 @@ object LockDesigns {
     private var asked = 0
     private var wanted = ""
 
+    /** The glass has been set differently. Whoever moves a slider changes it many times in a row, so it waits for the last. */
+    fun reglaze() {
+        if (!::prefs.isInitialized) return
+        main.removeCallbacks(glaze)
+        main.postDelayed(glaze, 350L)
+    }
+
+    private val glaze = Runnable { refresh() }
+
     /** Makes the picture of what is on, if it is not there yet. */
     fun refresh() {
         val design = now
-        val key = "$wide|$tall|${design.depth}|${design.id}|${keyOf(design)}|${LauncherState.store.wallpaperPath}"
+        val key = "$wide|$tall|${LauncherState.prefs.glassBlur}|${design.depth}|${design.id}|${keyOf(design)}|${LauncherState.store.wallpaperPath}"
         if (key == wanted) return
         wanted = key
         val request = ++asked

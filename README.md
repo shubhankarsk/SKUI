@@ -3,10 +3,11 @@
 An iOS-style Home Screen for Android, in Kotlin and Jetpack Compose. A personal project, not connected with Apple.
 
 - `docs/IPAD_MOTION.md`: how iPadOS 27 moves, measured on recordings, and how apps, panels and Siri follow it
+- `docs/EARBUDS_AND_SOUNDS.md`: the card with turning earbuds, Samsung's sign for them, and SKUI's own sounds
 - `docs/SECURITY.md`: what asks for the fingerprint, which holes were closed, and what no launcher can prevent
 - `docs/BANNERS_AND_SAMSUNG.md`: SKUI's notification banners, and what of Samsung's it covers or shuts
 - `docs/ICONS_AND_WIDGETS.md`: how any icon becomes one of iOS, SKUI's own widgets, Today View and frosted glass
-- `docs/LOCK_SCREEN.md`: customizing the lock screen as in iOS 27, what is missing, and how it was tested
+- `docs/LOCK_SCREEN.md`: customizing the lock screen as in iOS 27, how its notifications come and go, what is missing, and how it was tested
 - `docs/BIXBY_AS_SIRI.md`: how Bixby can listen and answer while Siri is what one sees
 - `docs/UNLOCK.md`: how an iPhone unlocks, measured picture by picture, and how SKUI does the same with two windows
 - `docs/HEY_SIRI.md`: how SKUI listens for its name, how well that was measured to work, and what Android and Samsung keep for themselves

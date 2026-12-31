@@ -5,9 +5,9 @@ import android.content.Intent
 import android.media.AudioManager
 import android.net.Uri
 import android.provider.Settings
+import android.text.format.DateFormat
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -35,8 +35,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -45,15 +46,16 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -77,7 +79,9 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -148,7 +152,7 @@ fun Context.openOverlayAccess() =
  * lock screen both show this. While [locked], message contents stay hidden unless Settings says otherwise.
  */
 @Composable
-fun NoticeBoard(
+internal fun NoticeBoard(
     topInset: Dp,
     bottomInset: Dp,
     locked: Boolean,
@@ -159,7 +163,12 @@ fun NoticeBoard(
     /** Words that stand where the day usually does. */
     line: String? = null,
     /** How much of the clock shows. */
-    clock: () -> Float = { 1f }
+    clock: () -> Float = { 1f },
+    shelf: Shelf = remember { Shelf() },
+    /** The phone lies on its side: the clock stands on the left, and the list beside it. */
+    lying: Boolean = false,
+    /** The widgets stand at the foot of the screen, below all of this. */
+    low: Boolean = false
 ) {
     val context = LocalContext.current
     val audio = remember { context.getSystemService(AudioManager::class.java) }
@@ -175,9 +184,19 @@ fun NoticeBoard(
     val previews = !locked || LauncherState.prefs.lockPreviews
     val all = PhoneFeed.notices
     val singly = LauncherState.prefs.noticeList
-    val groups = remember(all, locked, singly) {
+    // What has come since Notification Center was last open stands above its name, and everything else below, as on iOS.
+    // On the lock screen new is what has come since the phone was last put down, and the rest waits out of sight for a finger that goes up.
+    val seenUntil = remember(active) { PhoneFeed.seenUntil }
+    val since = if (locked) PhoneFeed.leftAt else seenUntil
+    var opened by remember { mutableStateOf(false) }
+    LaunchedEffect(active) {
+        if (active) opened = true else if (opened && !locked) PhoneFeed.seenUntil = System.currentTimeMillis()
+    }
+    val (fresh, older) = remember(all, locked, singly, since) {
         val seen = if (locked) all.filter { !it.secret } else all
-        if (singly) seen.sortedByDescending { it.time }.map { listOf(it) } else groupNotices(seen)
+        fun piles(of: List<Notice>) = if (singly) of.sortedByDescending { it.time }.map { listOf(it) } else groupNotices(of)
+        val (new, old) = seen.partition { it.time > since }
+        if (!locked && (new.isEmpty() || old.isEmpty())) emptyList<List<Notice>>() to piles(seen) else piles(new) to piles(old)
     }
     val media = PhoneFeed.media.takeIf { !locked || LauncherState.prefs.lockPlayer }
     // Over another app there is only the dark film behind the words.
@@ -185,51 +204,42 @@ fun NoticeBoard(
     val design = LockDesigns.now.let { if (plain) it.copy(color = LockDesign.WHITE, strength = 1f, solid = false) else it }
     val facts = rememberLockFacts(remember(design) { listOf(design) })
 
-    val nothing = locked && groups.isEmpty() && media == null && PhoneFeed.connected
-    // With nothing below it, the clock on the lock screen reaches down, and draws up as something arrives.
-    val tall = animateFloatAsState(if (nothing) 1f else 0f, iosFloat(0.5f, 0.9f), label = "clock_height")
     val side = pt(Ios.CARD_SIDE)
+    val gap = pt(Ios.CARD_GAP)
+    val headTop = maxOf(pt(Ios.CLOCK_TOP - 13f), topInset + 10.dp)
+    var view by remember { mutableIntStateOf(0) }
+    fun nameOf(group: List<Notice>, new: Boolean) = (if (singly) group.first().key else group.first().owner) + if (new) "/new" else ""
+    val keys = buildList<Any> {
+        if (!PhoneFeed.connected) add("access")
+        if (media != null) add("music")
+        fresh.forEach { add(nameOf(it, true)) }
+        if (older.isNotEmpty()) add("title")
+        older.forEach { add(nameOf(it, false)) }
+        if (locked && older.isEmpty() && isNotEmpty()) add("none")
+    }
+    val two = !lying
+    // What stands on the lock screen before anybody touches it.
+    val shows = if (locked) keys.indexOfFirst { it == "title" || it == "none" }.let { if (it < 0) keys.size else it } else -1
+    with(LocalDensity.current) {
+        ShelfKeeper(shelf, state, keys, view, headTop.roundToPx(), (if (lying) NOTICES_FOOT else bottomInset).roundToPx(), gap.roundToPx(), low = pt(206f).roundToPx(), two = two, active = active, least = pt(74f).roundToPx(), shows = shows)
+    }
 
-    // The cards are frosted, as on iOS. Clear ones bend a photo with hard edges into smears that no word can be read on.
-    val frosted = (LocalGlassPhoto.current?.frosted ?: LauncherState.frosted) != null
-    CompositionLocalProvider(LocalGlassOnFrost provides frosted) { LazyColumn(
-        state = state,
-        flingBehavior = iosFling(),
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = side, end = side, top = maxOf(pt(Ios.CLOCK_TOP - 13f), topInset + 10.dp), bottom = bottomInset
-        ),
-        verticalArrangement = Arrangement.spacedBy(pt(Ios.CARD_GAP))
-    ) {
-        item(key = "clock") {
-            // Widgets that stand low make way for notifications, and come up under the clock.
-            val under = design.widgets.isNotEmpty() && (!design.low || !nothing)
-            val cut = if (under || plain) null else LockDesigns.look?.cut
-            LockHead(
-                design, facts, line, { tall.value }, cut, Modifier.padding(bottom = pt(if (under) 14f else 20f)).graphicsLayer { alpha = clock() }, under
-            )
-        }
-        if (!PhoneFeed.connected) item(key = "access") { AccessCard() }
-        if (media != null) item(key = "music") {
-            // Set apart from the notifications, as its own thing.
-            Box(Modifier.padding(bottom = pt(Ios.CARD_GAP))) { SongCard(media, audio, active) }
-        }
-        if (!locked && groups.isNotEmpty()) {
-            item(key = "title") {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = pt(10f)),
-                    horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Notification Center", color = Color.White, fontSize = ptText(26f), fontWeight = FontWeight.Medium, maxLines = 1)
-                    RoundButton("Clear all notifications") { PhoneFeed.clear(PhoneFeed.notices) }
-                }
-            }
-        }
-        items(groups, key = { if (singly) it.first().key else it.first().owner }) { group ->
-            val name = group.first().owner
+    val head: @Composable (Modifier) -> Unit = { modifier ->
+        val under = design.widgets.isNotEmpty() && !low
+        val cut = if (under || plain || lying) null else LockDesigns.look?.cut
+        LockHead(
+            design, facts, line, { if (two) shelf.clock(state) else 0f }, cut,
+            modifier.padding(bottom = pt(if (under) 6f else 12f)).graphicsLayer { alpha = clock() }, under
+        )
+    }
+    // Nothing of the older ones looks out before the finger has begun to bring them up.
+    val shy: (() -> Float)? = if (locked && two) with(LocalDensity.current) { pt(22f).toPx() }.let { way -> { if (shelf.extra <= 0) 1f else soft(shelf.scrolled(state) / way) } } else null
+    val cards: LazyListScope.() -> Unit = {
+        fun piles(groups: List<List<Notice>>, new: Boolean, from: Int) = itemsIndexed(groups, key = { _, group -> nameOf(group, new) }) { index, group ->
+            val name = nameOf(group, new)
             NoticeGroup(
-                group, minute * 60000L, previews, locked, name in spread,
-                Modifier.animateItem(tween(200), if (moving == null) Motion.pile<IntOffset>() else null, tween(160)),
+                group, minute * 60000L, previews, locked, name in spread, shelf, if (new) null else shy,
+                Modifier.zIndex(-(from + index).toFloat()).animateItem(tween(200), if (moving == null) Motion.pile<IntOffset>() else null, tween(160)),
                 onSpread = {
                     moving = name
                     spread = if (name in spread) spread - name else spread + name
@@ -238,7 +248,31 @@ fun NoticeBoard(
                 onOpen = onOpen, onAction = onAction
             )
         }
-        if (PhoneFeed.connected && groups.isEmpty() && !locked) {
+        if (!PhoneFeed.connected) item(key = "access") { AccessCard() }
+        if (media != null) item(key = "music") {
+            // Set apart from the notifications, as its own thing.
+            Box(Modifier.onShelf(shelf, gap).padding(bottom = gap)) { SongCard(media, audio, active) }
+        }
+        piles(fresh, new = true, from = 1)
+        if (older.isNotEmpty()) {
+            item(key = "title") {
+                Row(
+                    Modifier.fillMaxWidth().overShelf(shelf) { shelf.sizes[nameOf(older.first(), false)]?.toFloat() ?: 0f }.padding(start = pt(10f), top = pt(4f), bottom = pt(2f)),
+                    horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Notification Center", color = Color.White, fontSize = ptText(26f), lineHeight = ptText(31f), fontWeight = FontWeight.Medium, maxLines = 1)
+                    RoundButton("Clear all notifications") { PhoneFeed.clear(if (locked) older.flatten() else PhoneFeed.notices) }
+                }
+            }
+        }
+        piles(older, new = false, from = 1 + fresh.size)
+        if (locked && older.isEmpty() && keys.isNotEmpty()) item(key = "none") {
+            Text(
+                "No Older Notifications", color = Color.White.copy(alpha = 0.9f), fontSize = ptText(17f), textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().overShelf(shelf).padding(top = pt(18f), bottom = pt(8f))
+            )
+        }
+        if (PhoneFeed.connected && older.isEmpty() && !locked) {
             item(key = "empty") {
                 Text(
                     "No Notifications", color = Color.White.copy(alpha = 0.7f), fontSize = 17.sp,
@@ -246,8 +280,30 @@ fun NoticeBoard(
                 )
             }
         }
-    } }
+    }
+    val fling = remember(shelf, state) { ShelfFling(shelf, state, iosFling()) }
+    shelf.list = state
+    val place = Modifier.onPlaced { shelf.root = it }.onSizeChanged { view = it.height }.graphicsLayer { alpha = if (two && !shelf.ready) 0f else 1f }
+    if (lying) Row(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(0.46f).fillMaxHeight().padding(start = side, end = side, top = maxOf(topInset, 26.dp)), contentAlignment = Alignment.TopCenter) { head(Modifier) }
+        LazyColumn(
+            state = state, flingBehavior = fling, modifier = Modifier.weight(0.54f).fillMaxHeight().then(place),
+            contentPadding = PaddingValues(start = 4.dp, end = maxOf(side, 24.dp), top = 26.dp, bottom = NOTICES_FOOT), verticalArrangement = Arrangement.spacedBy(gap), content = cards
+        )
+        return
+    }
+    LazyColumn(
+        state = state, flingBehavior = fling, userScrollEnabled = !locked || keys.isNotEmpty(), modifier = Modifier.fillMaxSize().then(place),
+        contentPadding = PaddingValues(start = side, end = side, top = headTop, bottom = bottomInset), verticalArrangement = Arrangement.spacedBy(gap)
+    ) {
+        item(key = "clock") { Box(if (two) Modifier.shelfHead(shelf, state) else Modifier) { head(Modifier) } }
+        cards()
+        if (two) item(key = "end") { Spacer(Modifier.shelfEnd(shelf)) }
+    }
 }
+
+/** The same where the buttons do not stand under the list. */
+private val NOTICES_FOOT = 30.dp
 
 /** What a corner button does without the phone's owner. Everything else first has the phone opened. */
 private val harmless = setOf("torch", "focus", "ringer", "mute", "dark", "assistant")
@@ -344,8 +400,8 @@ private fun AccessCard() {
 
 @Composable
 private fun RoundButton(label: String, onClick: () -> Unit) {
-    val side = pt(34f)
-    Box(Modifier.size(side).glass(side / 2), contentAlignment = Alignment.Center) {
+    val side = pt(Ios.NOTICE_BUTTON)
+    Box(Modifier.size(side).glass(side / 2, frost = true, cast = 2.dp), contentAlignment = Alignment.Center) {
         Box(Modifier.fillMaxSize().cardFilm(glassLight()).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
             Icon(Icons.Rounded.Close, label, Modifier.size(side * 0.56f), Color.White)
         }
@@ -354,7 +410,7 @@ private fun RoundButton(label: String, onClick: () -> Unit) {
 
 @Composable
 private fun NoticeGroup(
-    group: List<Notice>, now: Long, previews: Boolean, locked: Boolean, spread: Boolean, modifier: Modifier,
+    group: List<Notice>, now: Long, previews: Boolean, locked: Boolean, spread: Boolean, shelf: Shelf, shy: (() -> Float)?, modifier: Modifier,
     onSpread: () -> Unit, onRest: () -> Unit, onOpen: (Notice) -> Unit, onAction: (() -> Unit) -> Unit
 ) {
     val context = LocalContext.current
@@ -373,48 +429,56 @@ private fun NoticeGroup(
     Column(modifier.fillMaxWidth()) {
         if (group.size > 1 && (spread || open)) {
             Row(
-                Modifier.fillMaxWidth().drawer { apart.value }.graphicsLayer { alpha = ((apart.value - 0.1f) * 1.6f).coerceIn(0f, 1f) }
-                    .padding(start = 6.dp, bottom = 8.dp, top = 6.dp),
+                Modifier.fillMaxWidth().drawer { apart.value }.graphicsLayer { alpha = ((apart.value - 0.1f) * 1.6f).coerceIn(0f, 1f) }.overShelf(shelf)
+                    .padding(start = pt(10f), bottom = pt(8f), top = pt(6f)),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    first.appName, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold,
-                    maxLines = 1, modifier = Modifier.weight(1f)
+                    first.appName, color = Color.White, fontSize = ptText(20f), lineHeight = ptText(25f), fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
                 )
-                Text(
-                    "Show Less", color = Color.White, fontSize = 14.sp,
-                    modifier = Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.22f))
-                        .clickable(onClick = onSpread).padding(horizontal = 12.dp, vertical = 6.dp)
-                )
-                Spacer(Modifier.width(8.dp))
+                val high = pt(Ios.NOTICE_BUTTON)
+                Box(Modifier.height(high).glass(high / 2, frost = true, cast = 2.dp)) {
+                    Row(
+                        Modifier.fillMaxHeight().cardFilm(glassLight()).clickable(onClick = onSpread).padding(start = pt(8f), end = pt(12f)), verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(pt(18f)), Color.White)
+                        Text("Show Less", color = Color.White, fontSize = ptText(14.5f), lineHeight = ptText(18f), fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.padding(start = pt(3f)))
+                    }
+                }
+                Spacer(Modifier.width(pt(8f)))
                 RoundButton("Clear ${first.appName}") { PhoneFeed.clear(group) }
             }
         }
         val shown = if (stacked && !open) listOf(first) else group
         shown.forEachIndexed { index, notice ->
-            key(notice.key) { Column(Modifier.fillMaxWidth().zIndex(-index.toFloat()).then(if (index == 0) Modifier else Modifier.outOfPile(index, pt(Ios.CARD_GAP), pt(8.6f)) { apart.value })
-                .animateContentSize(iosSpring(0.36f, 0.95f))) {
-                Swipeable(
-                    clearable = if (stacked) group.any { it.clearable } else notice.clearable,
-                    onOptions = { asking = if (asking == notice.key) null else notice.key },
-                    onGone = { if (stacked) PhoneFeed.clear(group) else PhoneFeed.clear(notice) }
-                ) {
-                    NoticeCard(
-                        notice, now, previews, count = if (stacked && index == 0) group.size else 1, actions = !locked && previews,
-                        onTap = { if (stacked) onSpread() else onOpen(notice) }, onAction = onAction
-                    )
+            key(notice.key) {
+                val spot = remember { arrayOfNulls<LayoutCoordinates>(1) }
+                LaunchedEffect(asking == notice.key) { if (asking == notice.key) shelf.reveal { spot[0] } }
+                Column(Modifier.fillMaxWidth().onPlaced { spot[0] = it }.zIndex(-index.toFloat()).then(if (index == 0) Modifier else Modifier.outOfPile(index, pt(Ios.CARD_GAP), pt(8.6f)) { apart.value })
+                    .onShelf(shelf, pt(Ios.CARD_GAP), shy).animateContentSize(iosSpring(0.36f, 0.95f))) {
+                    Swipeable(
+                        clearable = if (stacked) group.any { it.clearable } else notice.clearable,
+                        onOptions = { asking = if (asking == notice.key) null else notice.key },
+                        onGone = { if (stacked) PhoneFeed.clear(group) else PhoneFeed.clear(notice) }
+                    ) {
+                        NoticeCard(
+                            notice, now, previews, count = if (stacked && index == 0) group.size else 1, actions = !locked && previews,
+                            onTap = { if (stacked) onSpread() else onOpen(notice) }, onAction = onAction
+                        )
+                    }
+                    if (asking == notice.key) NoticeOptions(
+                        notice, later = (if (stacked) group else listOf(notice)).filter { it.clearable }, onSettings = { onAction { context.openNoticeSettings(notice.packageName) } }
+                    ) { asking = null }
                 }
-                if (asking == notice.key) NoticeOptions(
-                    notice, later = (if (stacked) group else listOf(notice)).filter { it.clearable }, onSettings = { onAction { context.openNoticeSettings(notice.packageName) } }
-                ) { asking = null }
-            } }
+            }
         }
         if (group.size > 1 && (stacked || piled)) {
             // The rest of the stack peeks out underneath, each card as the lit edge of its glass.
             repeat(minOf(group.size - 1, 2)) { depth ->
                 val corner = pt(Ios.CARD_CORNER)
                 Canvas(
-                    Modifier.fillMaxWidth().drawer { 1f - apart.value }.padding(horizontal = pt(12f + depth * 13f)).height(pt(8.6f))
+                    Modifier.fillMaxWidth().drawer { 1f - apart.value }.overShelf(shelf).padding(horizontal = pt(12f + depth * 13f)).height(pt(8.6f))
                         .graphicsLayer { alpha = (1f - apart.value * 5f).coerceIn(0f, 1f) }
                 ) {
                     // The bottom edge of a whole card of the same corners, whose top is hidden.
@@ -464,7 +528,7 @@ private fun Modifier.outOfPile(index: Int, gap: Dp, peek: Dp, open: () -> Float)
 /** What iOS offers behind Options. Later means later everywhere: Android itself keeps the notification back and brings it again. */
 @Composable
 private fun NoticeOptions(notice: Notice, later: List<Notice>, onSettings: () -> Unit, onDone: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(top = pt(Ios.CARD_GAP)).glass(pt(Ios.CARD_CORNER), gel = false).cardFilm(glassLight())) {
+    Column(Modifier.fillMaxWidth().padding(top = pt(Ios.CARD_GAP)).glass(pt(Ios.CARD_CORNER), gel = false, frost = true, cast = 2.dp).cardFilm(glassLight())) {
         buildList<Pair<String, () -> Unit>> {
             if (later.isNotEmpty()) {
                 add("Remind Me in 1 Hour" to { PhoneFeed.later(later, 60 * 60_000L) })
@@ -614,7 +678,7 @@ private fun Swipeable(clearable: Boolean, onOptions: () -> Unit, onGone: () -> U
 
 @Composable
 private fun SwipeButton(label: String, modifier: Modifier, enabled: Boolean, onClick: () -> Unit) {
-    Box(modifier.glass(pt(Ios.CARD_CORNER), gel = false), contentAlignment = Alignment.Center) {
+    Box(modifier.glass(pt(Ios.CARD_CORNER), gel = false, frost = true, cast = 2.dp), contentAlignment = Alignment.Center) {
         Box(Modifier.fillMaxSize().cardFilm(glassLight()).clickable(enabled = enabled, onClick = onClick), contentAlignment = Alignment.Center) {
             Text(label, color = Color.White, fontSize = ptText(14f), fontWeight = FontWeight.Medium, maxLines = 1)
         }
@@ -633,6 +697,7 @@ internal fun NoticeCard(
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val latestTap by rememberUpdatedState(onTap)
+    val hours24 = remember(now) { DateFormat.is24HourFormat(context) }
     val canOpenUp by rememberUpdatedState(actions && count == 1)
     val own = remember { mutableStateOf(false) }
     var large by (opened ?: own)
@@ -640,7 +705,7 @@ internal fun NoticeCard(
     val iconPlace = Modifier.size(pt(Ios.CARD_ICON)).clip(iconShape)
     val shape = ContinuousShape(pt(Ios.CARD_CORNER))
     Box(
-        Modifier.fillMaxWidth().heightIn(min = least).then(if (solid != null) Modifier.clip(shape).background(solid) else Modifier.glass(pt(Ios.CARD_CORNER), gel = false)).rim(shape).pointerInput(Unit) {
+        Modifier.fillMaxWidth().heightIn(min = least).then(if (solid != null) Modifier.clip(shape).background(solid) else Modifier.glass(pt(Ios.CARD_CORNER), gel = false, frost = true, cast = 2.dp)).rim(shape).pointerInput(Unit) {
             detectTapGestures(
                 onLongPress = {
                     if (canOpenUp) {
@@ -688,7 +753,7 @@ internal fun NoticeCard(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            ago(now, notice.time), color = Color.White.copy(alpha = 0.6f), fontSize = ptText(13f),
+                            ago(now, notice.time, hours24), color = Color.White.copy(alpha = 0.6f), fontSize = ptText(13f),
                             lineHeight = ptText(18f), maxLines = 1
                         )
                     }

@@ -146,6 +146,15 @@ private val RouteBlue = Color(0xFF64D2FF)
 /** How long a finished timer may keep ringing in the island. */
 private const val TIMER_LINGERS = 60000L
 
+/** How high the island is at rest, and how wide. */
+internal val ISLAND_REST = 34.dp
+private val ISLAND_REST_WIDE = 116.dp
+
+/** The island with nothing in it, for SKUI's own full-screen pages that have no use for a working one. */
+@Composable
+internal fun RestingIsland(modifier: Modifier = Modifier) =
+    Box(modifier.padding(top = ((rememberTopInset() - ISLAND_REST) / 2).coerceAtLeast(2.dp)).size(ISLAND_REST_WIDE, ISLAND_REST).background(Color.Black, CircleShape))
+
 /** What the island leaves of the top of the screen. */
 object IslandRoom {
     /** 0 while it is empty. At 1 the status bar leaves out the signal, as iOS does, and at 2 the Wi-Fi as well. */
@@ -343,7 +352,8 @@ private fun rememberPulse(battery: Battery): Pulse? {
                 val name = device.productName.toString().ifBlank { "Headphones" }
                 val bluetooth = device.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || device.type == AudioDeviceInfo.TYPE_BLE_HEADSET
                 val icon = if (bluetooth) Icons.Rounded.Earbuds else Icons.Rounded.Headphones
-                if (!tells(2)) return
+                // Earbuds have a card of their own at the foot of the screen, and nothing else is to move meanwhile.
+                if (!tells(2) || (bluetooth && BudsCard.takes(context, name))) return
                 heard = name
                 pulse = Pulse(icon, Color.White, name, "Connected", card = true)
             }
@@ -520,7 +530,8 @@ fun DynamicIsland(
         IslandOrder.away = IslandOrder.away - id
         IslandOrder.front = id
     }
-    val lampAsked = IslandTorch.wanted && torch.on && !locked && overApps != Front.any
+    // Over a panel that lies over Home it is the one above that is seen and touched.
+    val lampAsked = IslandTorch.wanted && torch.on && !locked && overApps == (!Front.any || HomeFace.covered)
     LaunchedEffect(lampAsked) {
         if (!lampAsked) return@LaunchedEffect
         IslandOrder.away = IslandOrder.away - TORCH
@@ -769,7 +780,7 @@ fun DynamicIsland(
                             name == LOCK -> Box(Modifier.width(pt(158f)).height(34.dp).padding(start = pt(11f)), contentAlignment = Alignment.CenterStart) {
                                 PadlockSign(padlock == Padlock.Closed)
                             }
-                            live == null -> Spacer(Modifier.width(116.dp).height(34.dp))
+                            live == null -> Spacer(Modifier.width(ISLAND_REST_WIDE).height(ISLAND_REST))
                             name.startsWith(OPEN) -> OpenIsland(live, audio, torch, locked) { intent ->
                                 // A timer's own buttons change the time in place, so the island stays open for them.
                                 if (live.kind != LiveKind.Timer) expanded = false

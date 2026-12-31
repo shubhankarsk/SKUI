@@ -11,6 +11,9 @@ import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
@@ -33,12 +36,14 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +59,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -94,6 +100,14 @@ object Front {
     /** The one that has come to the front last. */
     var newest: Any? = null
         private set
+
+    /** The colour of the page in front, if it is one of SKUI's own that is treated like any other app. Then the bar over it needs no picture to know it. */
+    var paper: Int? = null
+        set(value) {
+            if (field == value) return
+            field = value
+            changed?.invoke()
+        }
 
     /** Takes over touches at the top of the screen while SKUI's Home Screen is in front. */
     var touches: ((MotionEvent) -> Unit)? = null
@@ -184,6 +198,10 @@ class EdgeService : AccessibilityService() {
     /** There is no picture, and Android does not soften the screen either. */
     private var blind by mutableStateOf(false)
 
+    /** The panel lies over SKUI's own Home, and [home] is what that looked like when the finger came down. */
+    private var overHome by mutableStateOf(false)
+    private var home by mutableStateOf<ImageBitmap?>(null)
+
     // SKUI's status bar over other apps.
     private val barOwner = OverlayOwner { }
     private var barColours by mutableStateOf<IntArray?>(null)
@@ -206,12 +224,15 @@ class EdgeService : AccessibilityService() {
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == Intent.ACTION_POWER_CONNECTED) {
+                Chimes.play(context, Chime.Power)
                 // Samsung's pill fills up beside the camera for about four seconds.
                 coverBar(5200L)
                 return
             }
             if (intent.action == Intent.ACTION_SCREEN_OFF) {
+                Chimes.play(context, Chime.Lock)
                 Banners.gone()
+                BudsCard.gone()
                 Guard.lockAll()
                 close(now = true)
                 SiriState.end()
@@ -234,7 +255,7 @@ class EdgeService : AccessibilityService() {
             IslandGate.leaving(scope)
             SiriState.end()
             // Its window needs a moment to be made, and by the time Home is let through it has to be there.
-            if (LauncherState.prefs.islandTakesApps && islandView?.visibility == View.VISIBLE) {
+            if (LauncherState.prefs.islandTakesApps && islandView?.visibility == View.VISIBLE && !Front.any) {
                 openMouth(1500L)
                 lastGlance()
             }
@@ -351,7 +372,7 @@ class EdgeService : AccessibilityService() {
         })
         runCatching { registerReceiver(homePressed, IntentFilter("android.intent.action.CLOSE_SYSTEM_DIALOGS")) }
         Front.changed = {
-            if (Front.any) close()
+            if (Front.any && !HomeFace.covered) close()
             if (Front.any && Front.newest is MainActivity) standIn()
             refresh()
         }
@@ -362,6 +383,7 @@ class EdgeService : AccessibilityService() {
         runCatching { addBanner() }
         runCatching { addMouth() }
         runCatching { addIsland() }
+        if (BudsCard.drawable) runCatching { hearBuds() }
         scope.launch {
             snapshotFlow { LauncherState.prefs }.collect {
                 listen()
@@ -401,14 +423,18 @@ class EdgeService : AccessibilityService() {
         barOwner.end()
         bannerOwner.end()
         coverOwner.end()
+        budsOwner?.end()
+        budsHeard?.let { runCatching { getSystemService(AudioManager::class.java).unregisterAudioDeviceCallback(it) } }
+        BudsCard.gone()
         IslandRoom.standsIn = false
-        listOf(strip, panelView, coverView, bannerView, mouthView, islandView).forEach { view -> if (view != null) runCatching { windows.removeView(view) } }
+        listOf(strip, panelView, coverView, bannerView, mouthView, islandView, budsView).forEach { view -> if (view != null) runCatching { windows.removeView(view) } }
         strip = null
         panelView = null
         islandView = null
         mouthView = null
         coverView = null
         bannerView = null
+        budsView = null
     }
 
     private fun params(width: Int, height: Int, flags: Int) = WindowManager.LayoutParams(
@@ -442,24 +468,26 @@ class EdgeService : AccessibilityService() {
         val upright = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
         val locked = getSystemService(KeyguardManager::class.java).isKeyguardLocked
         val clear = upright && !locked && !Front.any
+        // On its side the phone has no room for the island and the bar, but the panels can be pulled down just the same.
+        val aside = !upright && !locked && !Front.any
         val prefs = LauncherState.prefs
         // Over SKUI's own Home the strip only passes touches on, which keeps a second pull from reaching Samsung's panel.
         val onHome = Front.touches != null && upright && !locked && prefs.iosStatusBar
         stripParams?.let { params ->
             // A little lower than the bar, since thumbs are. In a full-screen app only the very edge, where nothing has buttons.
-            val tall = if (onHome) barHeight() else if (barVisible) barHeight() + (6 * density).toInt() else (14 * density).toInt()
+            val tall = if (onHome) barHeight() else if (barVisible && !aside) barHeight() + (6 * density).toInt() else (14 * density).toInt()
             if (params.height != tall) {
                 params.height = tall
                 strip?.let { runCatching { windows.updateViewLayout(it, params) } }
             }
         }
-        touchable(strip, stripParams, onHome || (clear && prefs.edgePanels))
+        touchable(strip, stripParams, onHome || ((clear || aside) && prefs.edgePanels))
         val showIsland = (clear || (standing && upright && !locked)) && prefs.islandEverywhere && prefs.showIsland
         islandView?.let {
             it.visibility = if (showIsland) View.VISIBLE else View.GONE
             islandOwner.awake(showIsland)
         }
-        touchable(islandView, islandParams, clear && showIsland && islandActive)
+        touchable(islandView, islandParams, (clear || HomeFace.covered) && showIsland && islandActive)
         refreshBar(clear && barVisible && !leaving)
     }
 
@@ -469,6 +497,8 @@ class EdgeService : AccessibilityService() {
     private var coverParams: WindowManager.LayoutParams? = null
     private val coverOwner = OverlayOwner { }
     private var coverRest: Job? = null
+
+    private val lying: Boolean get() = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     /** The size of the whole screen. */
     private fun screenSize(): IntSize =
@@ -565,6 +595,8 @@ class EdgeService : AccessibilityService() {
         bannerOwner.awake(true)
         bannerParams?.let { params ->
             params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            // Samsung's is not as wide as a screen that lies on its side either, and what is beside it can be touched.
+            params.width = if (lying) (560 * density).toInt() else WindowManager.LayoutParams.MATCH_PARENT
             runCatching { windows.updateViewLayout(view, params) }
         }
         view.visibility = View.VISIBLE
@@ -634,6 +666,108 @@ class EdgeService : AccessibilityService() {
             delay(30L)
             hands.flick(place)
         }
+    }
+
+    // ---- Earbuds that connect ----
+
+    private var budsHeard: AudioDeviceCallback? = null
+    private var budsView: View? = null
+    private var budsParams: WindowManager.LayoutParams? = null
+    private var budsOwner: OverlayOwner? = null
+    private var budsJob: Job? = null
+    private var budsAt = 0L
+
+    private fun hearBuds() {
+        val since = SystemClock.uptimeMillis()
+        val callback = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) {
+                // Every new listener is told first of what is there already.
+                if (SystemClock.uptimeMillis() - since < 1500L) return
+                val name = added.firstOrNull { it.isSink && (it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || it.type == AudioDeviceInfo.TYPE_BLE_HEADSET) }?.productName?.toString() ?: return
+                if (BudsCard.takes(this@EdgeService, name)) BudsCard.show(name)
+            }
+        }
+        getSystemService(AudioManager::class.java).registerAudioDeviceCallback(callback, null)
+        budsHeard = callback
+        scope.launch { snapshotFlow { BudsCard.now?.turn }.collect { if (it != null) budsCome(it) } }
+    }
+
+    private fun budsRoom(): Int = (pointsOn(resources.configuration.smallestScreenWidthDp, BUDS_ROOM) * density).toInt()
+
+    /** The window for the card is made when the first earbuds connect, and is there only while the card is. */
+    private fun budsCome(turn: Int) {
+        val call = BudsCard.now ?: return
+        val name = call.name
+        val view = budsView ?: makeBuds() ?: return
+        budsAt = SystemClock.uptimeMillis()
+        budsParams?.let { params ->
+            val screen = screenSize()
+            params.width = minOf(screen.width, (440 * density).toInt())
+            params.height = minOf(screen.height, budsRoom())
+            params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            runCatching { windows.updateViewLayout(view, params) }
+        }
+        budsOwner?.awake(true)
+        view.visibility = View.VISIBLE
+        budsJob?.cancel()
+        if (call.level == BudsCard.PREVIEW) return
+        budsJob = scope.launch {
+            launch {
+                // Earbuds tell their charge a moment after they connect, and only to apps that may see devices nearby.
+                for (again in 0 until 9) {
+                    val level = withContext(Dispatchers.Default) { Earbuds.battery(this@EdgeService, name) }
+                    if (level >= 0) {
+                        BudsCard.tell(turn, level)
+                        break
+                    }
+                    delay(400L)
+                }
+            }
+            shooSign()
+        }
+    }
+
+    /** Samsung greets them as well, with a small sign below the camera. It is sent back up, as a finger would do it, and twice at most. */
+    private suspend fun shooSign() {
+        val hands = PanelHands.running ?: return
+        var sent = 0
+        repeat(50) {
+            delay(130L)
+            val (place, from) = hands.greeting() ?: return@repeat
+            LauncherState.store.sign = "$from, ${(place.width() / density).roundToInt()} by ${(place.height() / density).roundToInt()}, ${(place.top / density).roundToInt()} from the top"
+            if (++sent > 2) return
+            hands.flick(place)
+            delay(600L)
+        }
+    }
+
+    private fun makeBuds(): View? {
+        val owner = OverlayOwner { BudsCard.gone() }
+        val frame = FrameLayout(this)
+        val params = params(
+            WindowManager.LayoutParams.MATCH_PARENT, budsRoom(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+        )
+        params.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        // Whoever goes on with something else has seen it.
+        frame.setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_OUTSIDE && SystemClock.uptimeMillis() - budsAt > 1400L) BudsCard.gone()
+            false
+        }
+        frame.host(owner) {
+            Feel {
+                BudsStage(BudsCard.now) {
+                    frame.visibility = View.GONE
+                    owner.awake(false)
+                }
+            }
+        }
+        frame.visibility = View.GONE
+        if (runCatching { windows.addView(frame, params) }.isFailure) return null
+        budsOwner = owner
+        budsView = frame
+        budsParams = params
+        return frame
     }
 
     // ---- An app on its way into the island ----
@@ -746,7 +880,19 @@ class EdgeService : AccessibilityService() {
     /** Shows SKUI's bar over Samsung's, once it is known what the app looks like there. */
     private fun refreshBar(room: Boolean) {
         val way = LauncherState.prefs.appBar
-        val on = room && (way == 1 || (way == 2 && PanelHands.running != null))
+        val paper = Front.paper
+        val on = room && (way == 1 || (way == 2 && (PanelHands.running != null || paper != null)))
+        if (on && way == 2 && paper != null) {
+            barJob?.cancel()
+            barJob = null
+            papered = true
+            showBar(IntArray(2) { paper })
+            return
+        }
+        if (papered) {
+            papered = false
+            barColours = null
+        }
         if (!on) {
             barJob?.cancel()
             barJob = null
@@ -767,6 +913,9 @@ class EdgeService : AccessibilityService() {
         }
         if (on && barColours != null) showBar(barColours!!) else if (!on) hideBar()
     }
+
+    /** The colour in the bar is that of a page of SKUI's own. */
+    private var papered = false
 
     private fun showBar(colours: IntArray) {
         barColours = colours
@@ -852,20 +1001,54 @@ class EdgeService : AccessibilityService() {
     private var forSiri = false
     private var tracker: VelocityTracker? = null
     private var passOn: ((MotionEvent) -> Unit)? = null
+    /** A touch at the top of Home that may become a pull. If it does not, Home gets it after all, from [first] on. */
+    private var atHome = false
+    private var first: MotionEvent? = null
+
+    private fun toHome(event: MotionEvent) {
+        val home = passOn ?: return
+        // The strip lies along the top left corner, so positions are the same in both windows.
+        val copy = MotionEvent.obtain(event)
+        home(copy)
+        copy.recycle()
+    }
+
+    private fun giveBack() {
+        atHome = false
+        passOn = Front.touches
+        first?.let {
+            toHome(it)
+            it.recycle()
+        }
+        first = null
+        home = null
+        forget()
+    }
+
+    /**
+     * Samsung's status bar slides in over Home whenever a finger comes from the very top, and no app can prevent that. What is drawn above it hides it, so the panels
+     * come in the window of SKUI Panels then. Home itself still draws those that are pulled down from lower on the screen.
+     */
+    private fun startsAtHome(event: MotionEvent): Boolean {
+        val wide = resources.displayMetrics.widthPixels
+        val off = abs(event.rawX - wide / 2f)
+        val siri = LauncherState.prefs.siriPull && off < 58 * density
+        val island = LauncherState.prefs.showIsland && off < maxOf(58 * density, IslandRoom.bounds.width / 2f + 4 * density)
+        return Front.touches != null && LauncherState.prefs.edgePanels && !siri && !island && HomeFace.free?.invoke() == true
+    }
 
     /** One touch along the top edge, wherever it was caught. */
     private fun pull(event: MotionEvent) {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) passOn = Front.touches
-        passOn?.let { home ->
-            // The strip lies along the top left corner, so positions are the same in both windows.
-            val copy = MotionEvent.obtain(event)
-            home(copy)
-            copy.recycle()
-            return
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            atHome = startsAtHome(event)
+            passOn = if (atHome) null else Front.touches
+            first?.recycle()
+            first = if (atHome) MotionEvent.obtain(event) else null
         }
+        if (passOn != null) return toHome(event)
         val slop = 8 * density
         val wide = resources.displayMetrics.widthPixels
-        fun travel() = if (panel == EdgePanel.Notices) screenHeight().toFloat() else 300 * density
+        fun travel() = if (panel == EdgePanel.Notices) screenHeight().toFloat() else minOf(300 * density, screenHeight() * 0.7f)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = event.rawX
@@ -875,7 +1058,7 @@ class EdgeService : AccessibilityService() {
                 tracker?.recycle()
                 tracker = VelocityTracker.obtain()
                 // The panel needs to know what it will lie over, and the finger still has a little way to go.
-                if (downX > wide / 2f && !forSiri) lookBehind()
+                if (atHome) scope.launch { home = HomeFace.whole?.invoke() } else if (downX > wide / 2f && !forSiri) lookBehind()
             }
             MotionEvent.ACTION_MOVE -> {
                 val dy = event.rawY - downY
@@ -884,8 +1067,13 @@ class EdgeService : AccessibilityService() {
                     forSiri = false
                     downY = Float.MAX_VALUE
                     openSiri(typed = true)
+                } else if (atHome && !pulling && (abs(event.rawX - downX) > slop || dy < -slop)) {
+                    // Sideways it turns the page.
+                    giveBack()
+                    return toHome(event)
                 } else if (!pulling && dy > slop && dy > abs(event.rawX - downX)) {
                     pulling = true
+                    overHome = atHome
                     arrive(if (downX > wide / 2) EdgePanel.Controls else EdgePanel.Notices)
                     downY = event.rawY
                 }
@@ -903,6 +1091,9 @@ class EdgeService : AccessibilityService() {
                 // If Android takes the touch away in the middle of a pull, it counts just the same.
                 settle(pullOpens((event.rawY - downY) / density, speed / density), speed / travel())
                 pulling = false
+            } else if (atHome) {
+                giveBack()
+                toHome(event)
             } else if (panel == null) {
                 forget()
             }
@@ -1026,7 +1217,19 @@ class EdgeService : AccessibilityService() {
     }
 
     private fun arrive(which: EdgePanel) {
-        if (which == EdgePanel.Notices) forget() else if (behindJob == null) lookBehind()
+        if (!pulling) overHome = Front.any
+        if (overHome) {
+            forget()
+            blind = false
+            tardy = false
+            looked = true
+            HomeFace.cover(true)
+            // The focus goes to this window for as long as it is open, and with it the word on whether Android's own bar may be seen.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && LauncherState.prefs.iosStatusBar) panelView?.windowInsetsController?.hide(WindowInsets.Type.statusBars())
+            standJob?.cancel()
+            standing = LauncherState.prefs.islandEverywhere
+            IslandRoom.standsIn = standing
+        } else if (which == EdgePanel.Notices) forget() else if (behindJob == null) lookBehind()
         // Whatever Samsung has open is not to be seen or found again underneath.
         val hands = PanelHands.running
         if (hands != null && !hands.busy && SystemClock.uptimeMillis() - shutAt > 900L) scope.launch { if (hands.shadeOpen()) shutSamsung() }
@@ -1034,6 +1237,7 @@ class EdgeService : AccessibilityService() {
         islandOpen.value = false
         panelOwner.awake(true)
         panelView?.visibility = View.VISIBLE
+        if (overHome) refresh()
     }
 
     private fun settle(open: Boolean, velocity: Float = 0f) {
@@ -1081,6 +1285,19 @@ class EdgeService : AccessibilityService() {
         forget()
         panelView?.visibility = View.GONE
         panelOwner.awake(false)
+        if (!overHome) return
+        overHome = false
+        home = null
+        HomeFace.cover(false)
+        // Until Android has put its own bar away again.
+        coverBar(600L)
+        IslandRoom.standsIn = false
+        standJob?.cancel()
+        standJob = scope.launch {
+            delay(34L)
+            standing = false
+            refresh()
+        }
     }
 
     private fun close(now: Boolean = false) {
@@ -1119,7 +1336,7 @@ class EdgeService : AccessibilityService() {
         val view = panelView ?: return
         val params = panelParams ?: return
         // The curtain of Notification Center covers everything, and SKUI's own picture is soft already.
-        val wanted = if (behind != null || panel == EdgePanel.Notices) 0 else (amount.coerceIn(0f, 1f) * 6f).roundToInt() * (6 * density).toInt()
+        val wanted = if (behind != null || overHome || panel == EdgePanel.Notices) 0 else (amount.coerceIn(0f, 1f) * 6f).roundToInt() * (6 * density).toInt()
         if (wanted == blur) return
         blur = wanted
         params.setBlurBehindRadius(wanted)
@@ -1134,16 +1351,25 @@ class EdgeService : AccessibilityService() {
         val pull = 300 * density
         val shot = behind
         // How dark the screen gets behind Control Center: as much as the app needs, and without a picture enough to read by.
-        val dim = animateFloatAsState(if (shot != null) dimFor(shot.light) else if (blind) 0.9f else 0.42f, tween(160), label = "dim")
+        val whole = home.takeIf { overHome }
+        val dim = animateFloatAsState(if (overHome) Ios.panelDim else if (shot != null) dimFor(shot.light) else if (blind) 0.9f else 0.42f, tween(160), label = "dim")
         val there = animateFloatAsState(if (looked) 1f else 0f, tween(90), label = "there")
         val came = animateFloatAsState(if (shot != null) 1f else 0f, if (tardy) tween(240) else snap(), label = "came")
         Box(Modifier.fillMaxSize().onSizeChanged { tall = it.height.coerceAtLeast(1) }) {
+            // The top of Home without its status bar, in place of the real one, over which Android's own slides in with every pull from up there.
+            if (whole != null && LauncherState.prefs.iosStatusBar) {
+                Canvas(Modifier.fillMaxSize()) { clipRect(bottom = topInset.toPx()) { fillWith(whole, 1f) } }
+                if (panel == EdgePanel.Controls) Box(Modifier.graphicsLayer { alpha = (1f - 2f * progress.value).coerceIn(0f, 1f) }) {
+                    IosStatusBar(topInset, onNotifications = { }, onControls = { })
+                }
+            }
             when (panel) {
                 EdgePanel.Controls -> CompositionLocalProvider(
-                    LocalGlassPresence provides { progress.value }, LocalGlassModule provides true, LocalMist provides mist, LocalGlassPlain provides (shot == null),
-                    LocalPanelDim provides shot?.let { dimFor(it.light) }
+                    LocalGlassPresence provides { progress.value }, LocalGlassModule provides true, LocalMist provides mist, LocalGlassPlain provides (shot == null && whole == null),
+                    LocalPanelDim provides if (overHome) null else shot?.let { dimFor(it.light) }
                 ) {
-                    if (shot != null) AppFog(shot.picture, mist, { progress.value }, { minOf(there.value, came.value, (progress.value * 4f).coerceIn(0f, 1f)) })
+                    if (whole != null) AppFog(whole, mist, { progress.value }, { (progress.value * 4f).coerceIn(0f, 1f) })
+                    else if (shot != null) AppFog(shot.picture, mist, { progress.value }, { minOf(there.value, came.value, (progress.value * 4f).coerceIn(0f, 1f)) })
                     Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = (dim.value * progress.value * there.value).coerceIn(0f, 1f)) })
                     Box(
                         Modifier.fillMaxSize().graphicsLayer { alpha = there.value }.controlsArrival({ progress.value }, { tug.value })
@@ -1163,7 +1389,6 @@ class EdgeService : AccessibilityService() {
                         )
                     }
                 }
-                // The same as over Home, with its own picture, so that nothing of the app is left between the words.
                 EdgePanel.Notices -> NoticeCurtain(
                     { progress.value }, true, list, topInset,
                     onOpen = { notice ->
@@ -1180,18 +1405,22 @@ class EdgeService : AccessibilityService() {
                         onLift = { dy -> scope.launch { progress.snapTo((1f + dy / tall).coerceIn(0f, 1f)) } },
                         onRelease = { speed -> settle(progress.value + speed / tall * 0.2f > 0.8f, speed / tall) }
                     ),
+                    scene = if (whole == null) null else { { fillWith(whole, 1f) } },
                     bare = 0.9f
                 )
                 null -> Unit
             }
             // Control Center has a status line of its own.
-            if (panel == EdgePanel.Notices) {
-                Box(Modifier.graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }) {
+            if (panel == EdgePanel.Notices && !lying) {
+                val under by remember { derivedStateOf { progress.value > 0.5f } }
+                Box(Modifier.graphicsLayer { alpha = if (overHome) 1f else progress.value.coerceIn(0f, 1f) }) {
                     IosStatusBar(
-                        topInset, onNotifications = { close() }, onControls = { close() }, lead = StatusLead.Network, grabber = true
+                        topInset, onNotifications = { close() }, onControls = { close() }, lead = if (overHome && !under) StatusLead.Time else StatusLead.Network, grabber = under || !overHome
                     )
                 }
             }
+            // Where nothing else draws the island over Home's.
+            if (overHome && LauncherState.prefs.showIsland && !LauncherState.prefs.islandEverywhere) RestingIsland(Modifier.align(Alignment.TopCenter))
         }
     }
 

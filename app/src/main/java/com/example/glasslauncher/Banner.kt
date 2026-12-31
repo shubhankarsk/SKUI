@@ -1,5 +1,6 @@
 package com.example.glasslauncher
 
+import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.tween
@@ -78,6 +79,23 @@ internal object HomeFace {
     var plain by mutableStateOf(false)
     /** How high its status bar is. */
     var bar by mutableStateOf(36.dp)
+
+    /** Whether a pull from the top may open a panel over Home right now, and what Home looks like at this moment. Set while there is a Home. */
+    var free: (() -> Boolean)? = null
+    var whole: (suspend () -> ImageBitmap?)? = null
+
+    /** A panel of SKUI Panels lies over Home. */
+    var covered by mutableStateOf(false)
+        private set
+    private var uncoveredAt = -10_000L
+
+    fun cover(on: Boolean) {
+        if (covered && !on) uncoveredAt = SystemClock.uptimeMillis()
+        covered = on
+    }
+
+    /** The Home button only puts such a panel away. By the time Home hears of it, the panel may have gone already. */
+    val wasCovered: Boolean get() = covered || SystemClock.uptimeMillis() - uncoveredAt < 700L
 }
 
 /** Below the island, and over all of Samsung's, whose upper edge is a little lower. */
@@ -113,10 +131,12 @@ internal fun BannerStage(
             return@LaunchedEffect
         }
         large.value = false
-        across.snapTo(-1.1f)
-        pulled.snapTo(Offset.Zero)
+        // On a phone that lies on its side its window is no wider than the banner, so it comes from above there.
+        val lying = screen.width > screen.height
+        across.snapTo(if (lying) 0f else -1.1f)
+        pulled.snapTo(if (lying) Offset(0f, -screen.height * 0.4f) else Offset.Zero)
         shown = banner
-        across.animateTo(0f, iosSpring(0.42f, 0.86f))
+        if (lying) pulled.animateTo(Offset.Zero, iosSpring(0.42f, 0.86f)) else across.animateTo(0f, iosSpring(0.42f, 0.86f))
     }
     LaunchedEffect(banner) { if (banner != null && shown?.turn == banner.turn) shown = banner }
     LaunchedEffect(large.value) { onLarge(large.value) }
@@ -132,7 +152,9 @@ internal fun BannerStage(
     val one = shown ?: return
     val density = LocalDensity.current
     val room = remember { GlassRoom() }
-    val photo = remember(LauncherState.backdrop, LauncherState.frosted, LauncherState.prefs.wallpaperDim) { GlassPhoto(LauncherState.backdrop, LauncherState.frosted, LauncherState.light, room, dim = LauncherState.prefs.wallpaperDim) }
+    val photo = remember(LauncherState.backdrop, LauncherState.soft, LauncherState.prefs.wallpaperDim) {
+        GlassPhoto(LauncherState.backdrop, LauncherState.frosted, LauncherState.light, room, dim = LauncherState.prefs.wallpaperDim, soft = LauncherState.soft)
+    }
     Box(Modifier.fillMaxSize()) {
         // Stands for the whole screen, so that the glass knows which part of the wallpaper is behind it.
         Box(
@@ -141,7 +163,7 @@ internal fun BannerStage(
             }
         )
         CompositionLocalProvider(
-            LocalGlassPhoto provides (if (overHome) photo else null), LocalGlassOnFrost provides (overHome && LauncherState.frosted != null)
+            LocalGlassPhoto provides (if (overHome) photo else null)
         ) {
             Box(
                 Modifier.fillMaxWidth().padding(horizontal = 9.dp)

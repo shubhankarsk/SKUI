@@ -329,7 +329,7 @@ fun FullPlayer(media: Media, audio: AudioManager, volume: Float, onVolume: (Floa
 @Composable
 fun SongCard(media: Media, audio: AudioManager, active: Boolean) {
     // The same glass and corners as the notifications below it.
-    Box(Modifier.fillMaxWidth().glass(pt(Ios.CARD_CORNER), gel = false)) {
+    Box(Modifier.fillMaxWidth().glass(pt(Ios.CARD_CORNER), gel = false, frost = true, cast = 2.dp)) {
         Box(Modifier.matchParentSize().cardFilm(glassLight()))
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

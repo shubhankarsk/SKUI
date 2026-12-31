@@ -12,7 +12,7 @@ What iOS 27 lets its owner change about the lock screen, and how SKUI does the s
 | Photos, Photo Shuffle, Emoji, Weather, Color | Same. Shuffle turns on tap, on lock, hourly or daily |
 | Astronomy, Collections, live photos, spatial scenes | Not there |
 | Swipe for looks, pinch to crop | Natural, Black & White, Duotone, Color Wash; pinching with two fingers |
-| Clock: fonts, weight, figures, Glass or Solid, color, strength, size, compact | Eight fonts, figures of 0 to 9, Arabic and Devanagari, all the rest |
+| Clock: fonts, weight, figures, Glass or Solid, color, strength, size, compact | Eight fonts, figures of 0 to 9, Arabic and Devanagari, all the rest. The small clock has fonts, weight and figures too |
 | Clock grows with its corner | Same, for the first font only, as on iOS |
 | Subject in front of the clock | Same. Not with widgets under the clock, and not where it would hide the time |
 | A widget beside the day, a row of four under the clock or at the bottom | Same places, with SKUI's own widgets: battery, earbuds, calendar, alarm, two cities, weather, rain, sun, UV, humidity. Widgets of other apps do not work there |
@@ -50,3 +50,24 @@ The stand-in does not have Android's shaders, keyguard, photo picker or keyboard
 ## The clock (0.24)
 
 The digits were a flat, milky fill with the same thin line all around, and the hole of a 4 was filled in by mistake. Now they are glass with thickness. The photo is a little larger behind the flat of a digit and more and more so toward its rim. Each piece of an edge is lit by how it faces a lamp above and to the left, with light shining through at the far side. Corners are a little round. Notifications and the player are frosted, so that their words can be read over any photo.
+
+## Notifications (0.26)
+
+From the owner's recording of two iPhones side by side, the newer one with iOS 26, looked at 15 pictures a second and more.
+
+| On the iPhone | SKUI |
+|---|---|
+| At rest there is only the clock. What came before the phone was last put down is out of sight | Same. What has come since then stands low on the screen |
+| A swipe from the middle brings the list up from a line just above the buttons, or above the widgets if those stand at the bottom | Same |
+| The first card appears on that line, a little narrower and faint, then the title comes out of a blur once the card has left the line | Same |
+| Cards that do not fit wait behind the last one that does, two of them looking out | Same, 8.6 and 14 pt |
+| The clock keeps its height until the list pushes against it, and then gives way by exactly as much | Same |
+| The wallpaper gets darker by about a third within half a second, and is the last thing to clear up again | Same, 36% within 0.52 s |
+| Scrolled further, the clock leaves and the time stands beside the island | Same |
+| A throw back down ends under the small clock, and the next one puts the list away | Same |
+| A swipe from the lower edge opens the phone | Same. Once the list is at its end, a swipe up anywhere does it too |
+
+**The swipe that opens the phone now begins at the lower edge** when there are older notifications, as on an iPhone. Without any, a swipe up anywhere still opens it.
+
+Notification Center uses the same list. There it opens right away, with new notifications above its title. `NoticeShelf.kt` holds the line and the two resting places, `NoticeBoard.kt` the cards, `NoticeCurtain.kt` the pane of glass on which Notification Center comes down.
+

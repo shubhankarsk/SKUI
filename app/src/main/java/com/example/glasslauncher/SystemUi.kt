@@ -22,6 +22,7 @@ import android.telephony.TelephonyManager
 import android.text.format.DateFormat
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -68,7 +69,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -76,10 +76,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -235,6 +237,21 @@ internal fun rememberConnectivity(everyMillis: Long, active: Boolean = true, clo
 /** What stands to the left of the island. The lock screen has the time in large type, so the network goes there. */
 enum class StatusLead { Time, Network }
 
+/** How much stays free between the edge of the screen, [half] a screen from the middle, and an island that is [taken] so far. */
+internal fun leadRoom(half: Dp, taken: Int): Dp = half - when (taken) {
+    0 -> 58.dp
+    1 -> 90.dp
+    else -> 101.dp
+} - 5.dp
+
+/** [name] where there are [room] dp for it: "Jio True5G" gives way to "Jio", which is what the network is called, before it is cut off. */
+internal fun leadName(name: String, room: Float): String {
+    fun fits(words: String) = words.length * 7.6f <= room - 12f
+    if (fits(name)) return name
+    val parts = name.split(' ').filter { it.isNotBlank() }
+    return (parts.size - 1 downTo 1).map { parts.take(it).joinToString(" ") }.firstOrNull { fits(it) } ?: parts.firstOrNull().orEmpty()
+}
+
 /** The mobile network's name, as the phone reports it, or nothing without a SIM. */
 @Composable
 internal fun rememberNetworkName(): String {
@@ -260,13 +277,22 @@ internal fun SignalBars(bars: Int, ink: Color = Color.White) {
     }
 }
 
-/** The line along the top of Control Center: network on the left, rotation lock and battery on the right. */
+/** The line along the top of Control Center: network on the left, rotation lock and battery on the right. For a moment [words] about what has just been switched take its place. */
 @Composable
-internal fun ControlStatus(rotationLocked: Boolean, modifier: Modifier = Modifier) {
+internal fun ControlStatus(rotationLocked: Boolean, words: String?, modifier: Modifier = Modifier) {
+    AnimatedContent(words, modifier, transitionSpec = { fadeIn(tween(170)) togetherWith fadeOut(tween(130)) }, contentAlignment = Alignment.Center, label = "control_status") { told ->
+        if (told == null) StatusLine(rotationLocked) else Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Text(told, color = Color.White, fontSize = ptText(15f), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun StatusLine(rotationLocked: Boolean) {
     val battery = rememberBattery()
     val connection = rememberConnectivity(2000L)
     val network = rememberNetworkName()
-    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         if (connection.airplane) {
             Icon(Icons.Rounded.AirplanemodeActive, "Airplane mode", Modifier.size(17.dp), Color.White)
         } else {
@@ -355,13 +381,18 @@ fun IosStatusBar(
             .padding(end = pt((35.7f - aside).coerceAtLeast(0f))),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Centred between the edge and an island at rest, on the island's own middle line.
-        Box(Modifier.width(pt((147f - 2f * aside).coerceAtLeast(0f))), contentAlignment = Alignment.Center) {
-            AnimatedContent(lead, transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(110)) }, label = "lead") { now ->
-                val shown = if (now == StatusLead.Time) time else network
+        // Centred between the edge and an island at rest, on the island's own middle line. The time is short enough to stay there. The name of a network moves
+        // over for an island at work, and is shortened when it still does not fit.
+        val whole = pt((147f - 2f * aside).coerceAtLeast(0f))
+        val free by animateDpAsState(minOf(whole, leadRoom((LocalConfiguration.current.screenWidthDp / 2f).dp, IslandRoom.taken)), iosSpring(0.4f, 1f), label = "lead_room")
+        AnimatedContent(
+            lead to if (lead == StatusLead.Time) "" else leadName(network, minOf(whole, leadRoom((LocalConfiguration.current.screenWidthDp / 2f).dp, IslandRoom.taken)).value),
+            transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(110)) }, contentAlignment = Alignment.Center, label = "lead"
+        ) { (now, name) ->
+            Box(Modifier.width(if (now == StatusLead.Time) whole else free).padding(start = if (now == StatusLead.Time) 0.dp else 10.dp), contentAlignment = Alignment.Center) {
                 Text(
-                    shown, color = ink, fontSize = ptText(if (now == StatusLead.Time) 17f else 15f),
-                    fontWeight = FontWeight.SemiBold, maxLines = 1
+                    if (now == StatusLead.Time) time else name, color = ink, fontSize = ptText(if (now == StatusLead.Time) 17f else 15f),
+                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -406,16 +437,10 @@ fun IosStatusBar(
                 )
             }
             if (LauncherState.prefs.batteryPercent) {
-                // Over the full part the digits take the other colour, so that none of them disappears in it.
-                val full = if (battery.charging || battery.level <= 20) Color.White else if (ink.red > 0.5f) Color.Black else Color.White
-                listOf(false to ink, true to full).forEach { (inside, colour) ->
-                    Box(
-                        Modifier.width(28.dp).height(13.dp).drawWithContent {
-                            val edge = (size.width - 3.dp.toPx()) * battery.level / 100f
-                            clipRect(left = if (inside) 0f else edge, right = if (inside) edge else size.width) { this@drawWithContent.drawContent() }
-                        }.padding(end = 3.dp),
-                        contentAlignment = Alignment.Center
-                    ) { Text("${battery.level}", color = colour, fontSize = 10.sp, lineHeight = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+                // One colour for all of it, as on an iPhone. In two, one for each side of the edge, a digit in the middle falls apart.
+                val digits = if (battery.charging || battery.level <= 20) Color.White else if (ink.red > 0.5f) Color.Black else Color.White
+                Box(Modifier.width(28.dp).height(13.dp).padding(end = 3.dp), contentAlignment = Alignment.Center) {
+                    Text("${battery.level}", color = digits, fontSize = 10.sp, lineHeight = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             }
         }

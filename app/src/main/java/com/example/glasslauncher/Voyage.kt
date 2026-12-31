@@ -8,23 +8,35 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 /** Where the icon of an app that has been left is, and how much of it can be seen. Lengths are pixels. */
 internal class Perch(val centre: Offset, val wide: Float, val high: Float, val seen: Float)
@@ -115,15 +127,44 @@ internal class Landing(val seat: Rect, private val screen: Size, private val led
  * a closing window, or puts the window of a new app over it, only the window of SKUI Panels can be seen, and then the same thing is drawn there.
  */
 internal object Voyage {
-    /** An app that is landing. [id] is the icon on Home that stays hidden until then, or null if it goes into a folder. */
-    class Home(val app: InstalledApp, val id: String?, val landing: Landing, val above: Boolean) {
+    /**
+     * An app that is landing. [id] is the icon on Home that stays hidden until then, or null if it goes into a folder. One that has no icon on the page in view
+     * has no [landing] either, and simply dissolves into Home. [shot] is Home as it was, where there is such a picture.
+     */
+    class Home(val app: InstalledApp?, val id: String?, val landing: Landing?, val above: Boolean, val shot: HomePicture.Shot?) {
         val born = SystemClock.uptimeMillis()
+        val done: Float get() = landing?.done ?: DISSOLVES
     }
 
     /** An app that is opening. [grown] is how far its card has come, and [asked] when the phone was asked for the app, in uptime milliseconds. */
-    class Out(val app: InstalledApp, val from: Rect, val grown: () -> Float) {
+    class Out(val app: InstalledApp, val from: Rect, val island: Boolean, val art: ImageBitmap?, val grown: () -> Float) {
         val born = SystemClock.uptimeMillis()
         var asked by mutableStateOf(0L)
+        /** When its own window was seen, and whether that can be told at all. */
+        var there by mutableStateOf(0L)
+        var watched = false
+
+        /** How much of the card is left. It goes once the app's own window stands under it, which takes longer for one that has to start first. */
+        fun veil(now: Long): Float {
+            if (asked == 0L) return 1f
+            val since = (now - asked).toFloat()
+            val from = when {
+                !watched -> HOLDS
+                there != 0L -> maxOf(HOLDS, there - asked + SETTLES)
+                else -> if (seenBefore) PATIENT else WARY
+            }
+            return 1f - soft((since - from) / CLEARS)
+        }
+    }
+
+    /** Whether this phone has ever told of the window of an app that was opened. Until then nothing waits for that very long. */
+    var seenBefore = false
+        private set
+
+    fun arrived(trip: Out) {
+        if (trip.there != 0L) return
+        trip.there = SystemClock.uptimeMillis()
+        seenBefore = true
     }
 
     var home by mutableStateOf<Home?>(null)
@@ -136,21 +177,30 @@ internal object Voyage {
         private set
 
     /** Android's own opening takes about this long until nothing moves in it any more, and SKUI's card stays over it for that time. */
-    private const val HOLDS = 235f
-    private const val CLEARS = 120f
+    private const val HOLDS = 215f
+    private const val CLEARS = 115f
+    /** From the moment the phone tells of a window until it is all there. */
+    private const val SETTLES = 45f
+    /** The longest that the icon waits for an app that starts slowly, and the same on a phone that may never tell. */
+    private const val PATIENT = 1100f
+    private const val WARY = 420f
+    private const val DISSOLVES = 520f
 
-    fun land(app: InstalledApp, id: String?, landing: Landing) {
+    fun land(app: InstalledApp?, id: String?, landing: Landing?) {
         out = null
         val stage = EdgeService.running?.takeIf { it.stageReady }
-        home = Home(app, id, landing, above = stage != null)
+        val shot = HomePicture.shot?.takeIf { it.fits }
+        // Without a picture of Home, or a window to show it in, there is nothing to dissolve into.
+        if (landing == null && (stage == null || shot == null)) return
+        home = Home(app, id, landing, above = stage != null, shot = shot)
         away = id
         stage?.stage(true)
     }
 
-    fun open(app: InstalledApp, from: Rect, grown: () -> Float): Out? {
+    fun open(app: InstalledApp, from: Rect, island: Boolean, art: ImageBitmap?, grown: () -> Float): Out? {
         settle()
         val stage = EdgeService.running?.takeIf { it.stageReady } ?: return null
-        return Out(app, from, grown).also {
+        return Out(app, from, island, art, grown).also {
             out = it
             stage.stage(true)
         }
@@ -183,10 +233,7 @@ internal object Voyage {
         if (home === trip) away = null
     }
 
-    /** How much of the card over a new app is left, [ms] after the phone was asked for it. */
-    fun veil(ms: Float): Float = (1f - (ms - HOLDS) / CLEARS).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
-
-    const val LONGEST = HOLDS + CLEARS
+    const val LONGEST = PATIENT + CLEARS
 }
 
 /** Draws an app that is landing, on Home itself or above it. */
@@ -197,16 +244,21 @@ internal fun LandingArt(trip: Voyage.Home) {
         // Whatever drew this first may have come late, but the window it follows did not wait.
         val behind = (SystemClock.uptimeMillis() - trip.born).coerceIn(0L, 60L)
         val start = withFrameNanos { it }
-        do ms = withFrameNanos { it - start } / 1_000_000f + behind while (ms < trip.landing.done)
+        do ms = withFrameNanos { it - start } / 1_000_000f + behind while (ms < trip.done)
         Voyage.landed(trip)
         repeat(2) { withFrameNanos { } }
         Voyage.over(trip)
     }
     val filter = coverFilter()
+    val landing = trip.landing
+    trip.shot?.takeIf { trip.above }?.let { shot ->
+        HomeArt(shot, landing?.seat.takeIf { trip.id != null }, comes = if (landing == null) 130f else 85f, leaves = if (landing == null) 330f else 420f) { ms }
+    }
+    if (landing == null || trip.app == null) return
     Canvas(Modifier.fillMaxSize()) {
-        val now = trip.landing.at(ms)
+        val now = landing.at(ms)
         // Into a folder it goes for good.
-        val stays = if (trip.id == null) ((trip.landing.done * 0.55f - ms) / 110f).coerceIn(0f, 1f) else 1f
+        val stays = if (trip.id == null) ((landing.done * 0.55f - ms) / 110f).coerceIn(0f, 1f) else 1f
         icon(trip.app, now.centre, now.wide, now.high, now.seen * stays, filter)
     }
 }
@@ -216,23 +268,35 @@ internal fun LandingArt(trip: Voyage.Home) {
 internal fun OpeningArt(trip: Voyage.Out) {
     val dark = isSystemInDarkTheme()
     val filter = coverFilter()
-    var now by remember(trip) { mutableFloatStateOf(0f) }
+    var now by remember(trip) { mutableLongStateOf(trip.born) }
     LaunchedEffect(trip) {
-        val start = withFrameNanos { it }
-        val behind = SystemClock.uptimeMillis() - trip.born
         do {
-            now = withFrameNanos { it - start } / 1_000_000f + behind
+            withFrameNanos { }
+            now = SystemClock.uptimeMillis()
             val asked = trip.asked
-        } while (if (asked == 0L) now < 1200f else now - (asked - trip.born) < Voyage.LONGEST)
+        } while (if (asked == 0L) now - trip.born < 1200L else trip.veil(now) > 0f && now - asked < Voyage.LONGEST)
         Voyage.over(trip)
     }
-    Canvas(Modifier.fillMaxSize()) {
-        val ms = now
-        val asked = trip.asked
-        val left = if (asked == 0L) 1f else Voyage.veil(ms - (asked - trip.born))
+    LaunchedEffect(trip) {
+        val hands = PanelHands.running ?: return@LaunchedEffect
+        val before = hands.appWindows()
+        if (before.isEmpty()) return@LaunchedEffect
+        trip.watched = true
+        snapshotFlow { trip.asked }.first { it != 0L }
+        while (true) {
+            delay(32L)
+            if (hands.appWindows().any { it !in before }) return@LaunchedEffect Voyage.arrived(trip)
+        }
+    }
+    val frosted = LauncherState.frosted
+    val frost = remember(frosted) { frosted?.asImageBitmap() }
+    // It fades as one picture, or what lies under each part of it would shine through.
+    Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = trip.veil(now) }) {
         val p = trip.grown()
         // Until then Home has it to itself, and nothing else can be in the way.
-        if (left > 0f && p > 0.3f) opening(trip.app, trip.from, p, Splash.of(trip.app, dark), island = false, filter = filter, strength = left)
+        if (trip.veil(now) <= 0f || p <= 0.3f) return@Canvas
+        if (frost != null && p < 0.985f) ring(frost, soft((p - 0.5f) / 0.22f))
+        opening(trip.app, trip.from, p, Splash.of(trip.app, dark), trip.island, filter, trip.art)
     }
 }
 
@@ -250,23 +314,60 @@ private fun DrawScope.icon(app: InstalledApp, centre: Offset, wide: Float, high:
     }
 }
 
+/** How large the icon stands in the middle of a card that fills the screen, and a cover that came out of the island, in dp. */
+private const val ICON_IN_CARD = 88f
+private const val COVER_IN_CARD = 148f
+
+private val coverPath = Path()
+
 /**
- * The icon as it becomes the app, [p] of the way from [from] to the whole screen. As on iPadOS 27 its picture is stretched to the shape of the card and is gone
- * within the first third, and what is left is the first thing the app itself shows, its [colour].
+ * The icon as it becomes the app, [p] of the way from [from] to the whole screen. The card goes on in the colour that the icon has at its edge, and turns into
+ * [colour], the first thing the app itself will show. The icon stays in the middle of it until the app is there. On an iPad the app's own picture takes its
+ * place at once, which Android has no way to give, and a card with nothing on it looks broken.
+ *
+ * An app that comes out of the [island] starts as black as that is, and brings along what stood there: [art], the cover of its music, if there is one.
  */
-internal fun DrawScope.opening(app: InstalledApp, from: Rect, p: Float, colour: Color, island: Boolean, filter: ColorFilter?, strength: Float = 1f) {
+internal fun DrawScope.opening(app: InstalledApp, from: Rect, p: Float, colour: Color, island: Boolean, filter: ColorFilter?, art: ImageBitmap? = null) {
     fun between(a: Float, b: Float) = a + (b - a) * p
-    val left = between(from.left, 0f)
-    val top = between(from.top, 0f)
-    val wide = between(from.right, size.width) - left
-    val high = between(from.bottom, size.height) - top
-    // Keeps the round corners of a small card almost until it fills the screen, where the window of the app is about to come up under it.
+    // A little larger than the screen, so that the slow end of the spring and the round corners lie outside it, and nothing under them shows.
+    val beyond = 0.04f
+    val left = between(from.left, -beyond * size.width)
+    val top = between(from.top, -beyond * size.height)
+    val wide = between(from.right, (1f + beyond) * size.width) - left
+    val high = between(from.bottom, (1f + beyond) * size.height) - top
     val round = if (island) from.height / 2f else from.width * 0.225f
-    val corner = (round + (48.dp.toPx() - round) * (p * 4f).coerceAtMost(1f)) * ((0.94f - p) / 0.14f).coerceIn(0f, 1f)
-    // Out of the island it comes as black as the island is.
-    val paint = if (island) lerp(Color.Black, colour, (p * 1.5f - 0.3f).coerceIn(0f, 1f)) else colour
-    drawRoundRect(paint, Offset(left, top), Size(wide, high), CornerRadius(minOf(corner, wide / 2f)), alpha = (p * 14f).coerceIn(0f, 1f) * strength)
-    val art = if (island) (p * 5f - 0.4f).coerceIn(0f, 1f) * (1.6f - 2.4f * p).coerceIn(0f, 1f) else (1f - (p - 0.06f) / 0.3f).coerceIn(0f, 1f)
-    val side = if (island) from.height * 0.7f + (108.dp.toPx() - from.height * 0.7f) * p else 0f
-    icon(app, Offset(left + wide / 2f, top + high / 2f), if (island) side else wide, if (island) side else high, art * art * strength, filter)
+    val corner = CornerRadius(minOf(round + (48.dp.toPx() - round) * (p * 4f).coerceAtMost(1f), wide / 2f))
+    val seen = (p * 14f).coerceIn(0f, 1f)
+    val place = Offset(left, top)
+    val card = Size(wide, high)
+    val middle = Offset(left + wide / 2f, top + high / 2f)
+    if (island) {
+        drawRoundRect(Color.Black, place, card, corner, alpha = seen)
+        drawRoundRect(colour, place, card, corner, alpha = soft((p - 0.35f) / 0.5f))
+        // From where it stood beside the camera into the middle.
+        val small = from.height * 0.66f
+        val way = soft(p * 1.25f)
+        val side = small + ((if (art != null) COVER_IN_CARD else ICON_IN_CARD).dp.toPx() - small) * p
+        val start = Offset(from.left + from.height * 0.5f, from.center.y)
+        val at = Offset(start.x + (middle.x - start.x) * way, start.y + (middle.y - start.y) * p)
+        if (art == null) icon(app, at, side, side, 1f, filter) else {
+            val whole = maxOf(side / art.width, side / art.height)
+            coverPath.reset()
+            coverPath.addRoundRect(RoundRect(at.x - side / 2f, at.y - side / 2f, at.x + side / 2f, at.y + side / 2f, CornerRadius(side * (0.24f - 0.14f * p))))
+            clipPath(coverPath) {
+                drawImage(
+                    art, dstOffset = IntOffset((at.x - art.width * whole / 2f).roundToInt(), (at.y - art.height * whole / 2f).roundToInt()),
+                    dstSize = IntSize((art.width * whole).roundToInt(), (art.height * whole).roundToInt())
+                )
+            }
+        }
+        return
+    }
+    val edge = Splash.edge(app)
+    val turned = if (edge == null) 1f else soft((p - 0.24f) / 0.42f)
+    if (edge != null) drawRoundRect(edge, place, card, corner, alpha = seen, colorFilter = filter)
+    if (turned > 0f) drawRoundRect(colour, place, card, corner, alpha = turned * (if (edge == null) seen else 1f))
+    // It grows with the card at first and then stays behind.
+    val side = minOf(wide, from.width + (ICON_IN_CARD.dp.toPx() - from.width) * soft(p * 1.3f))
+    icon(app, middle, side, side, 1f, filter)
 }

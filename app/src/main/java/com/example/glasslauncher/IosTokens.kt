@@ -102,12 +102,14 @@ object Ios {
     const val CARD_INSET = 13f
     const val CARD_GAP = 8f
     const val CARD_ICON = 39f
+    /** The round glass button beside a heading, and whatever stands in one row with it. */
+    const val NOTICE_BUTTON = 32f
 
     // The iPhone's materials lighten what is behind them. That only leaves white text readable while the
     // photo is not too bright itself, so the brighter it is, the more they darken instead.
 
     /** The one material of Control Center: a flat film over the blurred screen, never a lens. */
-    val module: Color get() = Color.White.copy(alpha = 0.3f - 0.16f * LauncherState.light)
+    val module: Color get() = Color.White.copy(alpha = GlassMix.film(0.3f - 0.16f * LauncherState.light))
 
     /** How much the whole screen darkens behind Control Center and Search. */
     val panelDim: Float get() = 0.14f + 0.36f * LauncherState.light
@@ -123,8 +125,10 @@ object Ios {
 
 /** [points] on an iPhone, as the same share of this screen. */
 @Composable
-fun pt(points: Float): Dp =
-    (points * (LocalConfiguration.current.smallestScreenWidthDp / Ios.SCREEN).coerceIn(0.8f, 1.35f)).dp
+fun pt(points: Float): Dp = pointsOn(LocalConfiguration.current.smallestScreenWidthDp, points).dp
+
+/** The same in dp, for a screen that is [narrow] dp across. */
+internal fun pointsOn(narrow: Int, points: Float): Float = points * (narrow / Ios.SCREEN).coerceIn(0.8f, 1.35f)
 
 /** Text as large as [points] on an iPhone, for words that belong to a fixed layout. */
 @Composable
@@ -195,11 +199,11 @@ fun Modifier.hairline(shape: Shape): Modifier = drawWithCache {
 }
 
 /** Light caught by the edge of thick glass: bright along the top and bottom, faint down the sides. Goes after a clip. */
-fun Modifier.rim(shape: Shape): Modifier = drawWithCache {
+fun Modifier.rim(shape: Shape, strength: Float = 1f): Modifier = drawWithCache {
     val outline = shape.createOutline(size, layoutDirection, this)
     val light = Brush.verticalGradient(
-        0f to Color.White.copy(alpha = 0.5f), 0.24f to Color.White.copy(alpha = 0.2f),
-        0.76f to Color.White.copy(alpha = 0.2f), 1f to Color.White.copy(alpha = 0.46f)
+        0f to Color.White.copy(alpha = 0.5f * strength), 0.24f to Color.White.copy(alpha = 0.2f * strength),
+        0.76f to Color.White.copy(alpha = 0.2f * strength), 1f to Color.White.copy(alpha = 0.46f * strength)
     )
     val line = Stroke(1.1f * density)
     onDrawWithContent {
@@ -213,8 +217,10 @@ fun Modifier.rim(shape: Shape): Modifier = drawWithCache {
  * than the photo behind it; over a bright photo this darkens it, so that white words stay readable.
  */
 fun Modifier.cardFilm(light: Float = LauncherState.light): Modifier = drawBehind {
-    drawRect(Color.White.copy(alpha = (0.14f - 0.25f * light).coerceAtLeast(0f)))
-    drawRect(Color.Black.copy(alpha = (0.55f * light - 0.12f).coerceIn(0f, 0.34f)))
+    // Glass that is tinted itself needs neither.
+    val left = 1f - 0.75f * GlassMix.density()
+    drawRect(Color.White.copy(alpha = (0.14f - 0.25f * light).coerceAtLeast(0f) * left))
+    drawRect(Color.Black.copy(alpha = (0.55f * light - 0.12f).coerceIn(0f, 0.34f) * left))
 }
 
 /** What Home shows of [apps]. Work apps, second copies and repeats of one app stay in the App Library and Search. */

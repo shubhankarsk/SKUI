@@ -33,6 +33,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
@@ -58,7 +59,7 @@ fun letterAt(y: Float, height: Float, count: Int): Int =
 /** Every app from A to Z, as the App Library lists them while its search field is in use. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun LibraryList(apps: List<InstalledApp>, onHold: (InstalledApp) -> Unit, onLaunch: (InstalledApp) -> Unit) {
+internal fun LibraryList(apps: List<InstalledApp>, top: Dp = 0.dp, onHold: (InstalledApp) -> Unit, onLaunch: (InstalledApp) -> Unit) {
     val lines = remember(apps) { libraryLines(apps) }
     val letters = remember(lines) { lines.filter { it.app == null }.map { it.letter } }
     val list = rememberLazyListState()
@@ -68,9 +69,9 @@ internal fun LibraryList(apps: List<InstalledApp>, onHold: (InstalledApp) -> Uni
     Box(Modifier.fillMaxSize()) {
         Bouncy(Modifier.fillMaxSize()) { LazyColumn(
             state = list,
-            contentPadding = PaddingValues(start = pt(Ios.LIBRARY_SIDE), end = pt(34f), top = 8.dp, bottom = 40.dp),
+            contentPadding = PaddingValues(start = pt(Ios.LIBRARY_SIDE), end = pt(34f), top = top + 8.dp, bottom = 40.dp),
             flingBehavior = iosFling(),
-            modifier = Modifier.fillMaxSize().fadeTop()
+            modifier = Modifier.fillMaxSize()
         ) {
             items(lines, key = { it.app?.key ?: ("letter " + it.letter) }) { line ->
                 val app = line.app

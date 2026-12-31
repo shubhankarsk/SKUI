@@ -122,6 +122,17 @@ class StudioActivity : ComponentActivity() {
         override fun onReceive(context: Context, intent: Intent) = finish()
     }
 
+    /** It hides the status bar and draws all of the screen itself, so nothing of what SKUI lays over other apps may lie over it. */
+    override fun onResume() {
+        super.onResume()
+        Front.set(this, true)
+    }
+
+    override fun onPause() {
+        Front.set(this, false)
+        super.onPause()
+    }
+
     /** Gone as soon as something else is on the screen, unless that is the choice of a photo. */
     override fun onStop() {
         super.onStop()
@@ -224,7 +235,7 @@ internal fun LockPreview(
 ) {
     val room = remember { GlassRoom() }
     val shade = shadeOf(look, design)
-    val photo = remember(look, shade, moving) { GlassPhoto(look?.backdrop?.takeIf { !moving }, look?.frosted?.takeIf { !moving }, look?.light ?: 0.3f, room, shade) }
+    val photo = remember(look, shade, moving) { GlassPhoto(look?.backdrop?.takeIf { !moving }, look?.frosted?.takeIf { !moving }, look?.light ?: 0.3f, room, shade, soft = look?.soft?.takeIf { !moving }) }
     Box(modifier.fillMaxSize().onPlaced { room.at = it }) {
         if (behind != null) behind() else ScenePhoto(look)
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = shade)))
@@ -563,6 +574,7 @@ internal fun LockStudio(fromLock: Boolean, place: String, busy: Boolean, onPick:
                 over = Place.Cards
             }
         }
+        if (LauncherState.prefs.showIsland && (!fromLock || apart.value >= 0.4f)) RestingIsland(Modifier.align(Alignment.TopCenter))
     }
 }
 

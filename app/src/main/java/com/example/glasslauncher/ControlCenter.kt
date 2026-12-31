@@ -94,6 +94,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -125,12 +126,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import org.json.JSONArray
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 
 const val CONTROL_COLUMNS = 4
 private const val APP_PREFIX = "app:"
@@ -168,6 +169,27 @@ val defaultControls = listOf(
 )
 
 fun controlRows(slots: List<ControlSlot>): Int = slots.maxOfOrNull { it.y + it.h } ?: 0
+
+/** How many rows of controls fit beside each other when the phone lies on its side. */
+internal const val SIDEWAYS_ROWS = 4
+
+/**
+ * The same controls on a phone that lies on its side, where only four rows fit: in blocks as wide as the screen usually is, one to the right of the other. What
+ * was in the upper half stands in the first block, and things only move closer together where a control would lie across two blocks.
+ */
+internal fun sideways(slots: List<ControlSlot>): List<ControlSlot> {
+    val placed = ArrayList<ControlSlot>()
+    slots.sortedWith(compareBy({ it.y / SIDEWAYS_ROWS }, { it.y }, { it.x })).forEach { slot ->
+        val tall = slot.h.coerceAtMost(SIDEWAYS_ROWS)
+        val wanted = slot.copy(x = slot.x + slot.y / SIDEWAYS_ROWS * CONTROL_COLUMNS, y = slot.y % SIDEWAYS_ROWS, h = tall)
+        fun free(at: ControlSlot) = at.y + at.h <= SIDEWAYS_ROWS && placed.none { it.overlaps(at) }
+        placed += if (free(wanted)) wanted else generateSequence(0) { it + 1 }.flatMap { block ->
+            (0..SIDEWAYS_ROWS - tall).asSequence().flatMap { y -> (0..CONTROL_COLUMNS - slot.w).asSequence().map { x -> slot.copy(x = block * CONTROL_COLUMNS + x, y = y, h = tall) } }
+        }.first { free(it) }
+    }
+    val byId = placed.associateBy { it.id }
+    return slots.map { byId.getValue(it.id) }
+}
 
 /** The free place closest to where [slot] wants to be, given what is already [placed]. */
 private fun nearestFree(slot: ControlSlot, placed: List<ControlSlot>): ControlSlot {
@@ -245,6 +267,8 @@ internal class Controls(
     val setBrightness: (Float) -> Unit,
     val setVolume: (Float) -> Unit,
     val act: (String) -> Unit,
+    /** What was switched here last, or null when that is a while ago. The phone also changes things by itself, and nobody has to be told of those. */
+    val touched: () -> String?,
     /** The second line of a control that has more to say than on or off, or an empty one that has nothing. */
     val said: (String) -> String?,
     /** Puts the panel away. */
@@ -288,6 +312,26 @@ fun ControlCenter(
         !it.id.startsWith(APP_PREFIX) || apps.isEmpty() || it.id.removePrefix(APP_PREFIX) in appsByKey
     }
 
+    // What has just been switched, said in place of the status line for a moment, as soon as the phone says that it is so.
+    var words by remember { mutableStateOf<String?>(null) }
+    val latestControls by rememberUpdatedState(controls)
+    LaunchedEffect(visible) {
+        words = null
+        if (!visible) return@LaunchedEffect
+        var before: Set<String>? = null
+        snapshotFlow { switches.filter { latestControls.on(it) }.toSet() }.collect { now ->
+            val last = before
+            before = now
+            if (last == null) return@collect
+            val id = latestControls.touched()?.takeIf { (it in last) != (it in now) } ?: return@collect
+            words = "${if (id == "rotation") "Portrait Orientation Lock" else kindOf(id)?.label}: ${if (id in now) "On" else "Off"}"
+        }
+    }
+    LaunchedEffect(words) {
+        if (words == null) return@LaunchedEffect
+        delay(1500L)
+        words = null
+    }
     var editing by remember { mutableStateOf(false) }
     var gallery by remember { mutableStateOf(false) }
     var player by remember { mutableStateOf(false) }
@@ -346,8 +390,11 @@ fun ControlCenter(
             .pointerInput(Unit) {
                 detectTapGestures(
                     onLongPress = {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        editing = true
+                        // On its side there is no room to move things about.
+                        if (size.width < size.height) {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            editing = true
+                        }
                     },
                     onTap = { if (editing) editing = false else latestClose() }
                 )
@@ -373,6 +420,8 @@ fun ControlCenter(
                     onDragCancel = { if (closing == true) latestRelease(0f) else if (closing == false) turnTo(leaf.value.roundToInt()) }
                 ) { change, amount ->
                     if (editing || gallery || player || detail != null) return@detectVerticalDragGestures
+                    // On its side everything is on one page, and any pull puts it away.
+                    if (size.width > size.height) fromEdge = true
                     tracker.addPosition(change.uptimeMillis, change.position)
                     val away = closing ?: (fromEdge || (amount > 0f && leaf.value < 0.01f) || (amount < 0f && leaf.value > leafIcons.lastIndex - 0.01f))
                     closing = away
@@ -382,17 +431,20 @@ fun ControlCenter(
                 }
             }
     ) {
-        val side = pt(Ios.MODULE_SIDE)
-        val top = maxOf(pt(Ios.MODULE_TOP), topInset + 74.dp)
+        val lying = maxWidth > maxHeight
+        val shown = if (lying) remember(slots) { sideways(slots) } else preview ?: slots
         val gap = pt(Ios.MODULE_GAP)
-        val cell = (maxWidth - side * 2 - gap * (CONTROL_COLUMNS - 1)) / CONTROL_COLUMNS
+        val top = if (lying) 52.dp else maxOf(pt(Ios.MODULE_TOP), topInset + 74.dp)
+        val columns = if (lying) shown.maxOfOrNull { it.x + it.w } ?: CONTROL_COLUMNS else CONTROL_COLUMNS
+        val cell = if (lying) minOf((maxHeight - top - 24.dp - gap * (SIDEWAYS_ROWS - 1)) / SIDEWAYS_ROWS, (maxWidth - 80.dp - gap * (columns - 1)) / columns)
+        else (maxWidth - pt(Ios.MODULE_SIDE) * 2 - gap * (CONTROL_COLUMNS - 1)) / CONTROL_COLUMNS
         val pitch = cell + gap
+        val side = if (lying) (maxWidth - (pitch * columns - gap)) / 2 else pt(Ios.MODULE_SIDE)
         val pitchPx = with(LocalDensity.current) { pitch.toPx() }
         val sidePx = with(LocalDensity.current) { side.toPx() }
         val topPx = with(LocalDensity.current) { top.toPx() }
         val roomForRows = ((maxHeight - top - 70.dp) / pitch).toInt().coerceAtLeast(4)
 
-        val shown = preview ?: slots
         val latestSlots by rememberUpdatedState(slots)
         val latestRoom by rememberUpdatedState(maxOf(roomForRows, controlRows(slots)))
         val lastWarning = remember { longArrayOf(0L) }
@@ -423,8 +475,8 @@ fun ControlCenter(
 
         // Its own status line, which iOS moves down here from beside the island.
         ControlStatus(
-            controls.on("rotation"),
-            Modifier.offset(y = top - pt(Ios.MODULE_TOP - Ios.MODULE_STATUS) - 10.dp).padding(horizontal = pt(42f)).height(20.dp)
+            controls.on("rotation"), words,
+            Modifier.offset(y = if (lying) 18.dp else top - pt(Ios.MODULE_TOP - Ios.MODULE_STATUS) - 10.dp).padding(horizontal = if (lying) side + 4.dp else pt(42f)).height(20.dp)
         )
 
         val turned by remember { derivedStateOf { leaf.value.roundToInt() } }
@@ -462,7 +514,7 @@ fun ControlCenter(
             }
         }
 
-        if (!editing) {
+        if (!editing && !lying) {
             // Which page this is. Each mark also turns to its page.
             Column(Modifier.align(Alignment.CenterEnd).width(pt(38f)), horizontalAlignment = Alignment.CenterHorizontally) {
                 leafIcons.forEachIndexed { index, (icon, name) ->
@@ -493,11 +545,11 @@ fun ControlCenter(
 
         // The edit button and the power button, level with the island. Both leave while editing.
         if (!editing) Row(
-            Modifier.fillMaxWidth().padding(horizontal = pt(27f)).height(topInset),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            Modifier.fillMaxWidth().padding(horizontal = if (lying) 14.dp else pt(27f)).height(if (lying) 56.dp else topInset),
+            horizontalArrangement = if (lying) Arrangement.End else Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
+            if (!lying) Box(
                 Modifier.size(36.dp).clip(CircleShape).clickable {
                     turnTo(0)
                     editing = true
@@ -584,10 +636,13 @@ fun ControlCenter(
                     Tile(slot, controls, appsByKey[slot.id.removePrefix(APP_PREFIX)], cell, gap, onLaunchApp, onHold = {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         val more = detailOf(slot.id)
-                        if (more != null) detail = more else editing = true
+                        if (more != null) detail = more else if (!lying) editing = true
                     }) {
                         // Song details need notification access, so without it this opens the page that asks.
-                        if (PhoneFeed.media != null) player = true else if (!PhoneFeed.connected) controls.act("feed")
+                        val song = PhoneFeed.media
+                        // The large player is as tall as a phone that stands upright.
+                        if (song != null && lying) apps.firstOrNull { it.packageName == song.packageName }?.let(onLaunchApp)
+                        else if (song != null) player = true else if (!PhoneFeed.connected) controls.act("feed")
                     }
                     if (editing) {
                         // Covers the control so that touching it moves it instead of using it.
@@ -727,14 +782,18 @@ fun ControlCenter(
             val width = with(LocalDensity.current) { maxWidth.toPx() }
             val height = with(LocalDensity.current) { maxHeight.toPx() }
             val gapPx = with(LocalDensity.current) { gap.toPx() }
-            val slot = cardFrom ?: ControlSlot("", 1, 2, 2, 1)
+            val slot = cardFrom?.let { was -> shown.firstOrNull { it.id == was.id } ?: was } ?: ControlSlot("", 1, 2, 2, 1)
             val from = Rect(corner(slot), Size(slot.w * pitchPx - gapPx, slot.h * pitchPx - gapPx))
             // From one card to the next its edges move, too.
-            val wide by animateFloatAsState(with(LocalDensity.current) { minOf(pt(shownCard.wide), maxWidth - 32.dp).toPx() }, iosFloat(0.36f, 0.9f), label = "wide")
-            val tall by animateFloatAsState(with(LocalDensity.current) { minOf(pt(shownCard.tall), maxHeight - topInset - 90.dp).toPx() }, iosFloat(0.36f, 0.9f), label = "tall")
+            // On a phone that lies on its side the whole card is made smaller, with everything in it.
+            val shrink = if (lying) ((maxHeight - 28.dp) / pt(shownCard.tall)).coerceAtMost(1f) else 1f
+            val wide by animateFloatAsState(with(LocalDensity.current) { minOf(pt(shownCard.wide) * shrink, maxWidth - 32.dp).toPx() }, iosFloat(0.36f, 0.9f), label = "wide")
+            val tall by animateFloatAsState(
+                with(LocalDensity.current) { (if (lying) pt(shownCard.tall) * shrink else minOf(pt(shownCard.tall), maxHeight - topInset - 90.dp)).toPx() }, iosFloat(0.36f, 0.9f), label = "tall"
+            )
             val to = Rect(Offset((width - wide) / 2f, (height - tall) / 2f), Size(wide, tall))
             Box(Modifier.fillMaxSize().zIndex(2f).pointerInput(Unit) { detectTapGestures { detail = null } }) {
-                DetailCard(spread, from, to, cornerOf(slot.w, slot.h, cell), small = {
+                DetailCard(spread, from, to, cornerOf(slot.w, slot.h, cell), shrink, small = {
                     if (slot.id == "connectivity") ConnectivityTile(controls, cell, gap) { }
                 }) { AnimatedContent(
                     shownCard, label = "card", modifier = Modifier.fillMaxSize(), transitionSpec = { fadeIn(tween(200, 80)) togetherWith fadeOut(tween(120)) }
@@ -794,7 +853,7 @@ fun ControlCenter(
         // Now Playing grows out of its tile into the full player.
         val tile = shown.firstOrNull { it.id == "media" }
         val from = TransformOrigin(
-            pivotFractionX = if (tile == null) 0.5f else (tile.x + tile.w / 2f) / CONTROL_COLUMNS,
+            pivotFractionX = if (tile == null) 0.5f else (tile.x + tile.w / 2f) / columns,
             pivotFractionY = if (tile == null) 0.2f else ((top + pitch * (tile.y + tile.h / 2f)) / maxHeight).coerceIn(0f, 1f)
         )
         val song = PhoneFeed.media
@@ -1247,6 +1306,7 @@ internal fun rememberControls(visible: Boolean, onClose: () -> Unit, onDetail: (
     var touching by remember { mutableStateOf(false) }
     var others by remember { mutableStateOf<Set<String>>(emptySet()) }
     var staysOn by remember { mutableStateOf("") }
+    var last by remember { mutableStateOf<Pair<String, Long>?>(null) }
     val maxVolume = remember { audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
     var volume by remember { mutableFloatStateOf(0.5f) }
     var brightness by remember { mutableFloatStateOf(0.5f) }
@@ -1325,6 +1385,7 @@ internal fun rememberControls(visible: Boolean, onClose: () -> Unit, onDetail: (
             runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, (value * maxVolume).roundToInt(), 0) }
         },
         act = { id ->
+            last = id to SystemClock.uptimeMillis()
             when (id) {
                 // As on iOS 27, its panel opens in the island as the light goes on.
                 "torch" -> {
@@ -1381,6 +1442,7 @@ internal fun rememberControls(visible: Boolean, onClose: () -> Unit, onDetail: (
                 }
             }
         },
+        touched = { last?.takeIf { SystemClock.uptimeMillis() - it.second < 6000L }?.first },
         said = { id ->
             PhoneControls.pending[id]?.let { if (it) "Turning On…" else "Turning Off…" } ?: when (id) {
                 "timeout" -> staysOn

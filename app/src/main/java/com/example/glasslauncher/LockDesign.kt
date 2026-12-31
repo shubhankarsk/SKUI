@@ -75,7 +75,9 @@ data class LockDesign(
     val focus: Boolean = false,
     val home: HomeSide = HomeSide.Pair,
     val homeHue: Int = 0xFF1F3A5F.toInt(),
-    val homePhoto: String = ""
+    val homePhoto: String = "",
+    /** The font of the clock on one line with the day, or -1 for that of the day. */
+    val tinyFont: Int = -1
 ) {
     /** Everything that its picture depends on, but not what stands on it. */
     fun picture(shown: Int, sky: String): String =
@@ -86,7 +88,7 @@ data class LockDesign(
     fun text(): String = listOf(
         "id" to id, "scene" to scene.name, "photos" to photos.joinToString("|"), "every" to every, "emoji" to emoji, "hue" to hue, "style" to style, "zoom" to zoom, "panX" to panX, "panY" to panY,
         "depth" to depth, "font" to font, "weight" to weight, "figures" to figures.name, "color" to color, "strength" to strength, "solid" to solid, "stretch" to stretch,
-        "tiny" to tiny, "line" to line, "widgets" to widgets.joinToString("|"), "low" to low, "left" to left, "right" to right, "focus" to focus, "home" to home.name,
+        "tiny" to tiny, "tinyFont" to tinyFont, "line" to line, "widgets" to widgets.joinToString("|"), "low" to low, "left" to left, "right" to right, "focus" to focus, "home" to home.name,
         "homeHue" to homeHue, "homePhoto" to homePhoto
     ).joinToString("&") { (name, value) -> name + "=" + URLEncoder.encode(value.toString(), "UTF-8") }
 
@@ -110,7 +112,7 @@ data class LockDesign(
                 style = whole("style", 0).coerceIn(scene.styles.indices), zoom = share("zoom", 1f, 1f, 5f), panX = share("panX", 0.5f), panY = share("panY", 0.5f),
                 depth = yes("depth", d.depth), font = whole("font", 0).coerceIn(0, CLOCK_FONTS - 1), weight = share("weight", d.weight),
                 figures = Figures.entries.firstOrNull { it.name == parts["figures"] } ?: d.figures, color = whole("color", WHITE), strength = share("strength", 1f),
-                solid = yes("solid", false), stretch = share("stretch", d.stretch), tiny = yes("tiny", false), line = parts["line"].orEmpty(),
+                solid = yes("solid", false), stretch = share("stretch", d.stretch), tiny = yes("tiny", false), tinyFont = whole("tinyFont", -1).coerceIn(-1, CLOCK_FONTS - 1), line = parts["line"].orEmpty(),
                 widgets = fitting(list("widgets")), low = yes("low", false), left = parts["left"] ?: d.left, right = parts["right"] ?: d.right, focus = yes("focus", false),
                 home = HomeSide.entries.firstOrNull { it.name == parts["home"] } ?: d.home, homeHue = whole("homeHue", d.homeHue), homePhoto = parts["homePhoto"].orEmpty()
             )

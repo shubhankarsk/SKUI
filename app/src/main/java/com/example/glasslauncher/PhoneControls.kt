@@ -351,6 +351,27 @@ internal object PhoneControls {
 
     private fun say(context: Context, words: String) = Toast.makeText(context.applicationContext, words, Toast.LENGTH_SHORT).show()
 
+    /** Whether [id] is on, as far as the phone tells. */
+    fun state(context: Context, id: String, audio: AudioManager): Boolean? = when (id) {
+        "focus" -> context.getSystemService(NotificationManager::class.java).currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL
+        "dark" -> isDark(context)
+        else -> real(context, id) ?: hidden[id]?.let { read(context.contentResolver, it) }
+    }
+
+    /** Whether SKUI can press [id] itself. Otherwise there is only its page. */
+    fun reaches(context: Context, id: String): Boolean = id == "focus" || id == "dark" || hands != null || (hidden[id] != null && trusted(context))
+
+    /** Presses several switches one after the other, each once the one before it is done. */
+    fun pressAll(context: Context, wishes: List<Pair<String, Boolean?>>, audio: AudioManager) {
+        val (id, on) = wishes.firstOrNull() ?: return
+        val now = state(context, id, audio)
+        if (on == null || now != on) act(context, id, now ?: !(on ?: true), audio) { }
+        fun next(waited: Int) {
+            if (waited < 14_000 && (hands?.busy == true || pending.containsKey(id))) main.postDelayed({ next(waited + 200) }, 200L) else pressAll(context, wishes.drop(1), audio)
+        }
+        if (wishes.size > 1) main.postDelayed({ next(0) }, 400L)
+    }
+
     /** Does what a tap on a control asks for. [leave] puts the panel away first, where it would be in the way. */
     fun act(context: Context, id: String, on: Boolean, audio: AudioManager, leave: () -> Unit) {
         when (id) {

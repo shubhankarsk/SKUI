@@ -33,8 +33,8 @@ sealed interface Ask {
     data class Media(val verb: String) : Ask
     data class Play(val what: String) : Ask
 
-    /** Answered already: [big] is the answer itself and [small] what it answers. */
-    data class Fact(val say: String, val big: String, val small: String) : Ask
+    /** Answered already: [big] is the answer itself and [small] what it answers. [kind] tells what can be asked next: a sum goes on, a time has other places. */
+    data class Fact(val say: String, val big: String, val small: String, val kind: String = "") : Ask
     data class Weather(val place: String?, val day: Int) : Ask
     data class Money(val amount: Double, val from: String, val to: String) : Ask
 
@@ -52,6 +52,12 @@ sealed interface Ask {
     data class Search(val words: String) : Ask
     data class Notices(val from: String?) : Ask
     data class Device(val what: String) : Ask
+
+    /** One of the phone's own switches, by the name it has in Control Center. Without [on] it goes to whichever it is not. */
+    data class Switch(val id: String, val on: Boolean?) : Ask
+
+    /** Several things from one sentence, in the order in which they are done. */
+    data class Many(val asks: List<Ask>) : Ask
 
     /** One detail is missing, so Siri asks for it and listens again. */
     data class Need(val slot: Slot, val question: String) : Ask
@@ -374,7 +380,7 @@ private fun convert(text: String): Ask? {
             if (b.size == 1.0) celsius else if (b.size == 2.0) celsius * 9 / 5 + 32 else celsius + 273.15
         }
         val rounded = if (abs(value) >= 1) (value * 100).roundToLong() / 100.0 else value
-        return Ask.Fact("${shown(amount)} ${a.name} is ${shown(rounded)} ${b.name}.", "${shown(rounded)} ${b.name}", "${shown(amount)} ${a.name}")
+        return Ask.Fact("${shown(amount)} ${a.name} is ${shown(rounded)} ${b.name}.", "${shown(rounded)} ${b.name}", "${shown(amount)} ${a.name}", "unit")
     }
     val x = coins[from]
     val y = coins[to]
@@ -560,6 +566,7 @@ fun understand(said: String, apps: List<String>, now: LocalDateTime, slot: Slot?
     if (Regex("""\b(torch|flashlight|flash light)\b""").containsMatchIn(text)) return Ask.Torch(!Regex("""\b(off|stop|disable)\b""").containsMatchIn(text))
     if (Regex("""\b(volume|louder|quieter|softer|mute|unmute)\b""").containsMatchIn(text)) return Ask.Volume(level(text), step(text))
     if (Regex("""\b(brightness|brighter|dimmer|dim the screen|dim screen)\b""").containsMatchIn(text)) return Ask.Brightness(level(text), step(text))
+    switch(text)?.let { return it }
     device(text)?.let { return Ask.Device(it) }
 
     // Music.
@@ -611,7 +618,7 @@ fun understand(said: String, apps: List<String>, now: LocalDateTime, slot: Slot?
     convert(text)?.let { return it }
     calculate(text)?.let {
         val asked = raw.trimEnd('?', '.').replace(Regex("""^(?:[Ww]hat(?:'s|’s| is)|[Cc]alculate|[Hh]ow much is) """), "")
-        return Ask.Fact("That's ${shown(it)}.", shown(it), asked)
+        return Ask.Fact("That's ${shown(it)}.", shown(it), asked, "sum")
     }
     small(text)?.let { return it }
 
@@ -627,16 +634,6 @@ fun understand(said: String, apps: List<String>, now: LocalDateTime, slot: Slot?
     // Just the name of an app.
     if (text.split(' ').size <= 3) apps.firstOrNull { it.equals(text, ignoreCase = true) }?.let { return Ask.Open(it) }
     return Ask.Think(raw)
-}
-
-/** "What about tomorrow?" after the weather: the same question again with one thing changed. */
-fun follow(said: String, last: Ask?, now: LocalDateTime): Ask? {
-    if (last !is Ask.Weather) return null
-    val rest = Regex("""^(?:and |then )?(?:what|how) about (.+)$|^and (.+)$""").find(tidyWords(said))
-        ?.groupValues?.let { it[1].ifEmpty { it[2] } } ?: return null
-    val day = dayOf(rest, now.toLocalDate())
-    if (day != null) return last.copy(day = ChronoUnit.DAYS.between(now.toLocalDate(), day).toInt().coerceIn(0, 6))
-    return last.copy(place = rest.removePrefix("in ").removePrefix("for ").trim())
 }
 
 /** What a question of fact is about, for looking it up, or null when no article could settle it. */
@@ -705,7 +702,9 @@ private fun alarm(text: String, now: LocalDateTime): Ask? {
     Regex("""\bin (.+)$""").find(text)?.let { lengthOf(it.groupValues[1]) }?.let {
         return Ask.Alarm(now.plusSeconds(it.toLong()).toLocalTime().truncatedTo(ChronoUnit.MINUTES), "", emptyList())
     }
-    val time = clockOf(text, now) ?: return null
+    var time = clockOf(text, now) ?: return null
+    // Whoever wants to be woken at seven means the morning, whatever the time is now.
+    if (text.startsWith("wake me") && time.hour in 16..23 && !Regex("""\b(?:pm|evening|night|tonight|afternoon)\b|\b(?:1[6-9]|2[0-3])[: ]\d\d\b""").containsMatchIn(text)) time = time.minusHours(12)
     val every = Regex("""\b(every|each|daily|everyday)\b""").containsMatchIn(text)
     val days = when {
         Regex("""\bweekdays?\b""").containsMatchIn(text) -> DayOfWeek.values().take(5)
@@ -754,6 +753,23 @@ private fun step(text: String): Int {
     return if (Regex("""\b(down|lower|decrease|reduce|quieter|softer|less|dimmer|dim)\b""").containsMatchIn(text)) -by else by
 }
 
+private val switchNames = listOf(
+    "wifi" to "wi-? ?fi", "bluetooth" to "bluetooth", "airplane" to "(?:airplane|aeroplane|flight) mode", "data" to "(?:mobile|cellular) data", "hotspot" to "(?:personal )?hotspot|tethering",
+    "focus" to "do not disturb|dnd|focus(?: mode)?", "saver" to "battery saver|low power(?: mode)?|power saving(?: mode)?", "dark" to "dark (?:mode|theme)", "location" to "location(?: services)?|gps", "nfc" to "nfc"
+)
+
+/** "Turn on Wi-Fi", "Bluetooth off", "enable dark mode": a switch with a word that says where it is to go. */
+private fun switch(text: String): Ask? {
+    val on = when {
+        Regex("""\b(?:off|disable|deactivate|stop)\b""").containsMatchIn(text) -> false
+        Regex("""\b(?:on|enable|activate|start)\b""").containsMatchIn(text) -> true
+        Regex("""\btoggle\b""").containsMatchIn(text) -> null
+        else -> return null
+    }
+    if (Regex("""\b(?:settings?|is|what|why|how|when)\b""").containsMatchIn(text)) return null
+    return switchNames.firstOrNull { Regex("\\b(?:${it.second})\\b").containsMatchIn(text) }?.let { Ask.Switch(it.first, on) }
+}
+
 private fun device(text: String): String? = when {
     Regex("""\b(screen ?shot|capture (?:the|my) screen)\b""").containsMatchIn(text) -> "screenshot"
     Regex("""^lock (?:the |my )?(?:phone|screen)$|^turn off (?:the |my )?screen$""").containsMatchIn(text) -> "lock"
@@ -777,10 +793,10 @@ private fun clockQuestion(text: String, now: LocalDateTime): Ask? {
         val zone = zoneOf(place) ?: return@let
         val there = ZonedDateTime.now(zone)
         val name = place.split(' ').joinToString(" ") { it.title() }
-        return Ask.Fact("It's ${spokenTime(there.toLocalTime())} in $name.", spokenTime(there.toLocalTime()), name)
+        return Ask.Fact("It's ${spokenTime(there.toLocalTime())} in $name.", spokenTime(there.toLocalTime()), name, "time")
     }
     if (Regex("""^(?:what(?:'s| is) the time|what time is it|time|tell me the time|current time|the time)(?: now| right now)?$""").matches(text)) {
-        return Ask.Fact("It's ${spokenTime(now.toLocalTime())}.", spokenTime(now.toLocalTime()), now.format(DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.US)))
+        return Ask.Fact("It's ${spokenTime(now.toLocalTime())}.", spokenTime(now.toLocalTime()), now.format(DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.US)), "time")
     }
     if (Regex("""\b(?:what(?:'s| is)?|which|tell me)\b.*\b(?:date|day)\b""").containsMatchIn(text) && !Regex("""\b(of|for|when|birthday)\b""").containsMatchIn(text)) {
         val day = dayOf(text, now.toLocalDate()) ?: now.toLocalDate()
@@ -829,7 +845,7 @@ private fun small(text: String): Ask? = when {
     Regex("""\b(joke|make me laugh|something funny)\b""").containsMatchIn(text) -> Ask.Say(jokes.random())
     Regex("""^(?:thanks?|thank you).*$""").matches(text) -> Ask.Say("You're welcome.")
     Regex("""^(?:who|what) are you$|^what(?:'s| is) your name$""").matches(text) ->
-        Ask.Say("I'm the assistant built into SKUI. I open apps, set timers and alarms, make calls and look things up.")
+        Ask.Say("I'm the assistant built into SKUI. I open apps, set timers and alarms, make calls, press the phone's switches and look things up.")
     Regex("""^(?:what can you do|help)$""").matches(text) ->
         Ask.Say("Try: set a timer for 10 minutes, call Mom, what's 18 percent of 2,400, weather in Pune, or open WhatsApp.")
     Regex("""\b(flip|toss) (?:a )?coin\b""").containsMatchIn(text) -> listOf("Heads", "Tails").random().let { Ask.Fact("It's ${it.lowercase()}.", it, "Coin toss") }

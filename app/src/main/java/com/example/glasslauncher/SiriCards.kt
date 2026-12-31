@@ -84,7 +84,7 @@ private val clockTime = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
 /** What to say while nothing has been said yet. */
 internal val siriExamples = listOf(
     "Set a timer for 10 minutes", "Call Mom", "What's the weather tomorrow?", "WhatsApp Asha that I'm on my way",
-    "Remind me to buy milk at 6", "What's 18 percent of 2,400?", "Who is Ada Lovelace?", "Open Camera"
+    "Remind me to buy milk at 6", "Turn on Wi-Fi and set a timer for 5 minutes", "What's 18 percent of 2,400?", "Who is Ada Lovelace?"
 )
 
 @Composable

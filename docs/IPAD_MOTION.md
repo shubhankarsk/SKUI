@@ -54,7 +54,16 @@ So SKUI draws both moves itself, in the window of SKUI Panels that lies over eve
 
 Without SKUI Panels both are drawn on the Home Screen itself. The end of opening and the start of closing are then hidden behind what Samsung shows.
 
-`Voyage.kt` has the flights, `Splash.kt` the colours.
+### What 0.26 changed
+
+The recording of 0.25 showed two faults, and both came from waiting.
+
+- **Opening left an empty card.** The icon was gone after 50 ms, and the app's first picture came up to a second later. Now the icon, or the cover of the song for a player, stays in the middle of the card until the app's window is there. SKUI Panels sees the window arrive, and only then the card dissolves. The colour runs from the edge of the icon into the app's own first colour. The corners stay those of the screen until the card is larger than the screen, so nothing square shows. If the window is not seen, the card goes after 1.1 s at the latest.
+- **Closing showed bare wallpaper.** Samsung's Home comes back slowly. SKUI now keeps a picture of its own Home, made 0.7 s after it came to rest, and lays it over everything within about 60 ms while the icon flies home. If the icon is not on the page that shows, nothing flies at all: that picture fades in once.
+
+The picture of Home is in memory only, is made anew after every change, and is let go with the page.
+
+`Voyage.kt` has the flights, `Splash.kt` the colours, `HomePicture.kt` the picture of Home.
 
 ## Speed
 

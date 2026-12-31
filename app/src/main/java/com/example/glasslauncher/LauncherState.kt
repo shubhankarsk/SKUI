@@ -133,6 +133,10 @@ data class LauncherPreferencesState(
     /** The wallpaper out of focus behind the icons, as iOS offers for its Home Screen. */
     val wallpaperBlur: Boolean = false,
     val haptics: Boolean = true,
+    /** SKUI's own sounds as the phone locks, charges, or knows a finger. */
+    val sounds: Boolean = true,
+    /** Its owner says that Samsung's are off, on a phone that does not tell. */
+    val soundsAlone: Boolean = false,
     /** An app that is left while it plays or counts goes into the island, not into its icon. */
     val islandTakesApps: Boolean = true,
     /** An app's own activity is left out of the island while that app is on the screen, as on an iPhone. */
@@ -141,6 +145,8 @@ data class LauncherPreferencesState(
     val islandHides: Int = 0,
     /** The announcements it leaves out: 1 for the battery, 2 for headphones, 4 for Focus, 8 for the ring switch. */
     val islandQuiet: Int = 0,
+    /** Earbuds that connect are shown on a card at the foot of the screen, turning in the air. */
+    val budsCard: Boolean = true,
     /** A tap unfolds the island and holding it goes to the app, the other way round from iOS. */
     val islandTapOpens: Boolean = false,
     /** How long an open island stays open when it is left alone. */
@@ -241,10 +247,13 @@ class LauncherPrefsStore(context: Context) {
             hiddenApps = prefs.getStringSet("hidden_apps", null)?.toSet() ?: d.hiddenApps,
             wallpaperBlur = prefs.getBoolean("wallpaper_blur", d.wallpaperBlur),
             haptics = prefs.getBoolean("haptics", d.haptics),
+            sounds = prefs.getBoolean("sounds", d.sounds),
+            soundsAlone = prefs.getBoolean("sounds_alone", d.soundsAlone),
             islandTakesApps = prefs.getBoolean("island_takes_apps", d.islandTakesApps),
             islandYields = prefs.getBoolean("island_yields", d.islandYields),
             islandHides = prefs.getInt("island_hides", d.islandHides),
             islandQuiet = prefs.getInt("island_quiet", d.islandQuiet),
+            budsCard = prefs.getBoolean("buds_card", d.budsCard),
             islandTapOpens = prefs.getBoolean("island_tap_opens", d.islandTapOpens),
             islandSeconds = prefs.getInt("island_seconds", d.islandSeconds),
             batteryPercent = prefs.getBoolean("battery_percent", d.batteryPercent),
@@ -332,10 +341,13 @@ class LauncherPrefsStore(context: Context) {
             .putStringSet("hidden_apps", state.hiddenApps)
             .putBoolean("wallpaper_blur", state.wallpaperBlur)
             .putBoolean("haptics", state.haptics)
+            .putBoolean("sounds", state.sounds)
+            .putBoolean("sounds_alone", state.soundsAlone)
             .putBoolean("island_takes_apps", state.islandTakesApps)
             .putBoolean("island_yields", state.islandYields)
             .putInt("island_hides", state.islandHides)
             .putInt("island_quiet", state.islandQuiet)
+            .putBoolean("buds_card", state.budsCard)
             .putBoolean("island_tap_opens", state.islandTapOpens)
             .putInt("island_seconds", state.islandSeconds)
             .putBoolean("battery_percent", state.batteryPercent)
@@ -450,6 +462,11 @@ class LauncherPrefsStore(context: Context) {
         get() = prefs.getString("recent_apps", null).orEmpty().split('\n').filter { it.isNotEmpty() }
         set(value) = prefs.edit().putString("recent_apps", value.joinToString("\n")).apply()
 
+    /** Whose window it was, and where, that was sent away the last time earbuds connected. Shown in SKUI Settings, and nowhere else. */
+    var sign: String
+        get() = prefs.getString("buds_sign", null).orEmpty()
+        set(value) = prefs.edit().putString("buds_sign", value).apply()
+
     /** The phone wallpaper's number just after SKUI set it. Any later change gives it a new number. */
     var matchedWallpaper: Int
         get() = prefs.getInt("matched_wallpaper", -1)
@@ -469,6 +486,10 @@ object LauncherState {
 
     /** Lightly softened copy of the wallpaper that every glass surface bends. */
     var backdrop by mutableStateOf<Bitmap?>(null)
+        private set
+
+    /** Softer than that, for glass with words on it. */
+    var soft by mutableStateOf<Bitmap?>(null)
         private set
 
     /** Heavily blurred copy that fills the screen behind the App Library. */
@@ -526,6 +547,7 @@ object LauncherState {
         prefs = next
         store.save(next)
         if (blurChanged) reblur(next.glassBlur)
+        if (blurChanged) LockDesigns.reglaze()
     }
 
     private fun reblur(radius: Int) {
@@ -533,7 +555,14 @@ object LauncherState {
         val request = ++blurRequest
         thread {
             val glass = blurred(source, radius)
-            main.post { if (request == blurRequest) backdrop = glass }
+            val words = blurred(source.scaledTo(SOFT_WIDE), softFor(radius))
+            val frost = blurred(source.scaledTo(FROST_WIDE), frostFor(radius))
+            main.post {
+                if (request != blurRequest) return@post
+                backdrop = glass
+                soft = words
+                frosted = frost
+            }
         }
     }
 
@@ -636,6 +665,7 @@ object LauncherState {
         clearWallpaper = null
         wallpaper = null
         backdrop = null
+        soft = null
         frosted = null
         light = 0.35f
         LockDesigns.setNone()
@@ -643,11 +673,10 @@ object LauncherState {
 
     private fun showWallpaper(path: String) {
         val full = decode(path) ?: return
-        fun scaled(width: Int) =
-            Bitmap.createScaledBitmap(full, width, (width * full.height / full.width).coerceAtLeast(1), true)
-        val clear = scaled(540)
+        val clear = full.scaledTo(540)
         val glass = blurred(clear, prefs.glassBlur)
-        val frost = blurred(scaled(120), 5)
+        val words = blurred(full.scaledTo(SOFT_WIDE), softFor(prefs.glassBlur))
+        val frost = blurred(full.scaledTo(FROST_WIDE), frostFor(prefs.glassBlur))
         val shine = brightness(frost)
         main.post {
             light = shine
@@ -655,6 +684,7 @@ object LauncherState {
             clearWallpaper = clear
             wallpaper = full.asImageBitmap()
             backdrop = glass
+            soft = words
             frosted = frost
         }
     }
@@ -667,6 +697,8 @@ object LauncherState {
         BitmapFactory.decodeFile(path, options)
     }.getOrNull()
 }
+
+private fun Bitmap.scaledTo(wide: Int): Bitmap = Bitmap.createScaledBitmap(this, wide, (wide * height / width).coerceAtLeast(1), true)
 
 /** The average brightness of [picture] as the eye sees it, from 0 to 1. */
 private fun brightness(picture: Bitmap): Float {

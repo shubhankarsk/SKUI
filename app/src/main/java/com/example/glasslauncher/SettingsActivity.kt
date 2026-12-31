@@ -8,6 +8,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -25,7 +26,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -71,6 +71,7 @@ import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -82,14 +83,15 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
@@ -125,6 +127,7 @@ internal enum class SettingsPage(val title: String) {
     HeySiri("Hey Siri"),
     Voice("Siri Voice"),
     Motion("Motion & Touch"),
+    Sounds("Sounds"),
     Access("Permissions"),
     Security("Fingerprint & Security"),
     Backup("Backup");
@@ -183,6 +186,27 @@ class SettingsActivity : ComponentActivity() {
     private fun teach() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) teaching = true
         else microphoneRequest.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        tellPaper()
+    }
+
+    override fun onPause() {
+        Front.paper = null
+        super.onPause()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (Front.paper != null) tellPaper()
+    }
+
+    /** The bar over these pages has exactly their colour. A guess from a picture of the screen was right only until something scrolled. */
+    private fun tellPaper() {
+        val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        Front.paper = Palette(dark).page.toArgb()
     }
 
     override fun onStop() {
@@ -408,7 +432,8 @@ internal fun SettingsScreen(
         label = "settings_page",
         modifier = Modifier.fillMaxSize().background(colors.page)
     ) { shown ->
-        Bouncy(Modifier.fillMaxSize().background(colors.page)) { Column(
+        // What scrolls up dissolves under the status bar.
+        Box(Modifier.fillMaxSize().background(colors.page).fadeTop(rememberTopInset() - 4.dp, 14.dp)) { Bouncy(Modifier.fillMaxSize()) { Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
@@ -454,6 +479,8 @@ internal fun SettingsScreen(
                         NavRow(colors, "Siri", Icons.Rounded.Mic, Color(0xFFBF5AF2)) { page = SettingsPage.Siri }
                         Line(colors)
                         NavRow(colors, "Motion & Touch", Icons.Rounded.TouchApp, Color(0xFF34C759)) { page = SettingsPage.Motion }
+                        Line(colors)
+                        NavRow(colors, "Sounds", Icons.Rounded.VolumeUp, Color(0xFFFF2D55)) { page = SettingsPage.Sounds }
                     }
                     Group(colors) {
                         NavRow(colors, "Fingerprint & Security", Icons.Rounded.Fingerprint, Color(0xFF34C759)) { go(SettingsPage.Security) }
@@ -523,26 +550,16 @@ internal fun SettingsScreen(
                 }
 
                 SettingsPage.Glass -> {
-                    Box(
-                        Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(20.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        LauncherState.wallpaper?.let {
-                            Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                        } ?: Box(Modifier.fillMaxSize().background(Color(0xFF3A5A78)))
-                        GlassCard(30, Modifier.width(230.dp).height(84.dp), Alignment.Center) {
-                            Text("Preview", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
+                    GlassPreview()
                     Spacer(Modifier.height(20.dp))
                     // One slider for what most people want, as iOS 27 has it. The finer ones follow it.
-                    val opacity = (prefs.glassTint / 0.5f).coerceIn(0f, 1f)
+                    val opacity = GlassMix.density(prefs.glassTint)
                     Group(colors) {
                         SliderRow(colors, "Clear", "Tinted", opacity) {
-                            LauncherState.update(prefs.copy(glassTint = it * 0.5f, glassBlur = 1 + (it * 9).roundToInt()))
+                            LauncherState.update(prefs.copy(glassTint = it * GlassMix.FULL, glassBlur = 1 + (it * 9).roundToInt()))
                         }
                     }
-                    Footer(colors, "Clear shows more of what lies behind the glass. Tinted makes it denser, so that words on it are easier to read.")
+                    Footer(colors, "For the Dock, App Library, Control Center, notifications, menus, sheets and Search. Tinted makes words easier to read.")
                     GroupTitle(colors, "FINE TUNING")
                     Group(colors) {
                         SwitchRow(colors, "Dark Glass", prefs.darkGlassTint) {
@@ -826,11 +843,24 @@ internal fun SettingsScreen(
                         }
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        Group(colors) { ChoiceRow(colors, "Show Earbud Battery", access.nearby) { if (!access.nearby) onNearby() } }
+                        GroupTitle(colors, "EARBUDS")
+                        Group(colors) {
+                            if (BudsCard.drawable) {
+                                SwitchRow(colors, "Card When They Connect", prefs.budsCard) { LauncherState.update(prefs.copy(budsCard = it)) }
+                                Line(colors)
+                                if (prefs.budsCard && access.edge) {
+                                    ActionRow("Show Preview", colors.link) { BudsCard.preview() }
+                                    Line(colors)
+                                }
+                            }
+                            ChoiceRow(colors, "Show Earbud Battery", access.nearby) { if (!access.nearby) onNearby() }
+                        }
+                        val sign = remember { LauncherState.store.sign }
                         Footer(
                             colors,
-                            "When earbuds connect, the island shows their name and, with this on, how full they are. Android asks for " +
-                                "Nearby Devices, the only way it tells an app. Not all earbuds report a charge."
+                            (if (access.edge) "" else "The card needs SKUI Panels. Without it the island says who has connected. ") +
+                                "For the battery Android asks for Nearby Devices. It gives one number for both earbuds and none for the case." +
+                                if (sign.isEmpty()) "" else " Samsung's own sign was last sent away here: $sign."
                         )
                     }
                 }
@@ -1174,6 +1204,55 @@ internal fun SettingsScreen(
                     )
                 }
 
+                SettingsPage.Sounds -> {
+                    Group(colors) { SwitchRow(colors, "SKUI Sounds", prefs.sounds) { LauncherState.update(prefs.copy(sounds = it)) } }
+                    Footer(colors, "They follow your ringer: on silent and on vibrate SKUI makes no sound. All of them are SKUI's own, made for the moments at which an iPhone has one.")
+                    if (prefs.sounds) {
+                        val states by produceState(emptyMap<Chime, Boolean?>()) {
+                            while (true) {
+                                value = Chime.entries.associateWith { Chimes.samsungs(context, it) }
+                                delay(1500L)
+                            }
+                        }
+                        GroupTitle(colors, "TAP TO LISTEN")
+                        Group(colors) {
+                            Chime.entries.filter { it != Chime.Tick }.forEachIndexed { index, chime ->
+                                if (index > 0) Line(colors)
+                                val quiet = states[chime] == true || (states[chime] == null && !prefs.soundsAlone && states.containsKey(chime))
+                                ValueRow(colors, chime.title, if (quiet) "Samsung's" else "SKUI's") { Chimes.hear(chime) }
+                            }
+                        }
+                        val taken = listOf(Chime.Lock, Chime.Power).filter { states[it] == true }
+                        val unsure = states.isNotEmpty() && listOf(Chime.Lock, Chime.Power).any { states[it] == null }
+                        if (taken.isNotEmpty() || unsure) {
+                            Group(colors) {
+                                ActionRow("Open Samsung's Sound Settings", colors.link) { context.open(Intent(Settings.ACTION_SOUND_SETTINGS)) }
+                                if (unsure) {
+                                    Line(colors)
+                                    SwitchRow(colors, "Samsung's Are Off", prefs.soundsAlone) { LauncherState.update(prefs.copy(soundsAlone = it)) }
+                                }
+                            }
+                            Footer(
+                                colors,
+                                "Samsung makes a sound of its own at the same moment, so SKUI keeps quiet there. Under System sound, switch off " +
+                                    (if (taken.size == 1 && !unsure) (if (taken[0] == Chime.Lock) "Screen lock" else "Charging") else "Screen lock and Charging") + ", and SKUI's comes instead."
+                            )
+                        }
+                        if (!access.edge) Footer(colors, "The sounds for locking and charging need SKUI Panels.")
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        var given by remember { mutableIntStateOf(-1) }
+                        val scope = rememberCoroutineScope()
+                        GroupTitle(colors, "TONES")
+                        Group(colors) {
+                            ActionRow(if (given < 0) "Add SKUI's Tones to This Phone" else if (given == 0) "They could not be added" else "Added", colors.link) {
+                                scope.launch { given = withContext(Dispatchers.IO) { Chimes.give(context) } }
+                            }
+                        }
+                        Footer(colors, "Glasswork for calls, Droplet and Pebble for messages, and Daybreak for alarms. They are then in Samsung's own lists of tones, where you choose them. Which one an app uses is up to Android and that app.")
+                    }
+                }
+
                 SettingsPage.Access -> {
                     Group(colors) {
                         ChoiceRow(colors, "Default Home App", access.home, onSetDefault)
@@ -1233,7 +1312,7 @@ internal fun SettingsScreen(
                 }
             }
             Spacer(Modifier.height(40.dp))
-        } }
+        } } }
     }
 }
 
@@ -1283,6 +1362,14 @@ internal fun NavRow(colors: Palette, label: String, icon: ImageVector, tint: Col
         Text(label, color = colors.text, fontSize = 17.sp, modifier = Modifier.weight(1f))
         if (value.isNotEmpty()) Text(value, color = colors.secondary, fontSize = 17.sp)
         Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.secondary, modifier = Modifier.size(22.dp))
+    }
+}
+
+@Composable
+private fun ValueRow(colors: Palette, label: String, value: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = colors.text, fontSize = 17.sp, maxLines = 1, modifier = Modifier.weight(1f))
+        Text(value, color = colors.secondary, fontSize = 17.sp, maxLines = 1)
     }
 }
 

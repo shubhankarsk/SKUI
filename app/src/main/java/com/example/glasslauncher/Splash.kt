@@ -10,6 +10,7 @@ import android.graphics.drawable.Drawable
 import android.os.Build
 import android.view.ContextThemeWrapper
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +34,15 @@ internal object Splash {
 
     /** What is known so far, or Android's own colours for an app that says nothing. */
     fun of(app: InstalledApp, dark: Boolean): Color = Color(known[name(app, dark)] ?: if (dark) 0xFF1A1A1A.toInt() else 0xFFF7F7F8.toInt())
+
+    private val edges = HashMap<String, Color?>()
+
+    /** The colour that the icon of [app] has along its edge, or null where it has none. Only for the main thread. */
+    fun edge(app: InstalledApp): Color? {
+        val name = "${app.key}/${app.installedAt}/${System.identityHashCode(app.icon)}"
+        if (edges.size > 200) edges.clear()
+        return edges.getOrPut(name) { edgeOf(app.icon.asAndroidBitmap())?.let { Color(it) } }
+    }
 
     /** Finds out about [app] in the background, once. */
     fun prepare(context: Context, app: InstalledApp) {
