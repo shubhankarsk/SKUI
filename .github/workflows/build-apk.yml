@@ -16,7 +16,6 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
-      actions: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -29,53 +28,45 @@ jobs:
             rm -f skui-*.zip
           fi
 
-      # The key that says an update is really from you used to lie open in this repository's cache. It is locked with your
-      # secret here, once, and stays the same key, so updates still install over the app you have.
-      - name: Find the old signing key
-        id: old
-        if: hashFiles('signing/skui.key') == ''
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ~/.android/debug.keystore
-          key: skui-debug-keystore
-
-      - name: Lock the signing key
+      # The key that says an update is really from you. It is made here once, locked with your secret SIGNING_PASSWORD, and
+      # kept in this repository, so that every later update installs over the app you have. Nobody can use it without the secret.
+      - name: Make the signing key, once
         env:
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
-          GH_TOKEN: ${{ github.token }}
         run: |
-          KEY=~/.android/debug.keystore
-          if [ -f signing/skui.key ]; then
-            echo "The signing key is locked already."
-          elif [ -z "$SIGNING_PASSWORD" ]; then
+          if [ -z "$SIGNING_PASSWORD" ]; then
             echo "::error::Add the secret SIGNING_PASSWORD first: Settings, Secrets and variables, Actions, New repository secret."
             exit 1
           elif [ "${#SIGNING_PASSWORD}" -lt 20 ]; then
             echo "::error::SIGNING_PASSWORD needs at least 20 characters."
             exit 1
-          elif [ ! -f "$KEY" ]; then
-            echo "::error::The old signing key was not found, so nothing was changed. Ask before going on: a new key would mean installing SKUI anew."
-            exit 1
+          elif [ -f signing/skui.key ]; then
+            if openssl enc -d -aes-256-cbc -pbkdf2 -iter 1000000 -md sha256 -in signing/skui.key -out /dev/null -pass env:SIGNING_PASSWORD 2>/dev/null; then
+              echo "The signing key is there, and the secret opens it."
+            else
+              echo "::error::SIGNING_PASSWORD does not open the signing key. Set the secret to the password it had when the key was made."
+              exit 1
+            fi
           else
+            KEY="$RUNNER_TEMP/new.keystore"
+            KEYTOOL=$(command -v keytool || echo "$JAVA_HOME_17_X64/bin/keytool")
+            "$KEYTOOL" -genkeypair -keystore "$KEY" -storetype PKCS12 -storepass android -keypass android -alias androiddebugkey \
+              -dname "CN=SKUI" -keyalg RSA -keysize 4096 -validity 18250
             mkdir -p signing
             openssl enc -aes-256-cbc -pbkdf2 -iter 1000000 -md sha256 -salt -in "$KEY" -out signing/skui.key -pass env:SIGNING_PASSWORD
-            openssl enc -d -aes-256-cbc -pbkdf2 -iter 1000000 -md sha256 -in signing/skui.key -pass env:SIGNING_PASSWORD | cmp - "$KEY"
-            touch .locked-now
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 1000000 -md sha256 -in signing/skui.key -out "$KEY.again" -pass env:SIGNING_PASSWORD
+            cmp "$KEY" "$KEY.again"
+            rm -f "$KEY" "$KEY.again"
+            echo "::notice::SKUI has its own signing key now. Remove the old SKUI from the phone once, and from then on updates install over it."
           fi
 
       - name: Save
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          NEW=no
-          if [ -f .locked-now ]; then NEW=yes; rm .locked-now; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           git diff --cached --quiet || git commit -m "Unpack SKUI"
           git push
-          # Only once the locked key is safely in the repository does the open one go.
-          if [ "$NEW" = yes ]; then gh cache delete skui-debug-keystore --repo "$GITHUB_REPOSITORY" || true; fi
 
   build:
     needs: unpack
@@ -83,6 +74,10 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
+    env:
+      # Where the Android build looks for its key. Without this it looks in another folder on GitHub's machines than one would think, finds none, and makes a new one
+      # for every build.
+      ANDROID_USER_HOME: /tmp/skui-android
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -104,16 +99,28 @@ jobs:
         env:
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
         run: |
-          mkdir -p ~/.android
-          openssl enc -d -aes-256-cbc -pbkdf2 -iter 1000000 -md sha256 -in signing/skui.key -out ~/.android/debug.keystore -pass env:SIGNING_PASSWORD
-          keytool -list -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey > /dev/null
+          mkdir -p -m 700 "$ANDROID_USER_HOME"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 1000000 -md sha256 -in signing/skui.key -out "$ANDROID_USER_HOME/debug.keystore" -pass env:SIGNING_PASSWORD
+          keytool -list -v -keystore "$ANDROID_USER_HOME/debug.keystore" -storepass android -alias androiddebugkey \
+            | sed -n 's/^.*SHA256: //p' | head -n 1 | tr -d ':' | tr 'A-F' 'a-f' > "$RUNNER_TEMP/wanted"
+          test -s "$RUNNER_TEMP/wanted"
 
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon --stacktrace
 
       - name: Forget the signing key
         if: always()
-        run: rm -f ~/.android/debug.keystore
+        run: rm -f "$ANDROID_USER_HOME/debug.keystore"
+
+      # An APK with any other key would not install over the one on the phone, so it is not handed out.
+      - name: Check that the APK is signed with it
+        run: |
+          TOOL=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          "$TOOL" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | tee "$RUNNER_TEMP/certs"
+          if ! grep -qi "SHA-256 digest: $(cat "$RUNNER_TEMP/wanted")" "$RUNNER_TEMP/certs"; then
+            echo "::error::The APK was signed with another key than SKUI's own. Do not install it. Send this message to Claude."
+            exit 1
+          fi
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
