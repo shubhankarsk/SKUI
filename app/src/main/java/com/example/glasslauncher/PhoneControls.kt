@@ -25,10 +25,14 @@ import android.provider.Settings
 import android.telephony.TelephonyManager
 import android.widget.Toast
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.graphics.vector.ImageVector
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** The sections of the control gallery. */
 internal enum class ControlGroup(val title: String) {
@@ -156,12 +160,43 @@ internal object PhoneControls {
     /** What has been asked for and has not happened yet. The buttons show it at once, as Samsung's panel takes a second or two. */
     val pending = mutableStateMapOf<String, Boolean>()
 
+    /**
+     * Those of them of which the phone says by now that they have happened. They still count until whoever shows them has seen that, too, or a button would go back to how it was
+     * for the moment in between.
+     */
+    val sure = mutableStateMapOf<String, Boolean>()
+
+    /** Goes up when there is something new to be seen, so that nobody has to wait for the next time the phone is asked. */
+    var news by mutableIntStateOf(0)
+        private set
+
+    /** Rests for [most] milliseconds, or until there is news. */
+    suspend fun rest(most: Long) {
+        val before = news
+        withTimeoutOrNull(most) { snapshotFlow { news }.first { it != before } }
+    }
+
+    private fun happened(id: String) {
+        if (id !in pending) return
+        sure[id] = true
+        news++
+        val mine = lastWish[id]
+        main.postDelayed({ if (lastWish[id] == mine) settle(id) }, 2_500L)
+    }
+
+    /** What is shown and what the phone says are the same now. */
+    fun settle(id: String) {
+        pending.remove(id)
+        sure.remove(id)
+    }
+
     private fun wish(id: String, on: Boolean) {
+        sure.remove(id)
         pending[id] = on
         // Whatever became of it, after this time the phone's own word counts again.
         val mine = ++wishes
         lastWish[id] = mine
-        main.postDelayed({ if (lastWish[id] == mine) pending.remove(id) }, 12_000L)
+        main.postDelayed({ if (lastWish[id] == mine) settle(id) }, 12_000L)
     }
 
     private var wishes = 0
@@ -186,7 +221,7 @@ internal object PhoneControls {
     private val hands: PanelHands? get() = PanelHands.running?.takeIf { LauncherState.prefs.panelButtons }
 
     private fun missing(id: String) {
-        pending.remove(id)
+        settle(id)
         val name = kindOf(id)?.label ?: "this"
         note = Note(
             if (id in mains) "SKUI could not find the $name switch anywhere on this phone." else "SKUI found no $name button in Samsung’s panel. If it is not there, add it once.", id
@@ -194,7 +229,13 @@ internal object PhoneControls {
     }
 
     /** Controls that have a page of the phone's settings with one main switch on it, which is the last way to them. */
-    private val mains = mapOf("wifi" to Settings.ACTION_WIFI_SETTINGS, "bluetooth" to Settings.ACTION_BLUETOOTH_SETTINGS, "location" to Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+    private val mains = mapOf(
+        "wifi" to Settings.ACTION_WIFI_SETTINGS, "bluetooth" to Settings.ACTION_BLUETOOTH_SETTINGS, "location" to Settings.ACTION_LOCATION_SOURCE_SETTINGS,
+        "nfc" to Settings.ACTION_NFC_SETTINGS, "airplane" to Settings.ACTION_AIRPLANE_MODE_SETTINGS
+    )
+
+    /** Those whose switch is one row among others on that page. There only a row with their name will do, and never the first switch that comes. */
+    private val rows = setOf("airplane")
 
     /** Presses Samsung's button for [id], or its switch in Android's Internet window or on its settings page, all of it unseen. */
     private fun pressed(context: Context, id: String, tiles: List<String>, by: PanelHands, leave: () -> Unit) {
@@ -218,7 +259,7 @@ internal object PhoneControls {
         val ways = ArrayList<((Boolean) -> Unit) -> Unit>()
         ways += { done -> by.press(id, tiles, leave, done) }
         if (id == "wifi" || id == "data") ways += { done -> by.net(id == "wifi", null, leave, done) }
-        mains[id]?.let { page -> ways += { done -> by.main(id, tiles, Intent(page), leave, done) } }
+        mains[id]?.let { page -> ways += { done -> by.main(id, tiles, Intent(page), id in rows, leave, done) } }
         val asks = id == "bluetooth" && before != null && Earbuds.allowed(context)
         if (asks) ways += { done -> by.bluetooth(!before!!, { real(context, id) != before }, leave, done) }
         // The way that has worked is remembered. For Bluetooth it is asked for anew since there is a faster one.
@@ -236,7 +277,7 @@ internal object PhoneControls {
                 if (!worked) main.postDelayed({ next(at + 1) }, 60L) else happened(context, id, before, 0) { yes ->
                     if (yes) {
                         LauncherState.store.setWayTo(known, way)
-                        pending.remove(id)
+                        happened(id)
                         over()
                     } else {
                         next(at + 1)
@@ -342,7 +383,7 @@ internal object PhoneControls {
         val now = state(context, id, audio)
         if (on == null || now != on) act(context, id, now ?: !(on ?: true), audio) { }
         fun next(waited: Int) {
-            if (waited < 14_000 && (hands?.busy == true || pending.containsKey(id))) main.postDelayed({ next(waited + 200) }, 200L) else pressAll(context, wishes.drop(1), audio)
+            if (waited < 14_000 && (hands?.busy == true || (id in pending && id !in sure))) main.postDelayed({ next(waited + 200) }, 200L) else pressAll(context, wishes.drop(1), audio)
         }
         if (wishes.size > 1) main.postDelayed({ next(0) }, 400L)
     }

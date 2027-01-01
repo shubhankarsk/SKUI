@@ -37,6 +37,9 @@ enum class Figures(val title: String, val zero: Char) { Western("123", '0'), Ara
 /** How many pieces of a widget row there are. A round widget takes one, a wide one two. */
 const val WIDGET_SLOTS = 4
 
+/** How much of the clock is glass before anybody has chosen. */
+internal const val CLOCK_GLASS = 0.6f
+
 /** One lock screen, with the Home Screen that belongs to it. */
 data class LockDesign(
     val id: Long,
@@ -62,7 +65,8 @@ data class LockDesign(
     val color: Int = WHITE,
     /** From pale to full. */
     val strength: Float = 1f,
-    val solid: Boolean = false,
+    /** From digits of one plain color at 0 to the clearest glass at 1. */
+    val glass: Float = CLOCK_GLASS,
     /** How far the clock is pulled down, from 0 to 1. */
     val stretch: Float = 0.36f,
     /** The clock on one line with the day. */
@@ -111,7 +115,7 @@ data class LockDesign(
 
     fun text(): String = listOf(
         "id" to id, "scene" to scene.name, "photos" to photos.joinToString("|"), "every" to every, "emoji" to emoji, "hue" to hue, "style" to style, "zoom" to zoom, "panX" to panX, "panY" to panY,
-        "depth" to depth, "font" to font, "weight" to weight, "figures" to figures.name, "color" to color, "strength" to strength, "solid" to solid, "stretch" to stretch,
+        "depth" to depth, "font" to font, "weight" to weight, "figures" to figures.name, "color" to color, "strength" to strength, "glass" to glass, "stretch" to stretch,
         "tiny" to tiny, "tinyFont" to tinyFont, "line" to line, "widgets" to widgets.joinToString("|"), "low" to low, "left" to left, "right" to right, "focus" to focus, "home" to home.name,
         "homeHue" to homeHue, "homePhoto" to homePhoto, "homeCrop" to homeCrop, "homeZoom" to homeZoom, "homeX" to homeX, "homeY" to homeY, "homeSoft" to homeSoft
     ).joinToString("&") { (name, value) -> name + "=" + URLEncoder.encode(value.toString(), "UTF-8") }
@@ -136,7 +140,7 @@ data class LockDesign(
                 style = whole("style", 0).coerceIn(scene.styles.indices), zoom = share("zoom", 1f, 1f, 5f), panX = share("panX", 0.5f), panY = share("panY", 0.5f),
                 depth = yes("depth", d.depth), font = whole("font", 0).coerceIn(0, CLOCK_FONTS - 1), weight = share("weight", d.weight),
                 figures = Figures.entries.firstOrNull { it.name == parts["figures"] } ?: d.figures, color = whole("color", WHITE), strength = share("strength", 1f),
-                solid = yes("solid", false), stretch = share("stretch", d.stretch), tiny = yes("tiny", false), tinyFont = whole("tinyFont", -1).coerceIn(-1, CLOCK_FONTS - 1), line = parts["line"].orEmpty(),
+                glass = share("glass", if (yes("solid", false)) 0f else CLOCK_GLASS), stretch = share("stretch", d.stretch), tiny = yes("tiny", false), tinyFont = whole("tinyFont", -1).coerceIn(-1, CLOCK_FONTS - 1), line = parts["line"].orEmpty(),
                 widgets = fitting(list("widgets")), low = yes("low", false), left = parts["left"] ?: d.left, right = parts["right"] ?: d.right, focus = yes("focus", false),
                 home = HomeSide.entries.firstOrNull { it.name == parts["home"] } ?: d.home, homeHue = whole("homeHue", d.homeHue), homePhoto = parts["homePhoto"].orEmpty(),
                 homeCrop = yes("homeCrop", false), homeZoom = share("homeZoom", 1f, 1f, 5f), homeX = share("homeX", 0.5f), homeY = share("homeY", 0.5f), homeSoft = share("homeSoft", d.homeSoft)

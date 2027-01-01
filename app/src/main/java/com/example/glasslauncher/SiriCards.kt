@@ -105,7 +105,7 @@ internal fun CardButton(label: String, main: Boolean, modifier: Modifier, onClic
 
 @Composable
 private fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    Box(modifier.fillMaxWidth().clip(ContinuousShape(pt(26f))).background(block).padding(pt(14f))) { content() }
+    Box(modifier.fillMaxWidth().clip(cut(pt(26f))).background(block).padding(pt(14f))) { content() }
 }
 
 @Composable
@@ -190,7 +190,7 @@ internal fun CardView(host: SiriFace, card: SiriCard) {
 /** Rows on one panel, with a hairline between them. */
 @Composable
 private fun Rows(count: Int, row: @Composable (Int) -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(ContinuousShape(pt(26f))).background(block)) {
+    Column(Modifier.fillMaxWidth().clip(cut(pt(26f))).background(block)) {
         repeat(count) { at ->
             if (at > 0) Box(Modifier.fillMaxWidth().padding(start = pt(15f)).height(0.5.dp).background(Color.White.copy(alpha = 0.16f)))
             row(at)
@@ -214,7 +214,7 @@ private fun Credit(text: String) {
 private fun ItemRow(picture: ImageBitmap?, title: String, text: String, aside: String, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = pt(13f), vertical = pt(10f)), verticalAlignment = Alignment.CenterVertically) {
         if (picture != null) {
-            Image(picture, null, Modifier.size(pt(36f)).clip(ContinuousShape(pt(8.5f))), contentScale = ContentScale.Crop)
+            Image(picture, null, Modifier.size(pt(36f)).clip(cut(pt(8.5f))), contentScale = ContentScale.Crop)
             Spacer(Modifier.width(pt(12f)))
         }
         Column(Modifier.weight(1f)) {
@@ -298,7 +298,7 @@ private fun DraftCard(host: SiriFace, card: SiriCard.Draft) {
                         host.touch()
                     },
                     textStyle = TextStyle(fontFamily = Inter, color = Color.White, fontSize = ptText(17f), lineHeight = ptText(22f)), cursorBrush = SolidColor(Color.White),
-                    modifier = Modifier.fillMaxWidth().clip(ContinuousShape(pt(18f))).background(if (card.whatsapp) Color(0xFF1F7A4D) else Blue)
+                    modifier = Modifier.fillMaxWidth().clip(cut(pt(18f))).background(if (card.whatsapp) Color(0xFF1F7A4D) else Blue)
                         .padding(horizontal = pt(14f), vertical = pt(10f)).semantics { contentDescription = "Message" }
                 )
             }
@@ -383,7 +383,7 @@ private fun PageCard(card: SiriCard.Page) {
                 }
                 if (card.picture != null) {
                     Spacer(Modifier.width(pt(12f)))
-                    Image(card.picture, card.article.title, Modifier.size(pt(78f)).clip(ContinuousShape(pt(15f))), contentScale = ContentScale.Crop)
+                    Image(card.picture, card.article.title, Modifier.size(pt(78f)).clip(cut(pt(15f))), contentScale = ContentScale.Crop)
                 }
             }
             Spacer(Modifier.height(pt(9f)))
@@ -404,7 +404,7 @@ private fun WeatherCard(card: SiriCard.Weather) {
         else -> listOf(Color(0xFF4C6079), Color(0xFF7F91A5))
     }
     Column(
-        Modifier.fillMaxWidth().clip(ContinuousShape(pt(26f))).background(Brush.verticalGradient(tones.map { it.copy(alpha = 0.92f) })).padding(pt(15f)),
+        Modifier.fillMaxWidth().clip(cut(pt(26f))).background(Brush.verticalGradient(tones.map { it.copy(alpha = 0.92f) })).padding(pt(15f)),
         verticalArrangement = Arrangement.spacedBy(pt(12f))
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

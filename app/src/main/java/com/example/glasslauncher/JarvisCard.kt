@@ -46,7 +46,7 @@ import kotlinx.coroutines.launch
 
 /** His sign: a ring, and a light that goes once round it when he has something to say. [way] is how far it has gone, from 0 to 1. */
 @Composable
-internal fun JarvisSign(size: Dp, way: Float = 1f) = Canvas(Modifier.size(size).clip(ContinuousShape(size * Ios.ICON_CORNER))) {
+internal fun JarvisSign(size: Dp, way: Float = 1f) = Canvas(Modifier.size(size).clip(cut(size * Ios.ICON_CORNER))) {
     val s = this.size.minDimension
     val middle = Offset(s / 2f, s / 2f)
     val ring = s * 0.27f
@@ -63,7 +63,7 @@ internal fun JarvisSign(size: Dp, way: Float = 1f) = Canvas(Modifier.size(size).
 internal fun JarvisCard(word: Word, text: String, solid: Color?, onReply: (Reply) -> Unit, onDone: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val shape = ContinuousShape(pt(Ios.CARD_CORNER))
+    val shape = cut(pt(Ios.CARD_CORNER))
     var done by remember(word.matter) { mutableStateOf(false) }
     var words by remember(word.matter) { mutableStateOf(text) }
     val way = remember(word.matter) { Animatable(0f) }
@@ -112,7 +112,7 @@ internal fun JarvisCard(word: Word, text: String, solid: Color?, onReply: (Reply
             if (!done) Row(Modifier.fillMaxWidth().padding(top = pt(12f)), horizontalArrangement = Arrangement.spacedBy(pt(7f))) {
                 @Composable
                 fun button(label: String, reply: Reply, strong: Boolean = false) = Box(
-                    Modifier.weight(1f).height(pt(36f)).clip(ContinuousShape(pt(18f))).background(Color.White.copy(alpha = if (strong) 0.30f else 0.15f)).clickable { answer(reply) },
+                    Modifier.weight(1f).height(pt(36f)).clip(cut(pt(18f))).background(Color.White.copy(alpha = if (strong) 0.30f else 0.15f)).clickable { answer(reply) },
                     contentAlignment = Alignment.Center
                 ) {
                     Text(

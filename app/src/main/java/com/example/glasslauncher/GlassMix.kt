@@ -33,6 +33,12 @@ internal object GlassMix {
     /** How much of the wallpaper out of focus is mixed into glass that shows it sharp. Without frost there is none. */
     fun share(frost: Int = prefs.glassBlur): Float = 1f - exp(-0.25f * frost.coerceAtLeast(0))
 
+    /** The same for the Dock, folders and the Search button, which have no words lying on the photo. As long as the glass is clear an iPhone's hardly softens what is behind them. */
+    fun airy(): Float = share() * (density() / 0.5f).coerceIn(0f, 1f).let { it * it }
+
+    /** How strong the line of light is on Home, as a share of what it is elsewhere. */
+    const val CALM = 0.6f
+
     /**
      * How much light the body of glass adds to what is behind it. An iPhone's adds 18 to 22 of 255 in the App Library, and 15 in the Dock, whatever is behind it:
      * a film of white would do much to dark places and nothing to bright ones. It gives way to the tint.

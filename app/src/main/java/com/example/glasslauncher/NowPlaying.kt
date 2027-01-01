@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -78,14 +80,14 @@ fun clock(millis: Long): String {
 
 /** The album cover, or a music note until there is one. */
 @Composable
-fun Cover(media: Media?, corner: Dp, modifier: Modifier) {
-    val shape = ContinuousShape(corner)
+fun Cover(media: Media?, corner: Dp, modifier: Modifier, bare: Boolean = false) {
+    val shape = cut(corner)
     val art = media?.art
     if (art != null) {
         Image(art, "Album cover", modifier.clip(shape), contentScale = ContentScale.Crop)
     } else {
-        Box(modifier.clip(shape).background(Color.White.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
-            Icon(Signs.MusicNote, null, Modifier.fillMaxSize(0.55f), Color.White.copy(alpha = 0.8f))
+        Box(modifier.clip(shape).background(Color.White.copy(alpha = if (bare) 0.1f else 0.16f)), contentAlignment = Alignment.Center) {
+            if (!bare) Icon(Signs.MusicNote, null, Modifier.fillMaxSize(0.55f), Color.White.copy(alpha = 0.8f))
         }
     }
 }
@@ -113,10 +115,13 @@ fun barHeight(index: Int, seconds: Float): Float {
 fun SoundBars(playing: Boolean, color: Color, modifier: Modifier) {
     var seconds by remember { mutableFloatStateOf(0f) }
     val power = LocalContext.current.getSystemService(PowerManager::class.java)
-    LaunchedEffect(playing) {
+    val seen = rememberSeen()
+    LaunchedEffect(playing, seen) {
         var last = 0L
         var frames = 0
         while (playing) {
+            if (!seen()) last = 0L
+            seen.awaited()
             // Twenty-five times a second looks smooth at this size. It waits here while nobody can see it. While the phone saves power the bars stand still.
             if (frames++ % 120 == 0) while (power?.isPowerSaveMode == true) {
                 last = 0L
@@ -149,9 +154,11 @@ fun Scrubber(media: Media, active: Boolean = true, inline: Boolean = false) {
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     var held by remember { mutableStateOf<Float?>(null) }
     val latest by rememberUpdatedState(media)
-    LaunchedEffect(media.playing, media.measuredAt, active) {
+    val seen = rememberSeen()
+    LaunchedEffect(media.playing, media.measuredAt, active, seen) {
         now = SystemClock.elapsedRealtime()
         while (media.playing && active) {
+            seen.awaited()
             delay(500L)
             withFrameNanos { }
             now = SystemClock.elapsedRealtime()
@@ -226,7 +233,7 @@ fun SongName(media: Media?, playing: Boolean, size: Int, modifier: Modifier = Mo
         Text(
             media?.title ?: if (playing) "Now Playing" else "Not Playing",
             color = Color.White, fontSize = size.sp, lineHeight = (size + 3).sp, fontWeight = FontWeight.SemiBold,
-            maxLines = 1, overflow = TextOverflow.Ellipsis
+            maxLines = if (media == null) 2 else 1, overflow = TextOverflow.Ellipsis
         )
         val under = media?.artist ?: if (playing && !PhoneFeed.connected) "Tap for song details" else ""
         if (under.isNotEmpty()) {
@@ -242,6 +249,8 @@ fun SongName(media: Media?, playing: Boolean, size: Int, modifier: Modifier = Mo
 @Composable
 fun MediaTile(columns: Int, rows: Int, audio: AudioManager, playing: Boolean, visible: Boolean, onOpen: () -> Unit) {
     val media = PhoneFeed.media
+    // With nothing to play the place of the cover stays empty.
+    val idle = media == null && !playing
     val latestOpen by rememberUpdatedState(onOpen)
     Box(
         Modifier.fillMaxSize().pointerInput(Unit) {
@@ -252,7 +261,7 @@ fun MediaTile(columns: Int, rows: Int, audio: AudioManager, playing: Boolean, vi
             rows == 1 && columns == 2 -> Row(
                 Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically
             ) {
-                Cover(media, 9.dp, Modifier.size(42.dp))
+                Cover(media, 9.dp, Modifier.size(42.dp), bare = idle)
                 Spacer(Modifier.width(8.dp))
                 SongName(media, playing, 13, Modifier.weight(1f))
                 PlayButton(audio, playing, 26.dp)
@@ -261,34 +270,35 @@ fun MediaTile(columns: Int, rows: Int, audio: AudioManager, playing: Boolean, vi
             rows == 1 -> Row(
                 Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically
             ) {
-                Cover(media, 10.dp, Modifier.size(48.dp))
+                Cover(media, 10.dp, Modifier.size(48.dp), bare = idle)
                 Spacer(Modifier.width(12.dp))
                 SongName(media, playing, 15, Modifier.weight(1f))
-                Box(Modifier.width(132.dp)) { MediaControls(audio, playing, 28.dp) }
+                Box(Modifier.width(132.dp)) { MediaControls(audio, playing, 28.dp, dull = idle) }
             }
 
             columns == 2 -> Column(
                 Modifier.fillMaxSize().padding(pt(13.5f)), verticalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Cover(media, pt(10f), Modifier.size(pt(53.5f)))
+                    Cover(media, pt(10f), Modifier.size(pt(53.5f)), bare = idle)
                     OutputButton(pt(40.5f))
                 }
                 SongName(media, playing, 15)
-                MediaControls(audio, playing, pt(25f), Arrangement.SpaceBetween)
+                // They stand lower than their own room to be touched would let them.
+                MediaControls(audio, playing, pt(32.5f), Arrangement.SpaceBetween, Modifier.fillMaxWidth().height(pt(25f)).requiredHeight(pt(42f)), dull = idle)
             }
 
             else -> Column(
                 Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Cover(media, 12.dp, Modifier.size(56.dp))
+                    Cover(media, 12.dp, Modifier.size(56.dp), bare = idle)
                     Spacer(Modifier.width(12.dp))
                     SongName(media, playing, 16, Modifier.weight(1f))
                     OutputButton(pt(40.5f))
                 }
                 if (media != null) Scrubber(media, visible)
-                MediaControls(audio, playing, 32.dp)
+                MediaControls(audio, playing, 32.dp, dull = idle)
             }
         }
     }
@@ -318,10 +328,7 @@ fun FullPlayer(media: Media, audio: AudioManager, volume: Float, onVolume: (Floa
                         .clickable(onClick = onOpenApp).padding(horizontal = 16.dp, vertical = 9.dp)
                 )
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    Icon(
-                        Signs.Speaker, "Choose speaker or earbuds",
-                        Modifier.clip(CircleShape).clickable { context.chooseOutput() }.padding(8.dp).size(26.dp), Color.White
-                    )
+                    OutputMark(Modifier.clip(CircleShape).clickable { context.chooseOutput() }.padding(8.dp), 26.dp, Color.White)
                 }
             }
         }
@@ -356,7 +363,7 @@ private fun OutputButton(size: Dp) {
     Box(
         Modifier.size(size).clip(CircleShape).background(Ios.moduleButton).clickable { context.chooseOutput() },
         contentAlignment = Alignment.Center
-    ) { Icon(Signs.Speaker, "Choose speaker or earbuds", Modifier.size(size * 0.5f), Color.White) }
+    ) { Icon(PanelSigns.output, "Choose speaker or earbuds", Modifier.size(size), Color.White) }
 }
 
 /** The same without a button around it, as the open island has it. */
@@ -364,10 +371,13 @@ private fun OutputButton(size: Dp) {
 internal fun OutputSign(size: Dp) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
     val context = LocalContext.current
-    Icon(
-        Signs.Airplay, "Choose speaker or earbuds",
-        Modifier.clip(CircleShape).clickable { context.chooseOutput() }.padding(pt(5f)).size(size), Color.White.copy(alpha = 0.6f)
-    )
+    OutputMark(Modifier.clip(CircleShape).clickable { context.chooseOutput() }.padding(pt(5f)), size, Color.White.copy(alpha = 0.6f))
+}
+
+/** The sign by itself, as large as [size]. It is drawn for a round about twice as large. */
+@Composable
+private fun OutputMark(modifier: Modifier, size: Dp, color: Color) = Box(modifier.size(size), contentAlignment = Alignment.Center) {
+    Icon(PanelSigns.output, "Choose speaker or earbuds", Modifier.requiredSize(size * 1.95f), color)
 }
 
 /** Android's own speaker and earbud picker. */

@@ -166,9 +166,11 @@ internal object Skies {
 @Composable
 internal fun rememberSky(city: String, wanted: Boolean = true): Sky? {
     val web = LauncherState.prefs.siriWeb
-    val sky by produceState(Skies.last(city), city, web, wanted, Skies.turn) {
+    val seen = rememberSeen()
+    val sky by produceState(Skies.last(city), city, web, wanted, Skies.turn, seen) {
         value = Skies.last(city)
         while (wanted && web && city.isNotBlank()) {
+            seen.awaited()
             value = Skies.ask(city)
             delay(if (value == null) 60_000L else 10L * 60_000L)
         }

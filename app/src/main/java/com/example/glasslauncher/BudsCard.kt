@@ -303,7 +303,7 @@ internal fun BudsStage(call: BudsCall?, onVeil: (Float) -> Unit, onGone: () -> U
                         } else scope.launch { down.snapTo(down.value + amount.y / size.height) }
                     }
                 }
-                .clip(ContinuousShape(pt(41f)))
+                .clip(cut(pt(41f)))
                 .drawBehind {
                     // A studio: light that falls in from the upper right onto a plain wall, and the floor darker again.
                     drawRect(if (film) wall else if (dark) Color(0xFF17181A) else Color(0xFFF1F1F4))
@@ -400,7 +400,7 @@ private fun DoneButton(ink: Color, dark: Boolean, modifier: Modifier) {
     val pressed by touch.collectIsPressedAsState()
     val shade by animateFloatAsState(if (pressed) 1f else 0f, iosFloat(if (pressed) 0.12f else 0.35f, 1f), label = "done")
     Box(
-        modifier.height(pt(44f)).clip(ContinuousShape(pt(9f))).background(if (dark) Color(0xFF3A3A3C) else Color(0xFFE2E2E7))
+        modifier.height(pt(44f)).clip(cut(pt(9f))).background(if (dark) Color(0xFF3A3A3C) else Color(0xFFE2E2E7))
             .drawBehind { drawRect(ink, alpha = 0.10f * shade) }.clickable(touch, null) { BudsCard.gone() },
         contentAlignment = Alignment.Center
     ) { Text("Done", color = ink.copy(alpha = 0.9f), fontSize = ptText(16f), lineHeight = ptText(21f), fontWeight = FontWeight.Medium) }

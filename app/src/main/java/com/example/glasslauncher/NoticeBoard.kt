@@ -196,7 +196,7 @@ internal fun NoticeBoard(
     val media = PhoneFeed.media.takeIf { !locked || LauncherState.prefs.lockPlayer }
     // Over another app there is only the dark film behind the words.
     val plain = LocalGlassPlain.current
-    val design = LockDesigns.now.let { if (plain) it.copy(color = LockDesign.WHITE, strength = 1f, solid = false) else it }
+    val design = LockDesigns.now.let { if (plain) it.copy(color = LockDesign.WHITE, strength = 1f, glass = it.glass.coerceAtLeast(0.5f)) else it }
     val facts = rememberLockFacts(remember(design) { listOf(design) })
 
     val side = pt(Ios.CARD_SIDE)
@@ -697,9 +697,9 @@ internal fun NoticeCard(
     val canOpenUp by rememberUpdatedState(actions && count == 1)
     val own = remember { mutableStateOf(false) }
     var large by (opened ?: own)
-    val iconShape = ContinuousShape(pt(Ios.CARD_ICON * Ios.ICON_CORNER))
+    val iconShape = cut(pt(Ios.CARD_ICON * Ios.ICON_CORNER))
     val iconPlace = Modifier.size(pt(Ios.CARD_ICON)).clip(iconShape)
-    val shape = ContinuousShape(pt(Ios.CARD_CORNER))
+    val shape = cut(pt(Ios.CARD_CORNER))
     Box(
         Modifier.fillMaxWidth().heightIn(min = least).then(if (solid != null) Modifier.clip(shape).background(solid) else Modifier.glass(pt(Ios.CARD_CORNER), gel = false, frost = true, cast = 2.dp)).rim(shape).pointerInput(Unit) {
             detectTapGestures(
@@ -764,7 +764,7 @@ internal fun NoticeCard(
                         if (picture != null) {
                             Spacer(Modifier.width(pt(10f)))
                             Image(
-                                picture, null, Modifier.align(Alignment.Bottom).padding(top = pt(2f)).size(pt(32f)).clip(ContinuousShape(pt(7f))),
+                                picture, null, Modifier.align(Alignment.Bottom).padding(top = pt(2f)).size(pt(32f)).clip(cut(pt(7f))),
                                 contentScale = ContentScale.Crop
                             )
                         }
@@ -777,7 +777,7 @@ internal fun NoticeCard(
                     Text(
                         label, color = Color.White, fontSize = 16.sp, textAlign = TextAlign.Center,
                         modifier = Modifier
-                            .fillMaxWidth().padding(top = 9.dp).clip(ContinuousShape(14.dp))
+                            .fillMaxWidth().padding(top = 9.dp).clip(cut(14.dp))
                             .background(Color.White.copy(alpha = 0.18f))
                             .clickable { onAction { PhoneFeed.send(context, intent) } }
                             .padding(vertical = 10.dp)

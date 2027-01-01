@@ -58,6 +58,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -71,10 +72,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -125,7 +127,7 @@ private const val APP_PREFIX = "app:"
 
 /** Favourites, the player, and every connection: the pages iOS marks along the right edge. */
 private val leafIcons = listOf(
-    Signs.Favorite to "Favourites", Signs.MusicNote to "Now Playing", Signs.WifiTethering to "Connectivity"
+    Signs.Favorite to "Favourites", PanelSigns.notes to "Now Playing", PanelSigns.tower to "Connectivity"
 )
 
 /**
@@ -241,16 +243,23 @@ fun controlsFromJson(text: String): List<ControlSlot>? = runCatching {
 
 private fun sizesOf(id: String) = kindOf(id)?.sizes ?: listOf(1 to 1, 2 to 1, 2 to 2)
 
-/** Live values and actions shared by the tiles. */
+/**
+ * Live values and actions shared by the tiles. It stays the same one for as long as the panel lives, and every value is read where it is shown. So a button that is switched
+ * is the only thing that is built anew, and not all of the panel with it, for every step of the brightness as well.
+ */
+@Stable
 internal class Controls(
     val audio: AudioManager,
-    val connection: Connectivity,
-    val playing: Boolean,
-    val visible: Boolean,
+    private val connected: State<Connectivity>,
+    private val plays: State<Boolean>,
+    private val seen: State<Boolean>,
+    /** Whether a control is shown as on, which one that has been touched is at once. */
     val on: (String) -> Boolean,
-    val vibrating: Boolean,
-    val brightness: Float,
-    val volume: Float,
+    /** Whether that is only on its way, and the phone has not said so yet. */
+    val due: (String) -> Boolean,
+    private val shakes: State<Boolean>,
+    private val bright: State<Float>,
+    private val loud: State<Float>,
     val setBrightness: (Float) -> Unit,
     val setVolume: (Float) -> Unit,
     val act: (String) -> Unit,
@@ -266,7 +275,28 @@ internal class Controls(
     val join: (String) -> Unit,
     /** Changes a system setting, or asks for the permission to. */
     val change: (() -> Unit) -> Unit
-)
+) {
+    val connection: Connectivity get() = connected.value
+    val playing: Boolean get() = PhoneFeed.media?.playing ?: plays.value
+    val visible: Boolean get() = seen.value
+    val vibrating: Boolean get() = shakes.value
+    val brightness: Float get() = bright.value
+    val volume: Float get() = loud.value
+
+    /** [on] for one control, for whoever shows only that one. */
+    @Composable
+    fun isOn(id: String): Boolean {
+        val now by remember(this, id) { derivedStateOf { on(id) } }
+        return now
+    }
+
+    /** [said] in the same way. */
+    @Composable
+    fun tells(id: String): String? {
+        val now by remember(this, id) { derivedStateOf { said(id) } }
+        return now
+    }
+}
 
 /** One cell is a circle and one cell across a capsule; anything larger has the same corners, however large. */
 @Composable
@@ -299,24 +329,24 @@ fun ControlCenter(
         !it.id.startsWith(APP_PREFIX) || apps.isEmpty() || it.id.removePrefix(APP_PREFIX) in appsByKey
     }
 
-    // What has just been switched, said in place of the status line for a moment, as soon as the phone says that it is so.
+    // What has just been switched, said in place of the status line for a moment. Until the phone says that it is so, it is said to be on its way.
     var words by remember { mutableStateOf<String?>(null) }
-    val latestControls by rememberUpdatedState(controls)
     LaunchedEffect(visible) {
         words = null
         if (!visible) return@LaunchedEffect
-        var before: Set<String>? = null
-        snapshotFlow { switches.filter { latestControls.on(it) }.toSet() }.collect { now ->
+        var before: Pair<Set<String>, Set<String>>? = null
+        snapshotFlow { switches.filter { controls.on(it) }.toSet() to switches.filter { controls.due(it) }.toSet() }.collect { now ->
             val last = before
             before = now
             if (last == null) return@collect
-            val id = latestControls.touched()?.takeIf { (it in last) != (it in now) } ?: return@collect
-            words = "${if (id == "rotation") "Portrait Orientation Lock" else kindOf(id)?.label}: ${if (id in now) "On" else "Off"}"
+            val (on, due) = now
+            val id = controls.touched()?.takeIf { (it in last.first) != (it in on) || it in last.second && it !in due } ?: return@collect
+            words = "${if (id == "rotation") "Portrait Orientation Lock" else kindOf(id)?.label}: " + if (id in due) (if (id in on) "Turning On…" else "Turning Off…") else if (id in on) "On" else "Off"
         }
     }
     LaunchedEffect(words) {
-        if (words == null) return@LaunchedEffect
-        delay(1500L)
+        val now = words ?: return@LaunchedEffect
+        delay(if (now.endsWith('…')) 8000L else 1500L)
         words = null
     }
     var editing by remember { mutableStateOf(false) }
@@ -462,7 +492,7 @@ fun ControlCenter(
 
         // Its own status line, which iOS moves down here from beside the island.
         ControlStatus(
-            controls.on("rotation"), words,
+            controls.isOn("rotation"), words,
             Modifier.offset(y = if (lying) 18.dp else top - pt(Ios.MODULE_TOP - Ios.MODULE_STATUS) - 10.dp).padding(horizontal = if (lying) side + 4.dp else pt(42f)).height(20.dp)
         )
 
@@ -930,25 +960,64 @@ private fun Tile(
             slot.id == "media" -> MediaTile(slot.w, slot.h, controls.audio, controls.playing, controls.visible, onPlayer)
 
             slot.id == "brightness" ->
-                Slider(cell, Signs.LightMode, "Brightness", controls.brightness, Color(0xFFFFCC00), controls.setBrightness, onHold)
+                Slider(cell, PanelSigns.sun, "Brightness", controls.brightness, Color(0xFFFFCC00), controls.setBrightness, onHold)
 
             slot.id == "volume" ->
-                Slider(cell, Signs.VolumeUp, "Volume", controls.volume, Color(0xFF0A84FF), controls.setVolume, onHold)
+                Slider(cell, PanelSigns.sound(controls.volume), "Volume", controls.volume, VOLUME_BLUE, controls.setVolume, onHold)
+
+            slot.id == "focus" && slot.w > 1 && slot.h == 1 && !controls.isOn("focus") -> RestfulFocus(cell, onHold) { controls.act("focus") }
 
             kind != null -> {
-                val on = controls.on(slot.id)
-                val icon = if (slot.id == "ringer" && controls.vibrating) Signs.Vibration else kind.icon
-                Launchable(slot, cell, kind.label, on, tintOf(slot.id), said = controls.said(slot.id), ring = slot.id == "focus", onHold = onHold, onClick = { controls.act(slot.id) }) { size ->
+                val on = controls.isOn(slot.id)
+                val own = PanelSigns.of(slot.id, on)
+                Launchable(slot, cell, kind.label, on, tintOf(slot.id), said = controls.tells(slot.id), ring = slot.id == "focus", onHold = onHold, onClick = { controls.act(slot.id) }) { size ->
                     if (slot.id == "assistant") {
                         SiriOrb(size * 0.6f)
                     } else {
-                        // Switched on, a control turns white and its symbol takes the colour.
-                        Icon(icon, null, Modifier.size(size * 0.52f), if (on) tintOf(slot.id) else Color.White)
+                        // Switched on, a control turns white and its symbol takes the colour. Those drawn for it are measured by the whole round of the glass.
+                        Icon(own ?: kind.icon, null, if (own != null) Modifier.requiredSize(size * 1.25f) else Modifier.size(size * 0.6f), if (on) tintOf(slot.id) else Color.White)
                     }
                 }
             }
         }
     }
+}
+
+/** Focus while none is on: what the phone could rest for, in three white rounds, its name, and the sign that there is a choice. Measured by the height of the glass. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun RestfulFocus(cell: Dp, onHold: () -> Unit, onClick: () -> Unit) {
+    Box(Modifier.fillMaxSize().combinedClickable(onLongClick = onHold, onClick = onClick).semantics { contentDescription = "Focus" }) {
+        rests.forEach { rest ->
+            val side = cell * rest.size
+            Box(
+                Modifier.offset(x = cell * rest.x - side / 2, y = cell * rest.y - side / 2).size(side).background(Color.White, CircleShape), contentAlignment = Alignment.Center
+            ) { Icon(rest.sign, null, Modifier.size(side * rest.fill), rest.tint) }
+        }
+        Row(Modifier.align(Alignment.CenterStart).padding(start = cell * 0.93f), verticalAlignment = Alignment.CenterVertically) {
+            Text("Focus", color = Color.White, fontSize = ptText(15.5f), lineHeight = ptText(18f), fontWeight = FontWeight.Medium, maxLines = 1)
+            Spacer(Modifier.width(pt(5f)))
+            Canvas(Modifier.size(pt(7.5f), pt(12f))) {
+                val line = 1.6.dp.toPx()
+                val up = size.height * 0.28f
+                fun peak(at: Float, tip: Float) {
+                    drawLine(Color.White.copy(alpha = 0.72f), Offset(0f, at), Offset(size.width / 2f, tip), line, StrokeCap.Round)
+                    drawLine(Color.White.copy(alpha = 0.72f), Offset(size.width, at), Offset(size.width / 2f, tip), line, StrokeCap.Round)
+                }
+                peak(up, 0f)
+                peak(size.height - up, size.height)
+            }
+        }
+    }
+}
+
+private class Rest(val sign: ImageVector, val tint: Color, val x: Float, val y: Float, val size: Float, val fill: Float)
+
+private val rests by lazy {
+    listOf(
+        Rest(PanelSigns.moon, Color(0xFF5E5CE6), 0.36f, 0.403f, 0.325f, 1.2f), Rest(PanelSigns.bed, Color(0xFF6A5AE8), 0.678f, 0.431f, 0.25f, 0.78f),
+        Rest(PanelSigns.badge, Color(0xFF22B8C9), 0.5375f, 0.68f, 0.194f, 0.86f)
+    )
 }
 
 /**
@@ -965,7 +1034,7 @@ private fun ConnectivityTile(controls: Controls, cell: Dp, gap: Dp, onMore: () -
         Column(verticalArrangement = Arrangement.spacedBy(space)) {
             Row(horizontalArrangement = Arrangement.spacedBy(space)) {
                 Toggle("airplane", controls, size, onMore)
-                Toggle("bluetooth", controls, size, onMore)
+                Toggle("quickshare", controls, size, onMore)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(space)) {
                 Toggle("wifi", controls, size, onMore)
@@ -973,11 +1042,11 @@ private fun ConnectivityTile(controls: Controls, cell: Dp, gap: Dp, onMore: () -
                     Modifier.clip(RoundedCornerShape(pt(12f))).clickable(onClick = onMore).semantics { contentDescription = "More connections" },
                     verticalArrangement = Arrangement.spacedBy(small)
                 ) {
-                    listOf("data" to "hotspot", "location" to "nfc").forEach { (left, right) ->
+                    listOf("data" to "bluetooth", "hotspot" to "location").forEach { (left, right) ->
                         Row(horizontalArrangement = Arrangement.spacedBy(small)) {
                             listOf(left, right).forEach { id ->
                                 val one = (size - small) / 2
-                                val on = controls.on(id)
+                                val on = controls.isOn(id)
                                 Box(Modifier.size(one).background(if (on) tintOf(id) else Ios.moduleButton, CircleShape), contentAlignment = Alignment.Center) {
                                     Icon(kindOf(id)!!.icon, null, Modifier.size(one * 0.5f), Color.White)
                                 }
@@ -989,6 +1058,9 @@ private fun ConnectivityTile(controls: Controls, cell: Dp, gap: Dp, onMore: () -
         }
     }
 }
+
+/** The blue of the loudspeaker, lighter than that of switches. */
+internal val VOLUME_BLUE = Color(0xFF06BEE8)
 
 internal fun tintOf(id: String): Color = when (id) {
     "torch", "focus", "dark" -> Color(0xFF5E5CE6)
@@ -1056,7 +1128,7 @@ private fun Launchable(
 @Composable
 private fun Toggle(id: String, controls: Controls, size: Dp, onHold: () -> Unit) {
     val kind = kindOf(id)!!
-    val on = controls.on(id)
+    val on = controls.isOn(id)
     Box(
         modifier = Modifier
             .size(size)
@@ -1066,7 +1138,9 @@ private fun Toggle(id: String, controls: Controls, size: Dp, onHold: () -> Unit)
             .combinedClickable(remember { MutableInteractionSource() }, indication = null, onLongClick = onHold) { controls.act(id) },
         contentAlignment = Alignment.Center
     ) {
-        Icon(kind.icon, "${kind.label}, ${if (on) "on" else "off"}", Modifier.size(size * 0.48f), Color.White)
+        val large = PanelSigns.of(id, on)
+        // Those of the panel are measured by the whole round.
+        Icon(large ?: kind.icon, if (id == "quickshare") kind.label else "${kind.label}, ${if (on) "on" else "off"}", Modifier.size(if (large != null) size else size * 0.5f), Color.White)
     }
 }
 
@@ -1074,7 +1148,7 @@ private fun Toggle(id: String, controls: Controls, size: Dp, onHold: () -> Unit)
 @Composable
 private fun ConnectionRow(id: String, controls: Controls, cell: Dp) {
     val kind = kindOf(id)!!
-    val on = controls.on(id)
+    val on = controls.isOn(id)
     val high = cell * 0.92f
     Row(
         Modifier.fillMaxWidth().height(high).glass(high / 2).clickable { controls.act(id) }.padding(horizontal = pt(12f)),
@@ -1083,12 +1157,15 @@ private fun ConnectionRow(id: String, controls: Controls, cell: Dp) {
         val round = pt(41.5f)
         Box(
             Modifier.size(round).background(if (on) tintOf(id) else Ios.moduleButton, CircleShape), contentAlignment = Alignment.Center
-        ) { Icon(kind.icon, null, Modifier.size(round * 0.52f), Color.White) }
+        ) {
+            val large = PanelSigns.of(id, on)
+            Icon(large ?: kind.icon, null, Modifier.size(if (large != null) round else round * 0.52f), Color.White)
+        }
         Spacer(Modifier.width(pt(11f)))
         Column {
             Text(kind.label, color = Color.White, fontSize = ptText(16f), lineHeight = ptText(19f), fontWeight = FontWeight.SemiBold, maxLines = 1)
             Text(
-                controls.said(id) ?: if (on) "On" else "Off", color = Color.White.copy(alpha = 0.7f), fontSize = ptText(13f), lineHeight = ptText(16f), maxLines = 1
+                controls.tells(id) ?: if (on) "On" else "Off", color = Color.White.copy(alpha = 0.7f), fontSize = ptText(13f), lineHeight = ptText(16f), maxLines = 1
             )
         }
     }
@@ -1104,7 +1181,11 @@ internal fun MinusBadge(label: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun Slider(cell: Dp, icon: ImageVector, label: String, value: Float, tint: Color, onChange: (Float) -> Unit, onHold: (() -> Unit)? = null) {
+internal fun Slider(
+    cell: Dp, icon: ImageVector, label: String, value: Float, tint: Color, onChange: (Float) -> Unit, onHold: (() -> Unit)? = null,
+    /** How much of its width the sign's square takes. Those of [PanelSigns] are measured by all of it. */
+    part: Float = 1f
+) {
     val latest by rememberUpdatedState(onChange)
     val latestHold by rememberUpdatedState(onHold)
     val latestValue by rememberUpdatedState(value)
@@ -1142,7 +1223,8 @@ internal fun Slider(cell: Dp, icon: ImageVector, label: String, value: Float, ti
             }
     ) {
         val level = value.coerceIn(0f, 1f)
-        val place = Modifier.align(Alignment.BottomCenter).padding(bottom = cell * 0.31f).size(cell * 0.38f)
+        // Measured by the width of the slider, as the signs are.
+        val place = Modifier.align(Alignment.BottomCenter).padding(bottom = cell * (1f - part) / 2f).requiredSize(cell * part)
         // White on the empty track, coloured where the fill has covered it, split exactly at the level.
         Icon(icon, contentDescription = null, modifier = place, tint = Color.White)
         Box(
@@ -1196,7 +1278,10 @@ private fun Gallery(
                             GalleryItem(kind.label, kind.id in used, onClick = { onAdd(kind.id) }) {
                                 Box(
                                     Modifier.size(pt(62f)).background(Color.White.copy(alpha = 0.1f), CircleShape), contentAlignment = Alignment.Center
-                                ) { if (kind.id == "assistant") SiriOrb(pt(32f)) else Icon(kind.icon, null, Modifier.size(pt(27f)), Color.White) }
+                                ) { 
+                                    val own = PanelSigns.of(kind.id, false)
+                                    if (kind.id == "assistant") SiriOrb(pt(32f)) else Icon(own ?: kind.icon, null, Modifier.size(pt(if (own != null) 62f else 27f)), Color.White)
+                                }
                             }
                         }
                     }
@@ -1276,10 +1361,13 @@ internal fun rememberControls(visible: Boolean, onClose: () -> Unit, onDetail: (
     val audio = remember { context.getSystemService(AudioManager::class.java) }
     val taps = LocalTaps.current
     val torch = rememberTorch()
-    val connection = rememberConnectivity(1000L, visible, closely = true)
-    var playing by remember { mutableStateOf(false) }
+    val connected = rememberConnected(1000L, visible, closely = true)
+    val connection by connected
+    val plays = remember { mutableStateOf(false) }
+    var playing by plays
     var rotationLocked by remember { mutableStateOf(false) }
-    var vibrating by remember { mutableStateOf(false) }
+    val shakes = remember { mutableStateOf(false) }
+    var vibrating by shakes
     var saving by remember { mutableStateOf(false) }
     var syncing by remember { mutableStateOf(false) }
     var located by remember { mutableStateOf(false) }
@@ -1288,8 +1376,16 @@ internal fun rememberControls(visible: Boolean, onClose: () -> Unit, onDetail: (
     var staysOn by remember { mutableStateOf("") }
     var last by remember { mutableStateOf<Pair<String, Long>?>(null) }
     val maxVolume = remember { audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
-    var volume by remember { mutableFloatStateOf(0.5f) }
-    var brightness by remember { mutableFloatStateOf(0.5f) }
+    val loud = remember { mutableStateOf(0.5f) }
+    var volume by loud
+    val bright = remember { mutableStateOf(0.5f) }
+    var brightness by bright
+    val seen = rememberUpdatedState(visible)
+    val sight = rememberSeen()
+    val latestClose by rememberUpdatedState(onClose)
+    val latestDetail by rememberUpdatedState(onDetail)
+    val light by rememberUpdatedState(torch)
+    val sound by rememberUpdatedState(taps)
 
     fun system(name: String, fallback: Int) =
         runCatching { Settings.System.getInt(context.contentResolver, name, fallback) }.getOrDefault(fallback)
@@ -1300,8 +1396,9 @@ internal fun rememberControls(visible: Boolean, onClose: () -> Unit, onDetail: (
             brightness = system(Settings.System.SCREEN_BRIGHTNESS, 128) / 255f
         }
         while (visible) {
+            sight.awaited()
             // Android is asked a dozen things here, each of which is a call to another process. While the panel is on its way none of them may keep a frame waiting.
-            val seen = withContext(Dispatchers.Default) {
+            val stand = withContext(Dispatchers.Default) {
                 Standing(
                     audio.isMusicActive, system(Settings.System.ACCELEROMETER_ROTATION, 1) == 0, audio.ringerMode != AudioManager.RINGER_MODE_NORMAL,
                     context.getSystemService(PowerManager::class.java).isPowerSaveMode, runCatching { ContentResolver.getMasterSyncAutomatically() }.getOrDefault(false),
@@ -1312,16 +1409,16 @@ internal fun rememberControls(visible: Boolean, onClose: () -> Unit, onDetail: (
                     PhoneControls.timeout(context)
                 )
             }
-            playing = seen.playing
-            rotationLocked = seen.rotation
-            vibrating = seen.vibrating
-            saving = seen.saving
-            syncing = seen.syncing
-            located = seen.located
-            touching = seen.touching
-            others = seen.others
-            staysOn = seen.staysOn
-            delay(500L)
+            playing = stand.playing
+            rotationLocked = stand.rotation
+            vibrating = stand.vibrating
+            saving = stand.saving
+            syncing = stand.syncing
+            located = stand.located
+            touching = stand.touching
+            others = stand.others
+            staysOn = stand.staysOn
+            PhoneControls.rest(500L)
         }
     }
     /** Runs [change], or asks for the permission Android wants before changing system settings. */
@@ -1329,22 +1426,22 @@ internal fun rememberControls(visible: Boolean, onClose: () -> Unit, onDetail: (
         if (Settings.System.canWrite(context)) {
             runCatching(change)
         } else {
-            onClose()
+            latestClose()
             context.open(
                 Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${context.packageName}"))
             )
         }
     }
 
-    val stands: (String) -> Boolean = { id ->
-        PhoneControls.pending[id] ?: when (id) {
+    val told: (String) -> Boolean = { id ->
+        when (id) {
             "airplane" -> connection.airplane
             "wifi" -> connection.wifiOn
             "bluetooth" -> connection.bluetooth
             "data" -> connection.dataOn && !connection.airplane
             "hotspot" -> connection.hotspot == true
             "focus" -> connection.focus
-            "torch" -> torch.on
+            "torch" -> light.on
             "rotation" -> rotationLocked
             "ringer" -> vibrating
             "saver" -> saving
@@ -1355,15 +1452,22 @@ internal fun rememberControls(visible: Boolean, onClose: () -> Unit, onDetail: (
         }
     }
 
-    return Controls(
+    val stands: (String) -> Boolean = { id -> PhoneControls.pending[id] ?: told(id) }
+    // What has been asked for is let go of once the phone's own word, as it is shown here, says the same.
+    LaunchedEffect(visible) {
+        if (visible) snapshotFlow { PhoneControls.sure.keys.filter { PhoneControls.pending[it] == told(it) } }.collect { it.forEach(PhoneControls::settle) }
+    }
+
+    return remember(context, audio) { Controls(
         audio = audio,
-        connection = connection,
-        playing = PhoneFeed.media?.playing ?: playing,
-        visible = visible,
-        vibrating = vibrating,
+        connected = connected,
+        plays = plays,
+        seen = seen,
+        shakes = shakes,
         on = stands,
-        brightness = brightness,
-        volume = volume,
+        due = { id -> id in PhoneControls.pending && id !in PhoneControls.sure },
+        bright = bright,
+        loud = loud,
         setBrightness = { value ->
             changeSystem {
                 // A finger moves far more often than there are steps, and each step goes through Android's settings.
@@ -1381,12 +1485,12 @@ internal fun rememberControls(visible: Boolean, onClose: () -> Unit, onDetail: (
         },
         act = { id ->
             last = id to SystemClock.uptimeMillis()
-            taps.play(if (stands(id)) Tap.Off else Tap.On)
+            sound.play(if (stands(id)) Tap.Off else Tap.On)
             when (id) {
                 // As on iOS 27, its panel opens in the island as the light goes on.
                 "torch" -> {
-                    IslandTorch.wanted = !torch.on && Front.any && LauncherState.prefs.showIsland
-                    torch.toggle()
+                    IslandTorch.wanted = !light.on && Front.any && LauncherState.prefs.showIsland
+                    light.toggle()
                 }
                 "rotation" -> changeSystem {
                     Settings.System.putInt(
@@ -1403,17 +1507,17 @@ internal fun rememberControls(visible: Boolean, onClose: () -> Unit, onDetail: (
                     syncing = !syncing
                 }
                 "assistant" -> {
-                    onClose()
+                    latestClose()
                     context.openSiri()
                 }
                 "feed" -> context.openSkuiSettings(SettingsPage.Notices)
-                "mixer" -> onDetail(Detail.Volume)
-                "textsize" -> onDetail(Detail.TextSize)
+                "mixer" -> latestDetail(Detail.Volume)
+                "textsize" -> latestDetail(Detail.TextSize)
                 "skui" -> context.openSkuiSettings()
                 // As on iOS 27, a timer is set in the island, not in the clock app.
                 "timer" -> if (IslandTimer.fits()) {
                     // On the Home Screen the island stands over Control Center, which stays as it is.
-                    if (!Front.any) onClose()
+                    if (!Front.any) latestClose()
                     IslandTimer.open()
                 } else {
                     PhoneControls.page(context, id)
@@ -1434,13 +1538,13 @@ internal fun rememberControls(visible: Boolean, onClose: () -> Unit, onDetail: (
                         "location" -> located
                         else -> id in others
                     }
-                    PhoneControls.act(context, id, on, audio, onClose)
+                    PhoneControls.act(context, id, on, audio) { latestClose() }
                 }
             }
         },
         touched = { last?.takeIf { SystemClock.uptimeMillis() - it.second < 6000L }?.first },
         said = { id ->
-            PhoneControls.pending[id]?.let { if (it) "Turning On…" else "Turning Off…" } ?: when (id) {
+            PhoneControls.pending[id]?.takeIf { id !in PhoneControls.sure }?.let { if (it) "Turning On…" else "Turning Off…" } ?: when (id) {
                 "timeout" -> staysOn
                 "record" -> if (ScreenRecorder.on) "Recording" else "Off"
                 "wifi" -> if (connection.wifiOn) connection.wifiName.ifEmpty { if (connection.wifi) "Connected" else "Not Connected" } else "Off"
@@ -1450,14 +1554,14 @@ internal fun rememberControls(visible: Boolean, onClose: () -> Unit, onDetail: (
                 else -> ""
             }
         },
-        leave = onClose,
+        leave = { latestClose() },
         open = { id ->
-            onClose()
+            latestClose()
             PhoneControls.page(context, id)
         },
-        join = { name -> PhoneControls.join(context, name, onClose) },
+        join = { name -> PhoneControls.join(context, name) { latestClose() } },
         change = { changeSystem(it) }
-    )
+    ) }
 }
 
 /** The controls that are on or off, and whose state the phone tells. */

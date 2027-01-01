@@ -1425,7 +1425,7 @@ internal val ROW = 52.dp
 @Composable
 internal fun Group(colors: Palette, content: @Composable ColumnScope.() -> Unit) {
     Column(
-        modifier = Modifier.fillMaxWidth().clip(ContinuousShape(26.dp)).background(colors.group),
+        modifier = Modifier.fillMaxWidth().clip(cut(26.dp)).background(colors.group),
         content = content
     )
     Spacer(Modifier.height(28.dp))
@@ -1627,7 +1627,7 @@ private fun FilmRows(colors: Palette) {
         }
         Line(colors)
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.fillMaxWidth().height(190.dp).clip(ContinuousShape(16.dp)).background(Color.Black), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().height(190.dp).clip(cut(16.dp)).background(Color.Black), contentAlignment = Alignment.Center) {
                 still?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
             }
             Text("Begins at ${at / 60_000}:${"%02d".format(at / 1000 % 60)}, and runs for ${minOf(BudsFilm.LONG, long) / 1000} seconds", color = colors.secondary, fontSize = 13.sp)

@@ -354,7 +354,7 @@ internal fun RemoveAlert(app: InstalledApp, onHome: Boolean, onDelete: () -> Uni
         contentAlignment = Alignment.Center
     ) {
         Column(
-            Modifier.width(pt(300f)).clip(ContinuousShape(pt(34f))).background(if (dark) Color(0xF52A2A2E) else Color(0xF5F4F4F8))
+            Modifier.width(pt(300f)).clip(cut(pt(34f))).background(if (dark) Color(0xF52A2A2E) else Color(0xF5F4F4F8))
                 .pointerInput(Unit) { detectTapGestures { } }.padding(pt(16f)),
             verticalArrangement = Arrangement.spacedBy(pt(9f))
         ) {

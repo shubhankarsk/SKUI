@@ -15,7 +15,7 @@ The owner saw the frame rate fall as more and more apps were opened, which it ne
 
 **Pictures and touches.** To match the status bar SKUI looked at the screen three times after each touch. While somebody scrolls, that is all the time. Now a look waits until the finger has rested.
 
-**From the first start.** `app/src/main/baseline-prof.txt` has Android translate SKUI's code as it is installed. Without it, everything is slow after each update until the phone has learned what is used.
+**From the first start.** `app/src/main/baseline-prof.txt` tells Android which of SKUI's code to translate ahead. A store has that done as it installs an app. SKUI is installed from a file, so Android does it on its own later, as a rule while the phone is idle and charging. Until then, usually for the first night after each update, everything is slower than it will be.
 
 **Pace.** Since Android 15 a window that does not ask is often drawn at 60 pictures a second. SKUI's screens and panels ask for the full rate while something moves in them.
 
@@ -34,3 +34,27 @@ None of this has been measured on a phone. The counts are from the test bench, a
 ## Storage (0.29)
 
 What SKUI keeps are photos for the lock screens and Home (made smaller to ten million points, a few megabytes each), a clip of a few seconds for the earbuds, and small things: settings, icons' colours, 4,800 numbers of the owner's voice and 35 KB for Jarvis. Photos that no lock screen shows any more are deleted at the next start. At 300 MB SKUI takes in no further photo or film until something has been removed (`Stored.kt`). Settings, Permissions says how much it is now. Screen recordings go to the phone's gallery and do not count.
+
+## What made SKUI itself lag (0.29.1)
+
+The owner called 0.29 a bit laggy. His recordings were measured picture by picture, and the real code was counted on the test bench with his own glass settings and widgets. "Mask", "blur" and "layer" are the three things that are dear for a graphics chip, or keep the processor busy for it.
+
+| For one picture | 0.29.0 | 0.29.1 |
+|---|---|---|
+| Control Center: blurs | 16 | 1 |
+| Control Center: layers of their own | 15 to 19 | 0 to 3 |
+| Control Center: masks | 9 | 0 |
+| Notifications scrolling: masks | 19 | 0 |
+| App Library: masks | 14 to 19 | 0 |
+| Home, and the menu of an app: masks | 6 and 17 | 0 |
+| Home painted under a panel that covers it | always | never |
+| Wake-ups in a minute while another app is in front | 130 | 3 |
+| Cards of Notification Center after the pull begins | about half a second | the first picture, 40 ms |
+
+- **Corners.** SKUI cut its corners along Apple's curve, which Android's graphics can only do by painting a mask for each piece on the processor, for every picture anew. Now the cut is a round corner, which costs nothing. The two differ by less than one pixel. Icons keep Apple's curve, because it is part of their picture.
+- **One mist.** In Control Center every piece of glass blurred the screen behind it for itself. Now it is blurred once, and all pieces look into the same picture.
+- **Panels that are ready.** Over other apps both panels were built from nothing at each pull. Now they are built once, when nothing moves, and wait unseen. The list of notifications goes back to its beginning when it is put away, not when it is next wanted.
+- **Clocks that run for nobody.** Timers of widgets, batteries and connections went on behind other apps. They now stop when nobody can see them (`Seen.kt`).
+- **A tap in Control Center** rebuilt every control. Now only the one that changed is drawn again.
+
+The counts are from the bench. That they are what the owner felt is a conclusion, and how fast it is on his phone only the phone can tell. The first use of each kind of glass after an update may still stop for a moment, because Android prepares it then.

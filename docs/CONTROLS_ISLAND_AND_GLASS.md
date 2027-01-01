@@ -206,3 +206,12 @@ From the owner's recording of 1 January 2027: Bluetooth stood at "Turning Off…
 - **Bluetooth has a shorter way.** Any app that may see nearby devices can ask Android to switch it. Android puts a question to the owner, and SKUI answers it, as its owner has just touched the button. Samsung's panel and the settings page are the second and third way.
 - **A second switch touched meanwhile** waits for its turn instead of being ignored.
 - **The keyboard.** Android remembers that a window has had its keyboard out and brings it back with the window. Search now puts it away while it still has the field, and a keyboard that nothing is written with is sent away whenever Home comes to the front (`Keyboard.kt`).
+
+## Control Center and switches (0.29.1)
+
+- **Symbols.** Those of Control Center are drawn anew for SKUI after Apple's picture of it (`PanelSigns` in `Signs.kt`), at the size they have there, measured by the round they stand in: the lock in its arrow, bell, flashlight, timer, calculator, camera, sun, loudspeaker, windows, code, plane, Wi-Fi, sharing and sound output. Focus shows three white rounds while none is on. Quick Share stands where AirDrop does, and Bluetooth is in the small group.
+- **With nothing playing** the cover stays empty and the arrows beside the play button are fainter.
+- **Switches stay where they are put.** Samsung's own report often comes late or still tells the old state, which made them jump back and forth. SKUI now keeps to what was touched until the phone confirms it, and goes back once if it did not work. A change that Android announces is shown at once rather than at the next look.
+- **Play and pause answer at once**, in the island, in Control Center, in widgets and on the lock screen. If the player does not follow within 2.5 seconds, what it says is shown again.
+- **Airplane Mode and NFC** have a second way, through their page in Settings, when Samsung's panel does not offer them.
+- **The card under Search** is jet black and ends in clear glass, like the field above it.

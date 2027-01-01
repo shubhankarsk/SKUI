@@ -97,7 +97,7 @@ internal fun HomeStyleSheet(sample: InstalledApp?, onClose: () -> Unit, onMore: 
 @Composable
 private fun ClearSample(app: InstalledApp) {
     val grey = remember { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) }
-    Box(Modifier.size(pt(56f)).clip(ContinuousShape(pt(56f * Ios.ICON_CORNER))).background(Color.White.copy(alpha = 0.22f))) {
+    Box(Modifier.size(pt(56f)).clip(cut(pt(56f * Ios.ICON_CORNER))).background(Color.White.copy(alpha = 0.22f))) {
         Image(app.icon, null, Modifier.size(pt(56f)).alpha(0.45f), colorFilter = grey)
     }
 }

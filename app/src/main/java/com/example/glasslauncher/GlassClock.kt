@@ -123,6 +123,7 @@ fun GlassClock(time: String, tall: () -> Float, modifier: Modifier = Modifier, d
     val face = remember(time, high, typeface, drawn) { if (drawn) null else ClockDigits(time, typeface, high) }
     val wide = tallFace?.width ?: face!!.width
     val picture = if (plain) null else if (own != null) own.soft ?: own.backdrop else LauncherState.soft ?: LauncherState.backdrop
+    val crisp = if (plain) null else if (own != null) own.backdrop else LauncherState.backdrop
     val light = own?.light ?: LauncherState.light
     val shader = remember(picture) { picture?.let { BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) } }
     val matrix = remember { Matrix() }
@@ -130,6 +131,7 @@ fun GlassClock(time: String, tall: () -> Float, modifier: Modifier = Modifier, d
     var origin by remember { mutableStateOf(Offset.Zero) }
     var root by remember { mutableStateOf(IntSize.Zero) }
     val latest by rememberUpdatedState(design)
+    val lens = remember { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) runCatching { ClockGlass() }.getOrNull() else null }
 
     // The photo is a little darker on the screen than it is, and so has to be what is cut out of it.
     val shade = own?.shade ?: 0f
@@ -162,8 +164,20 @@ fun GlassClock(time: String, tall: () -> Float, modifier: Modifier = Modifier, d
         val path = line.asComposePath()
         val white = design.color == LockDesign.WHITE
         val ink = Color(clockInk(design.color, design.strength))
-        if (design.solid) {
+        // Without any glass it is one plain color, as with the most of it nearly nothing of that is left.
+        if (design.glass < 0.015f) {
             drawPath(path, ink)
+        } else if (lens != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && (picture == null || root.width > 0)) {
+            val cover = if (picture == null) 1f else coverScale(root, picture)
+            val place = if (picture == null) Offset.Zero else coverOffset(root, picture, cover) - origin
+            val clear = if (white) COOL else ink
+            val body = clockBody(design.glass, white, light) * if (white) 0.62f + 0.38f * design.strength else 1f
+            val said = listOf(time, high, design.font, design.weight, design.figures, scale, pulled(), left)
+            drawRect(
+                lens.brush(
+                    line, said, this.size, high * 0.034f, picture, place, cover, shade, clear.copy(alpha = body.coerceIn(0f, 1f)), design.glass, LauncherState.prefs.refraction.coerceAtLeast(0.35f),
+                    crisp, if (crisp == null) Offset.Zero else coverOffset(root, crisp, coverScale(root, crisp)) - origin, if (crisp == null) 1f else coverScale(root, crisp), light)
+            )
         } else {
             // On a very bright photo, and only there, a breath of shade tells the glass from what it lies on.
             val pale = ((light - 0.62f) / 0.3f).coerceIn(0f, 1f)
@@ -179,7 +193,7 @@ fun GlassClock(time: String, tall: () -> Float, modifier: Modifier = Modifier, d
                     if (shade > 0f) drawPath(path, Color.Black.copy(alpha = shade))
                 }
                 // Colored glass has to keep its color, and white glass takes a little more light from a dark photo than from a bright one.
-                val body = if (picture == null) 0.6f else if (white) (0.56f - 0.08f * light) * (0.55f + 0.45f * design.strength) else 0.42f + 0.34f * design.strength
+                val body = clockBody(design.glass, white, light) * if (white) 0.62f + 0.38f * design.strength else 1f
                 val clear = if (white) COOL else ink
                 drawPath(path, Brush.verticalGradient(listOf(clear.copy(alpha = (body + 0.05f).coerceAtMost(1f)), clear.copy(alpha = body * 0.92f))))
                 // Only the inner half of a line along the edge is seen. The soft one makes the glass thick, and the fine one is its light.

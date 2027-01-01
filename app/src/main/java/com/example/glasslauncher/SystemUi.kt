@@ -52,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -66,6 +67,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -82,7 +84,6 @@ import androidx.compose.ui.unit.sp
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 private val Green = Color(0xFF30D158)
@@ -218,17 +219,24 @@ private fun readConnectivity(context: Context, closely: Boolean): Connectivity {
 }
 
 @Composable
-internal fun rememberConnectivity(everyMillis: Long, active: Boolean = true, closely: Boolean = false): Connectivity {
+internal fun rememberConnectivity(everyMillis: Long, active: Boolean = true, closely: Boolean = false): Connectivity = rememberConnected(everyMillis, active, closely).value
+
+/** The same for those who do not want to be built anew with every change, but read it where they need it. */
+@Composable
+internal fun rememberConnected(everyMillis: Long, active: Boolean = true, closely: Boolean = false): State<Connectivity> {
     val context = LocalContext.current
-    var state by remember { mutableStateOf(lastKnown) }
-    LaunchedEffect(everyMillis, active) {
+    val known = remember { mutableStateOf(lastKnown) }
+    var state by known
+    val seen = rememberSeen()
+    LaunchedEffect(everyMillis, active, seen) {
         while (active) {
+            seen.awaited()
             state = withContext(Dispatchers.IO) { readConnectivity(context, closely) }
             lastKnown = if (closely) state else state.copy(wifiName = lastKnown.wifiName, hotspot = lastKnown.hotspot, devices = lastKnown.devices)
-            delay(everyMillis)
+            PhoneControls.rest(everyMillis)
         }
     }
-    return state
+    return known
 }
 
 /** What stands to the left of the island. The lock screen has the time in large type, so the network goes there. */
@@ -479,8 +487,11 @@ fun rememberMinute(): Long {
 
 /** How far the Dock stays off the bottom: as on an iPhone, or above Android's own buttons. */
 @Composable
-fun rememberDockGap(): Dp =
-    maxOf(WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(), pt(Ios.DOCK_BOTTOM))
+fun rememberDockGap(): Dp {
+    val bar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    // The line for gestures takes up to 24 dp and may lie over the foot of the Dock. Buttons are 48 dp high and need their room.
+    return if (bar > 32.dp) bar else pt(Ios.DOCK_BOTTOM)
+}
 
 /** The status bar's full height even while SKUI hides it, so nothing jumps when it comes and goes. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -553,16 +564,17 @@ fun rememberTorch(): Torch {
 @Composable
 internal fun MediaControls(
     audio: AudioManager, playing: Boolean, iconSize: Dp, spread: Arrangement.Horizontal = Arrangement.SpaceEvenly,
-    modifier: Modifier = Modifier.fillMaxWidth()
+    modifier: Modifier = Modifier.fillMaxWidth(), dull: Boolean = false
 ) {
+    val beside = if (dull) 0.62f else 1f
     Row(
         modifier = modifier,
         horizontalArrangement = spread,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        MediaButton(PlayerSign.Previous, "Previous", iconSize) { PhoneFeed.previous(audio) }
+        MediaButton(PlayerSign.Previous, "Previous", iconSize, beside) { PhoneFeed.previous(audio) }
         PlayButton(audio, playing, iconSize)
-        MediaButton(PlayerSign.Next, "Next", iconSize) { PhoneFeed.next(audio) }
+        MediaButton(PlayerSign.Next, "Next", iconSize, beside) { PhoneFeed.next(audio) }
     }
 }
 
@@ -572,8 +584,10 @@ internal fun PlayButton(audio: AudioManager, playing: Boolean, iconSize: Dp) {
 }
 
 @Composable
-private fun MediaButton(sign: PlayerSign, label: String, iconSize: Dp, onClick: () -> Unit) {
+private fun MediaButton(sign: PlayerSign, label: String, iconSize: Dp, strong: Float = 1f, onClick: () -> Unit) {
     PlayerGlyph(
-        sign, Modifier.clip(CircleShape).clickable(onClick = onClick).semantics { contentDescription = label }.padding(4.dp).size(iconSize).padding(iconSize * 0.05f)
+        sign, Modifier.clip(CircleShape).clickable(onClick = onClick).semantics { contentDescription = label }.padding(4.dp).size(iconSize)
+            // As one picture, for its triangles lie over each other.
+            .then(if (strong < 1f) Modifier.graphicsLayer { alpha = strong } else Modifier).padding(iconSize * 0.05f)
     )
 }

@@ -52,7 +52,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
@@ -100,6 +99,8 @@ internal fun DetailCard(
     // Two moments on the way, and not every step of it, are what this has to be put together anew for.
     val under by remember(open) { derivedStateOf { open.value < 0.45f } }
     val away by remember(open) { derivedStateOf { open.value > 0.3f } }
+    val plain = LocalGlassPlain.current
+    val ground = LocalPanelGround.current
     Box(
         Modifier
             .layout { measurable, constraints ->
@@ -115,7 +116,7 @@ internal fun DetailCard(
             }
             .glass(if (away) corner else startCorner)
             // Over an app whose picture there is none of, a list has to be on something of its own, or the app's words stand between its lines.
-            .then(if (LocalGlassPlain.current) Modifier.drawBehind { drawRect(Color(0xFF2A2A2D), alpha = (open.value * 1.6f).coerceIn(0f, 0.97f)) } else Modifier)
+            .drawBehind { if (plain || ground?.bare?.invoke() == true) drawRect(Color(0xFF2A2A2D), alpha = (open.value * 1.6f).coerceIn(0f, 0.97f)) }
             // A touch on the card itself must not close it.
             .pointerInput(Unit) { detectTapGestures { } },
         contentAlignment = Alignment.Center
@@ -158,7 +159,7 @@ internal fun ConnectivityDetail(controls: Controls, onMore: (Detail) -> Unit) {
                     val kind = kindOf(id)!!
                     val on = controls.on(id)
                     val more = detailOf(id)
-                    val how = PhoneControls.pending[id]?.let { if (it) "Turning On…" else "Turning Off…" } ?: when (id) {
+                    val how = PhoneControls.pending[id]?.takeIf { id !in PhoneControls.sure }?.let { if (it) "Turning On…" else "Turning Off…" } ?: when (id) {
                         "wifi" -> if (!on) "Off" else links.wifiName.ifEmpty { if (links.wifi) "Connected" else "Not Connected" }
                         "bluetooth" -> if (!on) "Off" else links.devices.firstOrNull() ?: "On"
                         "data" -> if (!on) "Off" else rememberNetworkName().ifEmpty { "On" }
@@ -167,7 +168,7 @@ internal fun ConnectivityDetail(controls: Controls, onMore: (Detail) -> Unit) {
                         else -> if (on) "On" else "Off"
                     }
                     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                        BigToggle(kind.icon, "${kind.label}, ${how.ifEmpty { "open" }}", on, tintOf(id), onHold = more?.let { { onMore(it) } }) { controls.act(id) }
+                        BigToggle(id, "${kind.label}, ${how.ifEmpty { "open" }}", on, tintOf(id), onHold = more?.let { { onMore(it) } }) { controls.act(id) }
                         Spacer(Modifier.height(pt(5f)))
                         Row(
                             Modifier.clip(CircleShape).clickable { if (more != null) onMore(more) else controls.act(id) }.padding(horizontal = pt(6f)),
@@ -193,14 +194,18 @@ internal fun ConnectivityDetail(controls: Controls, onMore: (Detail) -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun BigToggle(icon: ImageVector, told: String, on: Boolean, tint: Color, size: Float = 60f, onHold: (() -> Unit)? = null, onClick: () -> Unit) {
+private fun BigToggle(id: String, told: String, on: Boolean, tint: Color, size: Float = 60f, onHold: (() -> Unit)? = null, onClick: () -> Unit) {
     Box(
         Modifier.size(pt(size)).clip(CircleShape).background(if (on) tint else Ios.moduleButton)
             // The glass around it already lights up. Android's own grey over the button would look as if it could not be used.
             .combinedClickable(remember { MutableInteractionSource() }, indication = null, onLongClick = onHold, onClick = onClick)
             .semantics { contentDescription = told },
         contentAlignment = Alignment.Center
-    ) { Icon(icon, null, Modifier.size(pt(size * 0.47f)), Color.White) }
+    ) {
+        // Those drawn for the panel are measured by the whole round.
+        val own = PanelSigns.of(id, on)
+        Icon(own ?: kindOf(id)!!.icon, null, Modifier.size(pt(if (own != null) size else size * 0.47f)), Color.White)
+    }
 }
 
 // ---- Lists ----
@@ -361,14 +366,14 @@ internal fun BluetoothDetail(controls: Controls) {
 @Composable
 internal fun BrightnessDetail(controls: Controls) {
     Column(Modifier.fillMaxSize().padding(vertical = pt(26f)), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween) {
-        Box(Modifier.width(pt(122f)).height(pt(318f)).clip(ContinuousShape(pt(40f))).background(Ios.moduleButton)) {
-            Slider(pt(112f), Signs.LightMode, "Brightness", controls.brightness, Color(0xFFFFCC00), controls.setBrightness)
+        Box(Modifier.width(pt(122f)).height(pt(318f)).clip(cut(pt(40f))).background(Ios.moduleButton)) {
+            Slider(pt(112f), PanelSigns.sun, "Brightness", controls.brightness, Color(0xFFFFCC00), controls.setBrightness)
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = pt(10f))) {
             listOf("dark" to "Dark Mode", "eyecomfort" to "Eye Comfort", "autobright" to "Automatic").forEach { (id, label) ->
                 val on = controls.on(id)
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    BigToggle(kindOf(id)!!.icon, "$label, ${if (on) "on" else "off"}", on, tintOf(id), 56f) { controls.act(id) }
+                    BigToggle(id, "$label, ${if (on) "on" else "off"}", on, tintOf(id), 56f) { controls.act(id) }
                     Spacer(Modifier.height(pt(5f)))
                     Text(label, color = Color.White, fontSize = ptText(12.5f), lineHeight = ptText(15f), fontWeight = FontWeight.SemiBold, maxLines = 1)
                     Text(if (on) "On" else "Off", color = Color.White.copy(alpha = 0.62f), fontSize = ptText(12f), lineHeight = ptText(14f))
@@ -392,12 +397,17 @@ internal fun VolumeDetail(controls: Controls) {
             var level by remember { mutableFloatStateOf(controls.audio.getStreamVolume(stream).toFloat() / most) }
             LaunchedEffect(controls.volume) { if (stream == AudioManager.STREAM_MUSIC) level = controls.volume }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.width(pt(62f)).weight(1f).clip(ContinuousShape(pt(31f))).background(Ios.moduleButton)) {
-                    Slider(pt(62f), icon, label, level, Color(0xFF0A84FF), {
+                Box(Modifier.width(pt(62f)).weight(1f).clip(cut(pt(31f))).background(Ios.moduleButton)) {
+                    val own = when (stream) {
+                        AudioManager.STREAM_MUSIC -> PanelSigns.sound(level)
+                        AudioManager.STREAM_ALARM -> null
+                        else -> PanelSigns.bell
+                    }
+                    Slider(pt(62f), own ?: icon, label, level, VOLUME_BLUE, {
                         level = it
                         // Below the lowest step a ringtone would turn into silent mode, which Android asks about first.
                         if (stream == AudioManager.STREAM_MUSIC) controls.setVolume(it) else runCatching { controls.audio.setStreamVolume(stream, (it * most).roundToInt(), 0) }
-                    })
+                    }, part = if (own == null) 0.5f else 1f)
                 }
                 Spacer(Modifier.height(pt(8f)))
                 Text(label, color = Color.White, fontSize = ptText(12.5f), fontWeight = FontWeight.SemiBold, maxLines = 1)

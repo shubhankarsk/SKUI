@@ -49,7 +49,7 @@ internal fun GlassPreview(place: Int = 0) {
         GlassPhoto(state.backdrop, state.frosted, state.light, room, dim = state.prefs.wallpaperDim, soft = state.soft)
     }
     if (place == 0) return StoryPreview(photo, room)
-    Box(Modifier.fillMaxWidth().height(PREVIEW).clip(ContinuousShape(28.dp)).onGloballyPositioned { room.at = it }) {
+    Box(Modifier.fillMaxWidth().height(PREVIEW).clip(cut(28.dp)).onGloballyPositioned { room.at = it }) {
         state.wallpaper?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } ?: Box(Modifier.fillMaxSize().background(Color(0xFF3A5A78)))
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = state.prefs.wallpaperDim.coerceIn(0f, 0.9f))))
         when (place) {
@@ -80,7 +80,7 @@ private val PREVIEW = 290.dp
 private fun StoryPreview(photo: GlassPhoto, room: GlassRoom) {
     val colors = Palette(isSystemInDarkTheme())
     val live = rememberGraphicsLayer()
-    Box(Modifier.fillMaxWidth().height(PREVIEW).clip(ContinuousShape(28.dp)).onGloballyPositioned { room.at = it }) {
+    Box(Modifier.fillMaxWidth().height(PREVIEW).clip(cut(28.dp)).onGloballyPositioned { room.at = it }) {
         Box(
             Modifier.fillMaxSize().drawWithContent {
                 live.record { this@drawWithContent.drawContent() }
@@ -106,7 +106,7 @@ private fun HomeGlass() {
         Row(
             Modifier.fillMaxWidth().glass(pt(Ios.CARD_CORNER), gel = false, frost = true).cardFilm(glassLight()).padding(13.dp), verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(Modifier.size(38.dp).clip(ContinuousShape(9.dp)).background(Color(0xFF5E5CE6)), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(38.dp).clip(cut(9.dp)).background(Color(0xFF5E5CE6)), contentAlignment = Alignment.Center) {
                 Icon(Signs.BlurOn, null, Modifier.size(24.dp), Color.White)
             }
             Spacer(Modifier.width(11.dp))

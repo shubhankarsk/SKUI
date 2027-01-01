@@ -109,6 +109,9 @@ data class Media(
     }
 }
 
+/** How long a player has to do what a touch has asked of it. After that its own word counts again. */
+private const val WISH_LASTS = 2500L
+
 /** The colour of a player without a cover. */
 const val PLAIN_TINT = 0xFFF2F2F7.toInt()
 
@@ -256,7 +259,29 @@ object PhoneFeed {
         val now = controller
         val current = media
         if (now == null || current == null) return key(audio, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
-        if (current.playing) now.transportControls.pause() else now.transportControls.play()
+        val play = !current.playing
+        if (play) now.transportControls.play() else now.transportControls.pause()
+        // As on an iPhone everything changes with the touch. Some players take half a second and more until they say that they have heard it.
+        wish = Wish(current.packageName, play, SystemClock.elapsedRealtime())
+        media = current.copy(playing = play, position = current.positionAt(SystemClock.elapsedRealtime()), measuredAt = SystemClock.elapsedRealtime())
+        recheck?.invoke(WISH_LASTS + 50L)
+    }
+
+    private class Wish(val packageName: String, val play: Boolean, val at: Long)
+
+    private var wish: Wish? = null
+
+    /** Has the player looked at again after that many milliseconds. */
+    internal var recheck: ((Long) -> Unit)? = null
+
+    /** What to show for a player that says it is [playing]: what has just been asked of it, until it agrees or has had its time. */
+    internal fun shown(packageName: String, playing: Boolean): Boolean {
+        val asked = wish?.takeIf { it.packageName == packageName } ?: return playing
+        if (asked.play == playing || SystemClock.elapsedRealtime() - asked.at > WISH_LASTS) {
+            wish = null
+            return playing
+        }
+        return asked.play
     }
 
     fun next(audio: AudioManager) =
@@ -322,7 +347,7 @@ class SkuiNotificationService : NotificationListenerService() {
     private val built = HashMap<String, Pair<Long, Notice>>()
     private var refreshQueued = false
     private var sessions: MediaSessionManager? = null
-    private var watched = emptyList<MediaController>()
+    private var watched = emptyList<Player>()
     private var artKey = ""
     private var art: ImageBitmap? = null
     private var haze: ImageBitmap? = null
@@ -336,9 +361,29 @@ class SkuiNotificationService : NotificationListenerService() {
 
     private val sessionsChanged = MediaSessionManager.OnActiveSessionsChangedListener { watch(it.orEmpty()) }
 
-    private val mediaChanged = object : MediaController.Callback() {
-        override fun onPlaybackStateChanged(state: PlaybackState?) = readMedia()
-        override fun onMetadataChanged(metadata: MediaMetadata?) = readMedia()
+    /**
+     * One open player. What it tells is kept: to ask it again is a call to another process, and the answer brings the whole cover along. Some players say several times a
+     * second how far they are.
+     */
+    private inner class Player(val controller: MediaController) : MediaController.Callback() {
+        var state: PlaybackState? = controller.playbackState
+        var data: MediaMetadata? = controller.metadata
+
+        override fun onPlaybackStateChanged(now: PlaybackState?) {
+            state = now
+            readMedia()
+        }
+
+        override fun onMetadataChanged(now: MediaMetadata?) {
+            data = now
+            readMedia()
+        }
+    }
+
+    /** Asks all of them once more how they stand, in case one has kept something to itself. */
+    private val look = Runnable {
+        watched.forEach { it.state = it.controller.playbackState }
+        readMedia()
     }
 
     override fun onCreate() {
@@ -599,25 +644,36 @@ class SkuiNotificationService : NotificationListenerService() {
 
     /** Follows every open player, because which one is playing can change without the list changing. */
     private fun watch(next: List<MediaController>) {
-        watched.forEach { it.unregisterCallback(mediaChanged) }
-        watched = next
-        watched.forEach { it.registerCallback(mediaChanged, main) }
+        // Android tells of the same players again whenever one of them starts or stops.
+        val known = watched.associateBy { it.controller.sessionToken }
+        val now = next.map { known[it.sessionToken] ?: Player(it).also { new -> new.controller.registerCallback(new, main) } }
+        watched.forEach { if (it !in now) it.controller.unregisterCallback(it) }
+        watched = now
+        PhoneFeed.recheck = { wait ->
+            main.removeCallbacks(look)
+            main.postDelayed(look, wait)
+        }
         readMedia()
     }
 
     private fun readMedia() {
-        val current = watched.firstOrNull { it.playbackState.isRunning() }
-            ?: watched.firstOrNull { it.packageName == PhoneFeed.media?.packageName && it.metadata != null }
-            ?: watched.firstOrNull { it.metadata != null }
+        val player = watched.firstOrNull { it.state.isRunning() }
+            ?: watched.firstOrNull { it.controller.packageName == PhoneFeed.media?.packageName && it.data != null }
+            ?: watched.firstOrNull { it.data != null }
+        val current = player?.controller
         PhoneFeed.controller = current
-        val data = current?.metadata
+        val data = player?.data
         val title = data?.getString(MediaMetadata.METADATA_KEY_TITLE)
             ?: data?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
         if (current == null || data == null || title.isNullOrBlank()) {
             PhoneFeed.media = null
             return
         }
-        val state = current.playbackState
+        val state = player.state
+        val real = state.isRunning()
+        val playing = PhoneFeed.shown(current.packageName, real)
+        // Until the player agrees with what has been asked of it, its time is that of before, too.
+        val held = PhoneFeed.media?.takeIf { playing != real && it.packageName == current.packageName && it.title == title }
         val artist = data.getString(MediaMetadata.METADATA_KEY_ARTIST)
             ?: data.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE).orEmpty()
         val cover = data.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: data.getBitmap(MediaMetadata.METADATA_KEY_ART)
@@ -635,10 +691,10 @@ class SkuiNotificationService : NotificationListenerService() {
             haze = if (sameSong) haze else null,
             tint = if (sameSong) tint else PLAIN_TINT,
             length = data.getLong(MediaMetadata.METADATA_KEY_DURATION).coerceAtLeast(0L),
-            position = state?.position?.coerceAtLeast(0L) ?: 0L,
-            measuredAt = state?.lastPositionUpdateTime?.takeIf { it > 0L } ?: SystemClock.elapsedRealtime(),
+            position = held?.position ?: state?.position?.coerceAtLeast(0L) ?: 0L,
+            measuredAt = held?.measuredAt ?: state?.lastPositionUpdateTime?.takeIf { it > 0L } ?: SystemClock.elapsedRealtime(),
             speed = state?.playbackSpeed?.takeIf { it > 0f } ?: 1f,
-            playing = state.isRunning(),
+            playing = playing,
             canSeek = (state?.actions ?: 0L) and PlaybackState.ACTION_SEEK_TO != 0L,
             like = like?.let { it.action to it.name.toString() },
             // Once a song is liked, the button offers to take that back.

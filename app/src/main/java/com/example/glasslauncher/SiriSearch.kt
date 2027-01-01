@@ -238,17 +238,18 @@ internal fun AskLine(host: SiriFace, asking: Asking) {
 }
 
 /**
- * What darkens the glass under the suggestions. It is made like the field above it and the card of an answer: jet black at the top, whatever Liquid Glass is set to, and
- * clearing into glass toward its foot. The taller it gets the less it clears, because there are words down there as well.
+ * What darkens the glass under the suggestions. It is made like the field above it and the card of an answer: jet black, whatever Liquid Glass is set to, which over the last
+ * [foot] pixels dissolves into perfectly clear glass. The words of the last row still stand on most of the black.
  */
-private fun DrawScope.smoke() {
-    val dense = ((size.height / size.width.coerceAtLeast(1f) - 0.32f) / 0.3f).coerceIn(0f, 1f)
-    val low = GlassMix.under(0.30f + 0.28f * dense)
+private fun DrawScope.smoke(foot: Float) {
+    val end = 0.02f + 0.5f * GlassMix.density()
+    val from = 1f - (foot / size.height.coerceAtLeast(1f)).coerceAtMost(0.7f)
     // Eased at both ends, or the eye finds the line where it begins.
-    val steps = Array(9) { at ->
-        val t = at / 8f
-        val fall = ((t - 0.2f) / 0.8f).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
-        t to Color.Black.copy(alpha = 1f + (low - 1f) * fall)
+    val steps = Array(10) { at ->
+        if (at == 0) 0f to Color.Black else {
+            val u = (at - 1) / 8f
+            from + (1f - from) * u to Color.Black.copy(alpha = 1f + (end - 1f) * u * u * (3f - 2f * u))
+        }
     }
     drawRect(Brush.verticalGradient(*steps))
 }
@@ -295,8 +296,9 @@ internal fun SearchResults(host: SiriFace, asking: Asking, live: GraphicsLayer?,
                 // It unfolds downwards from its row of apps.
                 val open = remember { Animatable(0f) }
                 LaunchedEffect(Unit) { open.animateTo(1f, iosSpring(0.36f, 0.95f)) }
+                val foot = pt(64f)
                 Box(
-                    Modifier.fillMaxWidth().glass(pt(40f), gel = false, haze = 11.dp).drawBehind { smoke() }
+                    Modifier.fillMaxWidth().glass(pt(40f), gel = false, lucid = live != null, haze = 11.dp).drawBehind { smoke(foot.toPx()) }
                         // Touches between the rows stay here, rather than closing it all.
                         .pointerInput(Unit) { detectTapGestures { } }
                         .layout { measurable, limits ->
@@ -376,14 +378,15 @@ private fun Results(host: SiriFace, asking: Asking, finds: Finds) {
             FoundRow(
                 "${sky.place} Weather", {
                     val tones = skyTones(sky.code, sky.daylight)
-                    Box(Modifier.size(pt(32f)).clip(ContinuousShape(pt(8f))).background(Brush.verticalGradient(listOf(tones.head, tones.foot))), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(pt(32f)).clip(cut(pt(8f))).background(Brush.verticalGradient(listOf(tones.head, tones.foot))), contentAlignment = Alignment.Center) {
                         SkySign(sky.code, sky.daylight, Modifier.size(pt(20f)))
                     }
                 }, more = listOfNotNull(skyWords(sky.code), sky.days.firstOrNull()?.let { "H:${it.high}° L:${it.low}°" }).joinToString(" · "),
                 end = { Text("${sky.now}°", color = Color.White, fontSize = ptText(20f), fontWeight = FontWeight.SemiBold, maxLines = 1) }
             ) { host.submit("What is the weather in ${sky.place}", typed = true) }
         }
-        Spacer(Modifier.height(pt(if (rows.isEmpty() && sky == null) 9f else 7f)))
+        // Below the words there is a hand of nothing but glass.
+        Spacer(Modifier.height(pt(if (rows.isEmpty() && sky == null) 32f else 30f)))
     }
 }
 
@@ -392,7 +395,7 @@ internal fun greeting(hour: Int): String = if (hour in 4..11) "Good Morning" els
 
 @Composable
 private fun RowSign(icon: ImageVector, color: Color) {
-    Box(Modifier.size(pt(32f)).clip(ContinuousShape(pt(8f))).background(color), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(pt(32f)).clip(cut(pt(8f))).background(color), contentAlignment = Alignment.Center) {
         Icon(icon, null, Modifier.size(pt(19f)), Color.White)
     }
 }

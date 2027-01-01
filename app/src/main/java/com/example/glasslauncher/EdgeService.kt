@@ -57,6 +57,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -251,6 +252,15 @@ class EdgeService : AccessibilityService() {
     /** The panel lies over SKUI's own Home, and [home] is what that looked like when the finger came down. */
     private var overHome by mutableStateOf(false)
     private var home by mutableStateOf<ImageBitmap?>(null)
+
+    /** The panels that have been built. Each is put together once, while nobody waits for it, and is only shown and hidden from then on. */
+    private var built by mutableStateOf(emptySet<EdgePanel>())
+    private var buildJob: Job? = null
+    private var sleepJob: Job? = null
+    private val arrived: () -> Float = { progress.value }
+    private val controlling: () -> Boolean = { panel == EdgePanel.Controls }
+    private val noticing: () -> Boolean = { panel == EdgePanel.Notices }
+    private val ground = PanelGround({ behind == null && !(overHome && home != null) }, { if (overHome) null else behind?.let { dimFor(it.light) } })
 
     private val takeover by lazy { Takeover(this, scope) }
 
@@ -542,6 +552,43 @@ class EdgeService : AccessibilityService() {
         }
         scope.launch { snapshotFlow { progress.value }.collect { frost(it) } }
         refresh()
+        buildAhead()
+    }
+
+    /** Builds both panels a while after the start, each in a moment in which nothing of SKUI's moves, so that the first pull finds them ready as well. */
+    private fun buildAhead() {
+        buildJob?.cancel()
+        buildJob = scope.launch {
+            delay(3500L)
+            val power = getSystemService(PowerManager::class.java)
+            for (one in EdgePanel.entries) {
+                while (panel != null || leaving || islandOpen.value || Banners.now != null || !power.isInteractive || Front.any && HomeFace.free?.invoke() != true) delay(900L)
+                if (one in built) continue
+                val view = panelView ?: return@launch
+                passTouches(true)
+                sleepJob?.cancel()
+                built = built + one
+                panelOwner.awake(true)
+                // Nothing of it is placed anywhere, so there is nothing to be seen. It only gets its measure.
+                view.visibility = View.VISIBLE
+                repeat(4) { withFrameNanos { } }
+                if (panel == null) {
+                    view.visibility = View.GONE
+                    sleep()
+                }
+                delay(900L)
+            }
+        }
+    }
+
+    /** Lets a closed panel hear that it is closed, which ends everything it asks the phone for, and then sends it to sleep. */
+    private fun sleep() {
+        sleepJob?.cancel()
+        sleepJob = scope.launch {
+            repeat(3) { withFrameNanos { } }
+            delay(40L)
+            if (panel == null) panelOwner.awake(false)
+        }
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
@@ -1686,6 +1733,8 @@ class EdgeService : AccessibilityService() {
         // Whatever Samsung has open is not to be seen or found again underneath.
         val hands = PanelHands.running
         if (hands != null && !hands.busy && SystemClock.uptimeMillis() - shutAt > 900L) scope.launch { if (hands.shadeOpen()) shutSamsung() }
+        sleepJob?.cancel()
+        built = built + which
         panel = which
         islandOpen.value = false
         panelOwner.awake(true)
@@ -1737,7 +1786,7 @@ class EdgeService : AccessibilityService() {
         panel = null
         forget()
         panelView?.visibility = View.GONE
-        panelOwner.awake(false)
+        sleep()
         if (!overHome) return
         overHome = false
         home = null
@@ -1816,19 +1865,20 @@ class EdgeService : AccessibilityService() {
                     IosStatusBar(topInset, onNotifications = { }, onControls = { })
                 }
             }
-            when (panel) {
-                EdgePanel.Controls -> CompositionLocalProvider(
-                    LocalGlassPresence provides { progress.value }, LocalGlassModule provides true, LocalMist provides mist, LocalGlassPlain provides (shot == null && whole == null),
-                    LocalPanelDim provides if (overHome) null else shot?.let { dimFor(it.light) }
-                ) {
-                    if (whole != null) AppFog(whole, mist, { progress.value }, { (progress.value * 4f).coerceIn(0f, 1f) })
+            val controls = panel == EdgePanel.Controls
+            val notices = panel == EdgePanel.Notices
+            if (controls || EdgePanel.Controls in built) CompositionLocalProvider(
+                LocalGlassPresence provides arrived, LocalGlassModule provides true, LocalMist provides mist, LocalPanelGround provides ground, LocalInUse provides controlling
+            ) {
+                Box(Modifier.fillMaxSize().placedWhen(controlling)) {
+                    if (!controls) Unit else if (whole != null) AppFog(whole, mist, { progress.value }, { (progress.value * 4f).coerceIn(0f, 1f) })
                     else if (shot != null) AppFog(shot.picture, mist, { progress.value }, { minOf(there.value, came.value, (progress.value * 4f).coerceIn(0f, 1f)) })
                     Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = (dim.value * progress.value * there.value).coerceIn(0f, 1f)) })
                     Box(
                         Modifier.fillMaxSize().graphicsLayer { alpha = there.value }.controlsArrival({ progress.value }, { tug.value })
                     ) {
                         ControlCenter(
-                            apps = LauncherState.apps, topInset = topInset, visible = true,
+                            apps = LauncherState.apps, topInset = topInset, visible = controls,
                             onLaunchApp = {
                                 close()
                                 startApp(it)
@@ -1842,8 +1892,10 @@ class EdgeService : AccessibilityService() {
                         )
                     }
                 }
-                EdgePanel.Notices -> NoticeCurtain(
-                    { progress.value }, true, list, topInset,
+            }
+            if (notices || EdgePanel.Notices in built) CompositionLocalProvider(LocalInUse provides noticing) { Box(Modifier.fillMaxSize().placedWhen(noticing)) {
+                NoticeCurtain(
+                    arrived, notices, list, topInset,
                     onOpen = { notice ->
                         close()
                         PhoneFeed.open(this@EdgeService, notice)
@@ -1861,8 +1913,7 @@ class EdgeService : AccessibilityService() {
                     scene = if (whole == null) null else { { fillWith(whole, 1f) } },
                     bare = 0.9f
                 )
-                null -> Unit
-            }
+            } }
             // Control Center has a status line of its own.
             if (panel == EdgePanel.Notices && !lying) {
                 val under by remember { derivedStateOf { progress.value > 0.5f } }

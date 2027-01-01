@@ -429,7 +429,7 @@ internal fun PageTile(page: SettingsPage) = Tile(page.sign, page.tint)
 
 @Composable
 internal fun Tile(sign: ImageVector, tint: Color) {
-    val shape = ContinuousShape(30.dp * Ios.ICON_CORNER)
+    val shape = cut(30.dp * Ios.ICON_CORNER)
     Box(
         Modifier.size(30.dp).background(tint, shape).background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.18f), Color.Transparent, Color.Black.copy(alpha = 0.06f))), shape),
         contentAlignment = Alignment.Center

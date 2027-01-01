@@ -201,14 +201,15 @@ internal fun yesIn(roots: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? {
 }
 
 /** The main switch at the top of a page of the phone's settings: the first one that is no part of a list row with another name. */
-internal fun mainSwitchIn(roots: List<AccessibilityNodeInfo>, names: List<String>): AccessibilityNodeInfo? {
+/** With [named] it has to be the one of that name. */
+internal fun mainSwitchIn(roots: List<AccessibilityNodeInfo>, names: List<String>, named: Boolean = false): AccessibilityNodeInfo? {
     var found: AccessibilityNodeInfo? = null
     roots.forEach { root ->
         walk(root) { node ->
             if (found != null || !isSwitch(node)) return@walk
             val said = words(node).trim()
             val plain = said.isEmpty() || said.lowercase().split(' ', ',', '.').all { it.isEmpty() || it in states }
-            if (plain || names.any { said.startsWith(plainMarks(it), ignoreCase = true) }) found = button(node)?.first ?: node
+            if (plain && !named || names.any { said.startsWith(plainMarks(it), ignoreCase = true) }) found = button(node)?.first ?: node
         }
     }
     return found
@@ -316,7 +317,7 @@ class PanelHands : AccessibilityService() {
     private val ownWords = mapOf(
         "wifi" to listOf("quick_settings_wifi_label", "turn_on_wifi"), "bluetooth" to listOf("quick_settings_bluetooth_label"),
         "data" to listOf("quick_settings_cellular_detail_title", "mobile_data"), "hotspot" to listOf("quick_settings_hotspot_label"),
-        "location" to listOf("quick_settings_location_label"), "nfc" to listOf("quick_settings_nfc_label"),
+        "location" to listOf("quick_settings_location_label"), "nfc" to listOf("quick_settings_nfc_label"), "airplane" to listOf("airplane_mode"),
         "dark" to listOf("quick_settings_ui_mode_night_label"), "saver" to listOf("battery_detail_switch_title")
     )
 
@@ -712,17 +713,17 @@ class PanelHands : AccessibilityService() {
     }
 
     /** The last way: the main switch on the phone's own settings page that [page] opens, for a control called one of [names]. */
-    fun main(id: String, names: List<String>, page: Intent, leave: () -> Unit, done: (Boolean) -> Unit) {
+    fun main(id: String, names: List<String>, page: Intent, named: Boolean, leave: () -> Unit, done: (Boolean) -> Unit) {
         var pressed = false
-        unseen(leave, 4400L, { done(pressed) }) { onPage(id, names, page) { pressed = it } }
+        unseen(leave, 4400L, { done(pressed) }) { onPage(id, names, page, named) { pressed = it } }
     }
 
-    private suspend fun onPage(id: String, names: List<String>, page: Intent, tell: (Boolean) -> Unit) {
+    private suspend fun onPage(id: String, names: List<String>, page: Intent, named: Boolean, tell: (Boolean) -> Unit) {
         val all = (names + ownNames(id)).distinct()
         page.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         fun pages() = roots(pages = true).filter { it.packageName?.toString() == SETTINGS }
         val opened = runCatching { startActivity(page) }.isSuccess
-        val target = if (!opened) null else await(2400L) { mainSwitchIn(pages(), all) }
+        val target = if (!opened) null else await(2400L) { mainSwitchIn(pages(), all, named) }
         val pressed = target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
         tell(pressed)
         if (!pressed) seen += "\nOn the settings page: " + if (!opened) "it did not open" else withContext(Dispatchers.Default) { switches(pages()) }

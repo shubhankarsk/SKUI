@@ -172,7 +172,7 @@ internal val LocalFace = staticCompositionLocalOf<(Density.() -> IntSize)?> { nu
 private fun BoxScope.Skin(tones: Tones, scene: (DrawScope.() -> Unit)? = null) {
     val prefs = LauncherState.prefs
     val face = LocalFace.current
-    val shape = ContinuousShape(pt(Ios.WIDGET_CORNER))
+    val shape = cut(pt(Ios.WIDGET_CORNER))
     val (head, foot, body) = when (prefs.iconStyle) {
         ICON_STYLE_CLEAR -> Triple(Color.Black, Color.Black, 0.16f)
         ICON_STYLE_TINTED -> Color(prefs.iconTint).let { Triple(Color(toned(it.argb(), BLACK_INT, 0.62f)), Color(toned(it.argb(), BLACK_INT, 0.84f)), 0.78f) }
@@ -299,8 +299,10 @@ internal fun Context.openCalendar() {
 @Composable
 private fun rememberSecond(): Instant {
     var second by remember { mutableLongStateOf(Instant.now().epochSecond) }
-    LaunchedEffect(Unit) {
+    val seen = rememberSeen()
+    LaunchedEffect(seen) {
         while (true) {
+            seen.awaited()
             second = Instant.now().epochSecond
             delay(1000L - System.currentTimeMillis() % 1000L + 4L)
         }
@@ -357,7 +359,7 @@ private fun BoxScope.Clocks(set: ClockSet, wide: Boolean) {
                 pair.forEach { zone ->
                     val there = now.atZone(ZoneId.of(zone))
                     val tones = hourTones(there.hour)
-                    val shape = ContinuousShape(pt(17f))
+                    val shape = cut(pt(17f))
                     Row(
                         Modifier.weight(1f).fillMaxHeight().clip(shape).background(Brush.verticalGradient(listOf(tones.head.copy(alpha = 0.85f), tones.foot.copy(alpha = 0.85f))))
                             .border(pt(0.7f), Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.45f), Color.White.copy(alpha = 0.06f))), shape).padding(horizontal = pt(12f)),
@@ -516,8 +518,10 @@ private fun BoxScope.NextUp(wide: Boolean, room: Int) {
     val context = LocalContext.current
     // A whole month where there is a month to put dots in.
     val far = if (room > 0) 31L else 7L
-    val events by produceState<List<DayEvent>?>(emptyList(), far, Need.looks) {
+    val seen = rememberSeen()
+    val events by produceState<List<DayEvent>?>(emptyList(), far, Need.looks, seen) {
         while (true) {
+            seen.awaited()
             value = withContext(Dispatchers.IO) { context.planned(far, if (room > 0) 60 else 12) }
             delay(60_000L)
         }
@@ -651,8 +655,10 @@ private fun BoxScope.Batteries(wide: Boolean) {
         audio.registerAudioDeviceCallback(heard, null)
         onDispose { audio.unregisterAudioDeviceCallback(heard) }
     }
-    val earbuds by produceState<Earbuds.Worn?>(null, Need.looks, turns) {
+    val seen = rememberSeen()
+    val earbuds by produceState<Earbuds.Worn?>(null, Need.looks, turns, seen) {
         while (true) {
+            seen.awaited()
             val now = withContext(Dispatchers.IO) { Earbuds.worn(context) }
             value = now
             // They tell their charge a moment after they have connected.
@@ -660,8 +666,9 @@ private fun BoxScope.Batteries(wide: Boolean) {
         }
     }
     val live = LocalLive.current
-    val full by produceState(0L, battery) {
+    val full by produceState(0L, battery, seen) {
         while (battery.charging) {
+            seen.awaited()
             value = context.fullIn()
             delay(60_000L)
         }
@@ -759,7 +766,7 @@ private fun BoxScope.Playing(wide: Boolean, enabled: Boolean, room: Int) {
     val plain = LauncherState.prefs.iconStyle.let { it == ICON_STYLE_CLEAR || it == ICON_STYLE_TINTED }
     if (media?.haze != null && !plain) {
         // The cover's own colours fill the glass.
-        Image(media.haze, null, Modifier.matchParentSize().clip(ContinuousShape(pt(Ios.WIDGET_CORNER))), contentScale = ContentScale.Crop, alpha = 0.86f)
+        Image(media.haze, null, Modifier.matchParentSize().clip(cut(pt(Ios.WIDGET_CORNER))), contentScale = ContentScale.Crop, alpha = 0.86f)
         Skin(Tones(Color.Black, Color.Black, 0.26f))
     } else {
         Skin(if (media == null) Tones(c(0xFFFA4D63), c(0xFF8F1430), 0.78f) else Tones(Color(toned(media.tint, BLACK_INT, 0.5f)), Color(toned(media.tint, BLACK_INT, 0.8f))))
@@ -830,7 +837,7 @@ private fun BoxScope.Playing(wide: Boolean, enabled: Boolean, room: Int) {
 /** The cover, lying on the glass with a shadow and a bright edge. */
 @Composable
 private fun Sleeve(media: Media?, side: Float, corner: Float) {
-    val shape = ContinuousShape(pt(corner))
+    val shape = cut(pt(corner))
     Box(
         Modifier.drawBehind {
             // Android's own shadow would be cut off at the edge of the widget.
@@ -850,8 +857,10 @@ private fun pt2(points: Float, scale: Float) = points * scale
 @Composable
 private fun Progress(media: Media) {
     var now by remember { mutableLongStateOf(android.os.SystemClock.elapsedRealtime()) }
-    LaunchedEffect(media.playing, media.title) {
+    val seen = rememberSeen()
+    LaunchedEffect(media.playing, media.title, seen) {
         while (media.playing) {
+            seen.awaited()
             now = android.os.SystemClock.elapsedRealtime()
             delay(1000L)
         }
@@ -1084,7 +1093,7 @@ private fun Stack(entry: Entry.Widget, enabled: Boolean) {
         val to = kinds.indexOf(pick)
         if (to != now) at.animateTo(at.value.roundToInt() + Math.floorMod(to - now, kinds.size).toFloat(), iosFloat(0.6f, 0.9f))
     }
-    val shape = ContinuousShape(pt(Ios.WIDGET_CORNER))
+    val shape = cut(pt(Ios.WIDGET_CORNER))
     Box(
         Modifier.fillMaxSize().clip(shape).onGloballyPositioned { StackRoom.places[entry.id] = it.boundsInRoot() }.pointerInput(kinds.size) {
             if (kinds.size < 2) return@pointerInput

@@ -213,7 +213,7 @@ internal fun TodayPage(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = pt(Ios.ICON_GAP / 2f)).height(pt(40f)).glass(pt(20f)).clickable(onClick = onSearch).semantics { contentDescription = "Search" }
+                    Modifier.fillMaxWidth().padding(horizontal = pt(Ios.ICON_GAP / 2f - Ios.WIDGET_OUT)).height(pt(40f)).glass(pt(20f)).clickable(onClick = onSearch).semantics { contentDescription = "Search" }
                         .padding(horizontal = pt(13f)),
                     verticalAlignment = Alignment.CenterVertically
                 ) {

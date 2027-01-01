@@ -143,7 +143,7 @@ internal fun SiriTalk(host: SiriFace, top: Dp) {
             ) { Icon(Signs.CloseFullscreen, "Back to the card", Modifier.size(pt(18f)), Color.White) }
         }
         Row(
-            Modifier.fillMaxWidth().padding(start = pt(14f), end = pt(14f), top = pt(6f), bottom = pt(10f)).clip(ContinuousShape(pt(23f)))
+            Modifier.fillMaxWidth().padding(start = pt(14f), end = pt(14f), top = pt(6f), bottom = pt(10f)).clip(cut(pt(23f)))
                 .background(Color(0xFF1D1D1F)).padding(start = pt(17f), end = pt(7f), top = pt(7f), bottom = pt(7f)),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -177,7 +177,7 @@ private fun TurnView(host: SiriFace, turn: Turn, last: Boolean) {
         Box(Modifier.fillMaxWidth().padding(start = pt(60f), end = pt(16f)), contentAlignment = Alignment.CenterEnd) {
             Text(
                 turn.asked, color = Color.White, fontSize = ptText(17f), lineHeight = ptText(22f),
-                modifier = Modifier.widthIn(max = pt(300f)).clip(ContinuousShape(pt(20f))).background(Color(0xFF2B2B2D)).padding(horizontal = pt(15f), vertical = pt(9f))
+                modifier = Modifier.widthIn(max = pt(300f)).clip(cut(pt(20f))).background(Color(0xFF2B2B2D)).padding(horizontal = pt(15f), vertical = pt(9f))
             )
         }
         val reply = turn.reply ?: return@Column

@@ -146,3 +146,26 @@ An app opening lasts only about 26 frames at 120 Hz, so dropped frames show. SKU
 The iPhone feels smooth less because of bounce than because of speed: motion starts fast, ends softly, and the whole Home Screen moves as one sheet. SKUI's earlier slower, springier and staggered values worked against that, so matching the iPhone mostly meant removing effects.
 
 The largest remaining unknowns are on your side of the glass. The two checks above decide how close app opening and closing can get. A direct iOS screen recording at 60 frames per second would halve the timing error and give true colours, and one from iOS 27 would show whether the timing changed.
+
+## Home beside an iPhone (0.29.1)
+
+The owner photographed an iPhone and SKUI side by side on 1 January 2027. Both screens were straightened by their edges and laid over each other. SKUI's own sizes, which are known, came out within half a point, so the iPhone's can be trusted as far. Points are of a screen 402 wide.
+
+| | iPhone | SKUI 0.29.0 | SKUI 0.29.1 |
+|---|---|---|---|
+| First row of icons from the top | 80.8 | 89.6 | 80.6 |
+| From row to row | 99.7 | 99.5 | 99.7 |
+| Names, and the word in the Search button | 11.25 | 12.5 and 12.7 | 11.25 |
+| Dock from the sides / from the bottom | 11.6 / 9.6 | 17 / 15.5 | 11.6 / 9.8 |
+| Height of the Dock | 99.5 | 104 | 99.5 |
+| Icons of the Dock | in line with the columns | 4 points closer together | in line |
+| Search button | 73 by 28.8 | 82.6 by 29.7 | 73 by 28.8 |
+| Light along the edge of the Dock, where the photo behind is equally bright | 1 | 1.7 | 1 |
+| Widgets | 3.7 wider than the icons on both sides, 2 lower at the top | as wide as the icons | as on the iPhone |
+| Small icons in a folder | 13, 15 apart, 10.5 from the edge | 14.7, 17.9 apart, 6.4 from the edge | 13, 15 apart, 10.5 from the edge |
+| Count on an icon | 24.4 high, the whole number | 22.4 high, "99+" at most | 24.4 high, the whole number |
+
+- Behind the Dock, folders and the Search button the photo is hardly softened as long as Liquid Glass stands in its clear half. Before, a second and much softer copy was mixed in.
+- The shadow under names is almost gone, as on the iPhone. Over a very bright photo they are therefore harder to read, there as here.
+- The edges of icons were already as bright as the iPhone's and have stayed.
+- The island and the status bar stand 6 points higher than on the iPhone, because the hole of the camera does.

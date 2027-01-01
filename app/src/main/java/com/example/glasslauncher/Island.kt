@@ -1482,7 +1482,7 @@ private fun DeliveryPanel(notice: Notice, info: LiveInfo, now: Long, locked: Boo
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             notice.icon?.let {
-                Image(it, null, Modifier.size(46.dp).clip(ContinuousShape(46.dp * Ios.ICON_CORNER)))
+                Image(it, null, Modifier.size(46.dp).clip(cut(46.dp * Ios.ICON_CORNER)))
                 Spacer(Modifier.width(12.dp))
             }
             Column(Modifier.weight(1f)) {

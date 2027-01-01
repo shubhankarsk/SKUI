@@ -68,7 +68,7 @@ internal fun AppearanceChoice(colors: Palette, dark: Boolean, onChoose: (Boolean
 @Composable
 private fun SmallPhone(night: Boolean) {
     val photo = LauncherState.wallpaper
-    Box(Modifier.size(70.dp, 148.dp).clip(ContinuousShape(12.dp)).background(if (night) Color(0xFF1B2433) else Color(0xFF9DB8D6)), contentAlignment = Alignment.TopCenter) {
+    Box(Modifier.size(70.dp, 148.dp).clip(cut(12.dp)).background(if (night) Color(0xFF1B2433) else Color(0xFF9DB8D6)), contentAlignment = Alignment.TopCenter) {
         if (photo != null) Image(photo, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         Canvas(Modifier.fillMaxSize()) {
             drawRect(if (night) Color.Black.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.10f))
@@ -177,7 +177,7 @@ internal fun GlassStory(colors: Palette, modifier: Modifier) {
                 Text(text, color = colors.text, fontSize = 16.sp, lineHeight = 21.sp)
                 Spacer(Modifier.height(14.dp))
             }
-            val picture = Modifier.fillMaxWidth().height(172.dp).clip(ContinuousShape(18.dp))
+            val picture = Modifier.fillMaxWidth().height(172.dp).clip(cut(18.dp))
             words("Look Through It", "Scroll this page and watch the two buttons. Glass takes on what lies beneath it, and never quite hides it.", 24)
             Picture(Vista.Dunes, picture)
             words("Over Something Bright", "Over warm, bright colors, clear glass nearly disappears. Move the slider toward Tinted, and the words on it stand out again.")

@@ -1,6 +1,7 @@
 package com.example.glasslauncher
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -13,23 +14,24 @@ private class SignMaker {
     private val made = ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 256f, viewportHeight = 256f)
     private val ink = SolidColor(Color.Black)
 
-    private fun add(path: String, turn: Float, size: Float, stroke: Float, full: Boolean) {
+    private fun add(path: String, turn: Float, size: Float, stroke: Float, full: Boolean, light: Float = 1f, holes: Boolean = false) {
         made.addGroup(rotate = turn, pivotX = 128f, pivotY = 128f, scaleX = size, scaleY = size)
         made.addPath(
-            addPathNodes(path), fill = if (full) ink else null, stroke = if (stroke > 0f) ink else null, strokeLineWidth = stroke,
+            addPathNodes(path), pathFillType = if (holes) PathFillType.EvenOdd else PathFillType.NonZero, fill = if (full) ink else null, fillAlpha = light,
+            stroke = if (stroke > 0f) ink else null, strokeAlpha = light, strokeLineWidth = stroke,
             strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round
         )
         made.clearGroup()
     }
 
-    /** A solid shape. */
-    fun fill(path: String, turn: Float = 0f, size: Float = 1f) = add(path, turn, size, 0f, true)
+    /** A solid shape, as strong as [light], and with [holes] where its lines enclose something twice. */
+    fun fill(path: String, turn: Float = 0f, size: Float = 1f, light: Float = 1f, holes: Boolean = false) = add(path, turn, size, 0f, true, light, holes)
 
     /** An outline, a little stronger than it was drawn, to go with the weight of the words beside it. */
     fun line(path: String, turn: Float = 0f, size: Float = 1f) = add(path, turn, size, 7f, true)
 
     /** The middle of a line, drawn [wide]. */
-    fun drawn(path: String, wide: Float) = add(path, 0f, 1f, wide, false)
+    fun drawn(path: String, wide: Float, light: Float = 1f) = add(path, 0f, 1f, wide, false, light)
 
     fun done(): ImageVector = made.build()
 }
@@ -204,4 +206,106 @@ internal object Signs {
     val Wifi by sign { line("M140,204a12,12,0,1,1-12-12A12,12,0,0,1,140,204ZM237.08,87A172,172,0,0,0,18.92,87,8,8,0,0,0,29.08,99.37a156,156,0,0,1,197.84,0A8,8,0,0,0,237.08,87ZM205,122.77a124,124,0,0,0-153.94,0A8,8,0,0,0,61,135.31a108,108,0,0,1,134.06,0,8,8,0,0,0,11.24-1.3A8,8,0,0,0,205,122.77Zm-32.26,35.76a76.05,76.05,0,0,0-89.42,0,8,8,0,0,0,9.42,12.94,60,60,0,0,1,70.58,0,8,8,0,1,0,9.42-12.94Z") }
     val WifiTethering by sign { line("M240,88.23a54.43,54.43,0,0,1-16,37L189.25,160a54.27,54.27,0,0,1-38.63,16h-.05A54.63,54.63,0,0,1,96,119.84a8,8,0,0,1,16,.45A38.62,38.62,0,0,0,150.58,160h0a38.39,38.39,0,0,0,27.31-11.31l34.75-34.75a38.63,38.63,0,0,0-54.63-54.63l-11,11A8,8,0,0,1,135.7,59l11-11A54.65,54.65,0,0,1,224,48,54.86,54.86,0,0,1,240,88.23ZM109,185.66l-11,11A38.41,38.41,0,0,1,70.6,208h0a38.63,38.63,0,0,1-27.29-65.94L78,107.31A38.63,38.63,0,0,1,144,135.71a8,8,0,0,0,16,.45A54.86,54.86,0,0,0,144,96a54.65,54.65,0,0,0-77.27,0L32,130.75A54.62,54.62,0,0,0,70.56,224h0a54.28,54.28,0,0,0,38.64-16l11-11A8,8,0,0,0,109,185.66Z") }
     val Moped by sign { fill("M216,128a39.3,39.3,0,0,0-6.27.5L175.49,37.19A8,8,0,0,0,168,32H136a8,8,0,0,0,0,16h26.46l32.3,86.13a40.13,40.13,0,0,0-18,25.87H136.54l-25-66.81A8,8,0,0,0,104,88H24a8,8,0,0,0,0,16h8v13.39A56.12,56.12,0,0,0,0,168a8,8,0,0,0,8,8h8.8a40,40,0,0,0,78.4,0h81.6A40,40,0,1,0,216,128ZM56,192a24,24,0,0,1-22.62-16H78.62A24,24,0,0,1,56,192Zm160,0a24,24,0,0,1-15.43-42.36l7.94,21.17a8,8,0,0,0,15-5.62L215.55,144H216a24,24,0,0,1,0,48Z") }
+}
+
+/**
+ * The symbols of Control Center, drawn for it. They are measured against the round glass they lie on, which is the whole square of 256 here, and have the sizes that symbols have
+ * there on iOS 27: about half of it, where a symbol of [Signs] came to little more than a third. What is less important in one is lighter.
+ */
+@Suppress("MaxLineLength")
+internal object PanelSigns {
+    private val turn: SignMaker.() -> Unit = {
+        drawn("M167.1,168.8A58,58,0,1,1,180.3,116.0", 9f, 0.72f)
+        fill("M161,117H203a3.5,3.5,0,0,1,2.9,5.5L185,148.6a3.5,3.5,0,0,1-5.8,0L158.1,122.5A3.5,3.5,0,0,1,161,117Z", light = 0.72f)
+        fill("M104.5,129H143.5A6.5,6.5,0,0,1,150,135.5V159.5A6.5,6.5,0,0,1,143.5,166H104.5A6.5,6.5,0,0,1,98,159.5V135.5A6.5,6.5,0,0,1,104.5,129Z")
+    }
+
+    /** A lock in an arrow that runs round it: shut while the screen is kept from turning, and open else. */
+    val turnLocked by sign { build { turn(); drawn("M109,130V117a15,15,0,0,1,30,0v13", 8.5f) } }
+    val turnOpen by sign { build { turn(); drawn("M109,130V108a14.5,14.5,0,0,1,29,0v7", 8.5f) } }
+    private const val BELL = "M128,73.500c-6.2,0-10.8,3.8-12,9.300C99.5,87.8,90.5,102,90.5,120c0,18.5-4,28.5-12.6,36.500c-4.7,4.4-2.5,10.5,4,10.500H174.100c6.5,0,8.7-6.1,4-10.500C169.5,148.5,165.5,138.5,165.5,120c0-18-9-32.2-25.5-37.200C138.8,77.3,134.2,73.5,128,73.500Z"
+    val bell by sign { build { fill(BELL); fill("M111.5,174.500H144.500c0,7.4-7.2,13.5-16.5,13.500S111.5,181.9,111.5,174.500Z") } }
+    val bellOff by sign { build { fill(BELL, light = 0.5f); drawn("M80,80L176,182", 11f) } }
+    val torch by sign { build {
+        fill("M107,70H149A5,5,0,0,1,154,75V78A5,5,0,0,1,149,83H107A5,5,0,0,1,102,78V75A5,5,0,0,1,107,70Z")
+        fill("M102,89H154v5.500c0,13.5-12.5,17.5-12.5,30.500V177a9,9,0,0,1-9,9H123.500a9,9,0,0,1-9-9V125c0-13-12.5-17-12.5-30.500ZM128,130H128A5,5,0,0,1,133,135V144A5,5,0,0,1,128,149H128A5,5,0,0,1,123,144V135A5,5,0,0,1,128,130Z", holes = true)
+    } }
+    val timer by sign { build {
+        drawn("M128.0,69.0A61,61,0,1,1,82.0,90.0", 9f, 0.72f)
+        drawn("M128,69V88", 9f, 0.72f)
+        fill("M98.2,98.200c1.5-1.5,3.6-1.5,5.3-.4L134,120.800a11,11,0,1,1-15.2,15.200L97.8,103.500C96.7,101.8,96.7,99.7,98.2,98.200Z")
+    } }
+    val calculator by sign { build { fill("M99,60H157A17,17,0,0,1,174,77V179A17,17,0,0,1,157,196H99A17,17,0,0,1,82,179V77A17,17,0,0,1,99,60ZM100,73H156A6,6,0,0,1,162,79V98A6,6,0,0,1,156,104H100A6,6,0,0,1,94,98V79A6,6,0,0,1,100,73ZM94.4,123a8.6,8.6,0,1,0,17.2,0a8.6,8.6,0,1,0,-17.2,0ZM119.4,123a8.6,8.6,0,1,0,17.2,0a8.6,8.6,0,1,0,-17.2,0ZM144.4,123a8.6,8.6,0,1,0,17.2,0a8.6,8.6,0,1,0,-17.2,0ZM94.4,148.5a8.6,8.6,0,1,0,17.2,0a8.6,8.6,0,1,0,-17.2,0ZM119.4,148.5a8.6,8.6,0,1,0,17.2,0a8.6,8.6,0,1,0,-17.2,0ZM144.4,148.5a8.6,8.6,0,1,0,17.2,0a8.6,8.6,0,1,0,-17.2,0ZM94.4,174a8.6,8.6,0,1,0,17.2,0a8.6,8.6,0,1,0,-17.2,0ZM119.4,174a8.6,8.6,0,1,0,17.2,0a8.6,8.6,0,1,0,-17.2,0ZM144.4,174a8.6,8.6,0,1,0,17.2,0a8.6,8.6,0,1,0,-17.2,0Z", holes = true) } }
+    val camera by sign { build { fill("M62,100A15,15,0,0,1,77,85H96.5L102,78.5A9,9,0,0,1,109,75.5H147A9,9,0,0,1,154,78.5L159.5,85H179A15,15,0,0,1,194,100V163A15,15,0,0,1,179,178H77A15,15,0,0,1,62,163ZM99.0,130a29,29,0,1,0,58,0a29,29,0,1,0,-58,0ZM108.5,130a19.5,19.5,0,1,0,39.0,0a19.5,19.5,0,1,0,-39.0,0ZM164.9,105a5.6,5.6,0,1,0,11.2,0a5.6,5.6,0,1,0,-11.2,0Z", holes = true) } }
+    val sun by sign { build { fill("M103.5,128a24.5,24.5,0,1,0,49.0,0a24.5,24.5,0,1,0,-49.0,0Z"); drawn("M168.0,128.0L175.0,128.0M156.3,156.3L161.2,161.2M128.0,168.0L128.0,175.0M99.7,156.3L94.8,161.2M88.0,128.0L81.0,128.0M99.7,99.7L94.8,94.8M128.0,88.0L128.0,81.0M156.3,99.7L161.2,94.8", 9f) } }
+    private const val CONE = "M79,109.500H95.500L119.5,88.500c4.3-3.7,10.5-.8,10.5,4.800v69.400c0,5.6-6.2,8.5-10.5,4.800L95.5,146.500H79a9.5,9.5,0,0,1-9.5-9.500V119A9.5,9.5,0,0,1,79,109.500Z"
+    val silent by sign { build { fill(CONE); drawn("M148,114L176,142M176,114L148,142", 9f) } }
+    val low by sign { build { fill(CONE); drawn("M145.8,111.9A24,24,0,0,1,145.8,144.1", 8.5f, 0.8f) } }
+    val loud by sign { build { fill(CONE); drawn("M145.8,111.9A24,24,0,0,1,145.8,144.1", 8.5f, 0.8f); drawn("M159.7,97.4A44,44,0,0,1,159.7,158.6", 8.5f, 0.62f) } }
+    val windows by sign { build {
+        drawn("M90,156H82a13,13,0,0,1-13-13V93A13,13,0,0,1,82,80H150a13,13,0,0,1,13,13v7", 9f, 0.62f)
+        drawn("M110,105H172A13,13,0,0,1,185,118V160A13,13,0,0,1,172,173H110A13,13,0,0,1,97,160V118A13,13,0,0,1,110,105Z", 9.5f)
+    } }
+    val code by sign { build {
+        drawn("M68,98V82A14,14,0,0,1,82,68H98M158,68H174a14,14,0,0,1,14,14V98M188,158V174a14,14,0,0,1-14,14H158M98,188H82a14,14,0,0,1-14-14V158", 9f, 0.72f)
+        fill("M99,95H119A4,4,0,0,1,123,99V119A4,4,0,0,1,119,123H99A4,4,0,0,1,95,119V99A4,4,0,0,1,99,95ZM103.5,102H114.5A1.5,1.5,0,0,1,116,103.5V114.5A1.5,1.5,0,0,1,114.5,116H103.5A1.5,1.5,0,0,1,102,114.5V103.5A1.5,1.5,0,0,1,103.5,102ZM137,95H157A4,4,0,0,1,161,99V119A4,4,0,0,1,157,123H137A4,4,0,0,1,133,119V99A4,4,0,0,1,137,95ZM141.5,102H152.5A1.5,1.5,0,0,1,154,103.5V114.5A1.5,1.5,0,0,1,152.5,116H141.5A1.5,1.5,0,0,1,140,114.5V103.5A1.5,1.5,0,0,1,141.5,102ZM99,133H119A4,4,0,0,1,123,137V157A4,4,0,0,1,119,161H99A4,4,0,0,1,95,157V137A4,4,0,0,1,99,133ZM103.5,140H114.5A1.5,1.5,0,0,1,116,141.5V152.5A1.5,1.5,0,0,1,114.5,154H103.5A1.5,1.5,0,0,1,102,152.5V141.5A1.5,1.5,0,0,1,103.5,140ZM134,133H139.5A1,1,0,0,1,140.5,134V139.5A1,1,0,0,1,139.5,140.5H134A1,1,0,0,1,133,139.5V134A1,1,0,0,1,134,133ZM154.5,133H160.0A1,1,0,0,1,161.0,134V139.5A1,1,0,0,1,160.0,140.5H154.5A1,1,0,0,1,153.5,139.5V134A1,1,0,0,1,154.5,133ZM144.2,143.2H149.7A1,1,0,0,1,150.7,144.2V149.7A1,1,0,0,1,149.7,150.7H144.2A1,1,0,0,1,143.2,149.7V144.2A1,1,0,0,1,144.2,143.2ZM134,153.5H139.5A1,1,0,0,1,140.5,154.5V160.0A1,1,0,0,1,139.5,161.0H134A1,1,0,0,1,133,160.0V154.5A1,1,0,0,1,134,153.5ZM154.5,153.5H160.0A1,1,0,0,1,161.0,154.5V160.0A1,1,0,0,1,160.0,161.0H154.5A1,1,0,0,1,153.5,160.0V154.5A1,1,0,0,1,154.5,153.5Z", holes = true)
+    } }
+    val record by sign { build { drawn("M70.0,128a58,58,0,1,0,116,0a58,58,0,1,0,-116,0Z", 9.5f); fill("M85.0,128a43,43,0,1,0,86,0a43,43,0,1,0,-86,0Z") } }
+    val battery by sign { build {
+        drawn("M83,96H159A17,17,0,0,1,176,113V143A17,17,0,0,1,159,160H83A17,17,0,0,1,66,143V113A17,17,0,0,1,83,96Z", 9f, 0.72f)
+        fill("M85,106H101A9,9,0,0,1,110,115V141A9,9,0,0,1,101,150H85A9,9,0,0,1,76,141V115A9,9,0,0,1,85,106Z")
+        fill("M183,115.500c6,1.8,9.5,6.6,9.5,12.500s-3.5,10.7-9.5,12.500Z", light = 0.72f)
+    } }
+    val moon by sign { build { fill("M111,76c3.7-1.2,6.7,2.3,5.2,5.800c-3,6.7-4.7,14.2-4.7,22c0,29.5,23.9,53.4,53.4,53.400c5.5,0,10.8-.8,15.8-2.400c3.8-1.1,6.9,2.7,5.1,6.200C176.3,178.2,157.7,189,136.5,189C104.7,189,79,163.3,79,131.500C79,105.6,92.7,83.7,111,76Z") } }
+
+    /** What a phone may rest for, on the glass of Focus. */
+    val bed by sign { build {
+        fill("M76,70H180A18,18,0,0,1,198,88V102A18,18,0,0,1,180,120H76A18,18,0,0,1,58,102V88A18,18,0,0,1,76,70ZM85,92H113A9,9,0,0,1,122,101V111A9,9,0,0,1,113,120H85A9,9,0,0,1,76,111V101A9,9,0,0,1,85,92ZM143,92H171A9,9,0,0,1,180,101V111A9,9,0,0,1,171,120H143A9,9,0,0,1,134,111V101A9,9,0,0,1,143,92Z", holes = true)
+        fill("M56,124H200A14,14,0,0,1,214,138V156A14,14,0,0,1,200,170H56A14,14,0,0,1,42,156V138A14,14,0,0,1,56,124Z"); fill("M55,166H60A5,5,0,0,1,65,171V181A5,5,0,0,1,60,186H55A5,5,0,0,1,50,181V171A5,5,0,0,1,55,166ZM196,166H201A5,5,0,0,1,206,171V181A5,5,0,0,1,201,186H196A5,5,0,0,1,191,181V171A5,5,0,0,1,196,166Z")
+    } }
+    val badge by sign { build { fill("M96,54H160A20,20,0,0,1,180,74V182A20,20,0,0,1,160,202H96A20,20,0,0,1,76,182V74A20,20,0,0,1,96,54ZM115.5,70H140.5A5.5,5.5,0,0,1,146,75.5V75.5A5.5,5.5,0,0,1,140.5,81H115.5A5.5,5.5,0,0,1,110,75.5V75.5A5.5,5.5,0,0,1,115.5,70ZM112.0,118a16,16,0,1,0,32,0a16,16,0,1,0,-32,0ZM98,172c0-17,13-28,30-28s30,11,30,28Z", holes = true) } }
+
+    /** Rings about a dot, open below, for what is sent to others nearby. */
+    val nearby by sign { build { fill("M118.5,130a9.5,9.5,0,1,0,19.0,0a9.5,9.5,0,1,0,-19.0,0Z"); drawn("M112.9,144.6A21.0,21.0,0,1,1,143.1,144.6M106.9,158.0A35.0,35.0,0,1,1,149.1,158.0M101.3,171.1A49.0,49.0,0,1,1,154.7,171.1", 7.5f) } }
+
+    /** On its way to the right, with its wings swept back. */
+    val plane by sign { fill("M184,128C184,122.300,174,119.800,164,119.800L146.500,119.800L119,81.800Q117,79,113.600,79L107.300,79Q103.600,79,104.700,82.500L116,119.800L92.500,121L82.300,108.800Q80.800,107,78.500,107L75,107Q71.600,107,72.500,110.200L77.300,128L72.500,145.800Q71.600,149,75,149L78.500,149Q80.800,149,82.300,147.200L92.500,135L116,136.200L104.700,173.500Q103.600,177,107.300,177L113.600,177Q117,177,119,174.200L146.500,136.200L164,136.200C174,136.200,184,133.700,184,128Z") }
+
+    /** A fan of three. */
+    val wifi by sign { fill("M109.8,144.6A30,30,0,0,1,146.2,144.6Q148.5,146.6,146.4,148.8L130.0,166.3Q128,168.5,126.0,166.3L109.6,148.8Q107.5,146.6,109.8,144.6ZM92.1,126.8A55.0,55.0,0,0,1,163.9,126.8Q165.5,128.3,164.0,129.9L157.5,136.9Q156.0,138.5,154.3,137.1A41.0,41.0,0,0,0,101.7,137.1Q100.0,138.5,98.5,136.9L92.0,129.9Q90.5,128.3,92.1,126.8ZM75.8,107.2A80.5,80.5,0,0,1,180.2,107.2Q181.9,108.7,180.4,110.3L173.6,117.8Q172.2,119.5,170.5,118.0A66.0,66.0,0,0,0,85.5,118.0Q83.8,119.5,82.4,117.8L75.6,110.3Q74.1,108.7,75.8,107.2Z") }
+
+    /** Rings of sound over a triangle, for where it comes out. */
+    val output by sign { build { drawn("M112.7,129.5A18.0,18.0,0,1,1,143.3,129.5M102.7,141.2A33.0,33.0,0,1,1,153.3,141.2M93.5,153.3A48.0,48.0,0,1,1,162.5,153.3", 8f); fill("M123.6,138.6a5.8,5.8,0,0,1,8.8,0L159.5,171.5a4.9,4.9,0,0,1-3.8,8H100.3a4.9,4.9,0,0,1-3.8-8Z") } }
+
+    // The marks of the three pages, as large as their square.
+    val notes by sign { build {
+        fill("M88,62.500a11,11,0,0,1,8.6-10.700l96-20A11,11,0,0,1,206,42.500V166a11,11,0,0,1-.3,2.400C204,186.5,188.5,200,170,200c-19,0-33-12.5-33-29s14-30,33-30a42,42,0,0,1,14,2.400V93.500L110,109V190c0,17-15,31-34,31s-33-12.5-33-29s14-30,33-30a42,42,0,0,1,12,1.800Z")
+    } }
+    val tower by sign { build {
+        fill("M111.0,104a17,17,0,1,0,34,0a17,17,0,1,0,-34,0Z"); drawn("M128,112V216", 15f)
+        drawn("M160.0,70.9A46,46,0,0,1,160.0,137.1M96.0,137.1A46,46,0,0,1,96.0,70.9", 15f); drawn("M186.4,43.6A84,84,0,0,1,186.4,164.4M69.6,164.4A84,84,0,0,1,69.6,43.6", 15f)
+    } }
+
+    /** The one for the control called [id], or null where a symbol of [Signs] does. */
+    fun of(id: String, on: Boolean): ImageVector? = when (id) {
+        "rotation" -> if (on) turnLocked else turnOpen
+        "ringer" -> if (on) bellOff else bell
+        "torch" -> torch
+        "timer" -> timer
+        "calculator" -> calculator
+        "camera" -> camera
+        "record" -> record
+        "saver" -> battery
+        "focus" -> moon
+        "qr" -> code
+        "smartview" -> windows
+        "airplane" -> plane
+        "wifi" -> wifi
+        "quickshare" -> nearby
+        "output" -> output
+        else -> null
+    }
+
+    /** The loudspeaker with as many waves as [level] is loud. */
+    fun sound(level: Float): ImageVector = if (level <= 0.001f) silent else if (level < 0.5f) low else loud
 }

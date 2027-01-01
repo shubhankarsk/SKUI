@@ -309,7 +309,7 @@ private class Gathered(val entry: Entry.App, val from: Offset) {
 }
 
 /** Keeps content composed and measured, ready to appear without a hitch, but only shows it on demand. */
-private fun Modifier.placedWhen(shown: () -> Boolean): Modifier = layout { measurable, constraints ->
+internal fun Modifier.placedWhen(shown: () -> Boolean): Modifier = layout { measurable, constraints ->
     val placeable = measurable.measure(constraints)
     layout(placeable.width, placeable.height) { if (shown()) placeable.place(0, 0) }
 }
@@ -610,6 +610,12 @@ fun IosExactLauncherScreen(
     val covered = { maxOf(folderLift.up.value, haze.value, controls.progress.value).coerceIn(0f, 1f) }
     // The softened copy takes over early, while the difference is too small to see.
     val veil = { (covered() * 4f).coerceIn(0f, 1f) }
+    // Behind the full blur, and behind Notification Center once it is down, nothing of Home can be seen. Its picture is kept up to date for the blur, but is not painted.
+    val unseen by remember {
+        derivedStateOf {
+            LauncherState.wallpaper != null && (veil() >= 1f || (notices.progress.value >= 1f && controls.progress.value <= 0f))
+        }
+    }
     // Behind an app it also draws back a little.
     val sunk = { recede.value.coerceIn(0f, 1f) }
     val tipFits by remember {
@@ -1395,7 +1401,7 @@ fun IosExactLauncherScreen(
                 }
                 .drawWithContent {
                     homeLayer.record { this@drawWithContent.drawContent() }
-                    drawLayer(homeLayer)
+                    if (!unseen) drawLayer(homeLayer)
                 }
         ) {
             // With no photo chosen in SKUI Settings, the window shows the phone's own wallpaper.
@@ -1649,7 +1655,7 @@ fun IosExactLauncherScreen(
                         }
                     }
                     if (prefs.showDockGlass) {
-                        Box(dockModifier.glass(pt(Ios.DOCK_CORNER))) { dockIcons() }
+                        Box(dockModifier.glass(pt(Ios.DOCK_CORNER), airy = true)) { dockIcons() }
                     } else {
                         Box(dockModifier) { dockIcons() }
                     }
@@ -1864,10 +1870,21 @@ fun IosExactLauncherScreen(
         )
 
         // Both pull-down panels are built shortly after start and kept ready, so the first pull does not stutter.
-        var panelsReady by remember { mutableStateOf(false) }
+        var controlsReady by remember { mutableStateOf(false) }
+        var noticesReady by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {
-            delay(1500L)
-            panelsReady = true
+            suspend fun calm(wait: Long) {
+                do {
+                    snapshotFlow { pagerState.isScrollInProgress || Voyage.home != null || Voyage.out != null || island.value || siri.shown }.first { !it }
+                    delay(wait)
+                } while (pagerState.isScrollInProgress || Voyage.home != null || Voyage.out != null)
+            }
+            delay(1200L)
+            // One at a time, and not while anything moves: each of them takes longer than a picture on the screen lasts.
+            calm(300L)
+            controlsReady = true
+            calm(700L)
+            noticesReady = true
         }
         CompositionLocalProvider(LocalGlassSource provides homeLayer) {
         FolderStage(
@@ -2004,9 +2021,9 @@ fun IosExactLauncherScreen(
                 alpha = controls.progress.value.coerceIn(0f, 1f)
             }.background(Color.Black.copy(alpha = if (LauncherState.backdrop == null) 0.5f else Ios.panelDim))
         )
-        if (panelsReady || controls.showing) {
+        if (controlsReady || controls.showing) {
             CompositionLocalProvider(
-                LocalGlassPresence provides { controls.progress.value }, LocalGlassModule provides true, LocalMist provides mist
+                LocalGlassPresence provides { controls.progress.value }, LocalGlassModule provides true, LocalMist provides mist, LocalInUse provides remember { { controls.showing } }
             ) {
                 Box(
                     Modifier
@@ -2040,7 +2057,7 @@ fun IosExactLauncherScreen(
         }
 
         // Notification Center comes down as a pane of glass, and Home stays as it is under it.
-        if (panelsReady || notices.showing) {
+        if (noticesReady || notices.showing) CompositionLocalProvider(LocalInUse provides remember { { notices.showing } }) {
             NoticeCurtain(
                 { notices.progress.value }, notices.showing, noticeList, topInset,
                 onOpen = { notice ->
@@ -2165,20 +2182,20 @@ internal fun AppFog(picture: ImageBitmap, mist: Mist, covered: () -> Float, veil
 private fun Soften(what: Any, mist: Mist, covered: () -> Float, veil: () -> Float, draw: DrawScope.() -> Unit) {
     val needed by remember { derivedStateOf { covered() > 0.002f } }
     if (!needed) return
-    DisposableEffect(what) { onDispose { mist.layer = null } }
+    DisposableEffect(what) { onDispose { mist.clear() } }
     Box(
         Modifier.fillMaxSize().drawWithCache {
             val small = IntSize(ceil(size.width / 4f).toInt().coerceAtLeast(1), ceil(size.height / 4f).toInt().coerceAtLeast(1))
             val copy = obtainGraphicsLayer().apply { record(size = small) { draw() } }
-            mist.layer = copy
+            val soft = mist.take(this, copy, small)
             // At a quarter of the size this is four times as much, enough to melt icons into colour.
             val most = 18.dp.toPx()
             onDrawBehind {
                 // In quarter steps, so that the slow end of a spring reuses the last result.
                 val radius = maxOf(1f, (most * GlassMix.soften() * covered() * 4f).roundToInt() / 4f)
                 copy.renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
-                copy.alpha = veil()
-                scale(4f, 4f, Offset.Zero) { drawLayer(copy) }
+                soft.alpha = veil()
+                scale(4f, 4f, Offset.Zero) { drawLayer(soft) }
             }
         }
     )
@@ -2253,7 +2270,7 @@ internal fun AppArt(app: InstalledApp, size: Dp, modifier: Modifier = Modifier, 
     if (!locked && progress == null) return PlainArt(app, size, modifier, style)
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         PlainArt(app, size, Modifier, style)
-        Box(Modifier.fillMaxSize().clip(ContinuousShape(size * Ios.ICON_CORNER)).background(Color.Black.copy(alpha = 0.48f)))
+        Box(Modifier.fillMaxSize().clip(cut(size * Ios.ICON_CORNER)).background(Color.Black.copy(alpha = 0.48f)))
         if (locked) Icon(Signs.Lock, "Waits for your fingerprint", Modifier.size(size * 0.44f), Color.White) else {
             val now by animateFloatAsState(progress ?: 0f, tween(400), label = "download")
             Canvas(Modifier.size(size * 0.56f).semantics { contentDescription = "Installing, ${((progress ?: 0f) * 100).roundToInt()} percent" }) {
@@ -2275,7 +2292,7 @@ private fun PlainArt(app: InstalledApp, size: Dp, modifier: Modifier = Modifier,
     if (style == ICON_STYLE_CLEAR && glyph != null) {
         // Tiny icons inside folders sit on glass already, so they only need a faint tile.
         val tile = if (size < 32.dp) {
-            modifier.size(size).clip(ContinuousShape(size * Ios.ICON_CORNER)).background(Color.White.copy(alpha = 0.16f))
+            modifier.size(size).clip(cut(size * Ios.ICON_CORNER)).background(Color.White.copy(alpha = 0.16f))
         } else {
             modifier.size(size).glass(size * Ios.ICON_CORNER)
         }
@@ -2291,7 +2308,7 @@ private fun PlainArt(app: InstalledApp, size: Dp, modifier: Modifier = Modifier,
     }
     if (style == ICON_STYLE_TINTED && glyph != null) {
         // As on iOS: a dark tile, with the symbol on it in the chosen colour.
-        Box(modifier.size(size).clip(ContinuousShape(size * Ios.ICON_CORNER)).background(nightTile)) {
+        Box(modifier.size(size).clip(cut(size * Ios.ICON_CORNER)).background(nightTile)) {
             Image(glyph, null, Modifier.fillMaxSize(), filterQuality = FilterQuality.Medium, colorFilter = remember(tint) { iconFilter(ICON_STYLE_TINTED, tint) })
         }
         return
@@ -2329,11 +2346,11 @@ private fun EntryArt(entry: Entry, appsByKey: Map<String, InstalledApp>) {
     when (entry) {
         is Entry.App -> appsByKey[entry.key]?.let { AppArt(it, size) }
         is Entry.Widget, is Entry.Break, is Entry.Gap -> Unit
-        is Entry.Folder -> Box(Modifier.size(size).glass(size * Ios.ICON_CORNER)) {
-            val small = size * 0.23f
-            Column(Modifier.padding(size * 0.1f), verticalArrangement = Arrangement.spacedBy(size * 0.05f)) {
+        is Entry.Folder -> Box(Modifier.size(size).glass(size * Ios.ICON_CORNER, airy = true)) {
+            val small = size * 0.202f
+            Column(Modifier.padding(size * 0.164f), verticalArrangement = Arrangement.spacedBy(size * 0.033f)) {
                 entry.keys.take(9).chunked(3).forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(size * 0.05f)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(size * 0.033f)) {
                         row.forEach { key -> appsByKey[key]?.let { AppArt(it, small) } }
                     }
                 }
@@ -2455,11 +2472,11 @@ private fun Badge(entry: Entry, modifier: Modifier) {
     val total = keys.map { ownerOf(it) }.distinct().sumOf { counts[it] ?: 0 }
     if (total == 0) return
     Box(
-        modifier.offset(x = 8.dp, y = (-8).dp).height(23.dp).widthIn(min = 23.dp)
-            .background(Color(0xFFFF3B30), CircleShape).padding(horizontal = 6.dp),
+        modifier.offset(x = pt(9.8f), y = -pt(9.8f)).height(pt(24.4f)).widthIn(min = pt(24.4f))
+            .background(Color(0xFFFF383C), CircleShape).padding(horizontal = pt(4.9f)),
         contentAlignment = Alignment.Center
     ) {
-        Text(if (total > 99) "99+" else "$total", color = Color.White, fontSize = 14.sp, lineHeight = 16.sp)
+        Text("$total", color = Color.White, fontSize = ptText(15f), lineHeight = ptText(17f), letterSpacing = (-0.4).sp, maxLines = 1)
     }
 }
 
@@ -2474,7 +2491,7 @@ private fun IconLabel(label: String, fresh: Boolean = false) {
         color = Color.White,
         fontSize = ptText(Ios.LABEL),
         fontWeight = FontWeight.Medium,
-        style = TextStyle(fontFamily = Inter, shadow = Shadow(Color.Black.copy(alpha = 0.55f), Offset(0f, 1f), 6f)),
+        style = TextStyle(fontFamily = Inter, shadow = Shadow(Color.Black.copy(alpha = 0.2f), Offset.Zero, 7f)),
         maxLines = 1,
         textAlign = TextAlign.Center,
         overflow = TextOverflow.Ellipsis
@@ -2692,10 +2709,11 @@ internal fun WidgetSeat(
     val slide = remember(entry.id) { reflow.slide(entry.id) }
     val picture = rememberGraphicsLayer()
     val label = LauncherState.prefs.showAppLabels
-    val shape = ContinuousShape(pt(Ios.WIDGET_CORNER))
-    // Ends where the icons above and below it end.
-    val side = pt(Ios.ICON_GAP / 2f)
-    val foot = if (label) 34.dp else 14.dp
+    val shape = cut(pt(Ios.WIDGET_CORNER))
+    // A little wider than the icons above and below it, and a hair lower at the top.
+    val side = pt(Ios.ICON_GAP / 2f - Ios.WIDGET_OUT)
+    val head = 7.dp + pt(2.1f)
+    val foot = (if (label) 34.dp else 14.dp) + pt(2.1f)
     val innerWidth = width - side * 2
     val innerHeight = height - foot
     val across = width / entry.w
@@ -2744,7 +2762,7 @@ internal fun WidgetSeat(
                     rotationZ = sway?.value ?: 0f
                     alpha = if (hidden) 0f else 1f
                 }
-                .padding(horizontal = side, vertical = 7.dp)
+                .padding(start = side, end = side, top = head, bottom = 7.dp)
         ) {
             Box(
                 Modifier.layout { measurable, _ ->
@@ -2771,18 +2789,18 @@ internal fun WidgetSeat(
                 if (editing) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } })
             }
             if (label) {
-                Spacer(Modifier.height(5.dp))
+                Spacer(Modifier.height(6.dp))
                 IconLabel(entry.label)
             }
         }
         MinusCorner(
-            editing && !hidden, "Remove widget", Modifier.padding(start = side, top = 7.dp).offset(x = pt(2f), y = pt(2f)), onRemove
+            editing && !hidden, "Remove widget", Modifier.padding(start = side, top = head).offset(x = pt(2f), y = pt(2f)), onRemove
         )
         val sizes = remember(entry.widgetId, entry.key, Widgets.changes) { sizesOf(context, entry) }
         if (editing && !hidden && sizes.size > 1) {
             SizeGrip(
                 entry.w to entry.h, sizes, face, held, ::faceOf,
-                Modifier.offset { IntOffset((side + face.value.x.dp - 35.dp).roundToPx(), (7.dp + face.value.y.dp - 35.dp).roundToPx()) }, onSize
+                Modifier.offset { IntOffset((side + face.value.x.dp - 35.dp).roundToPx(), (head + face.value.y.dp - 35.dp).roundToPx()) }, onSize
             )
         }
     }
@@ -2872,7 +2890,7 @@ private fun PageIndicator(
                 ) { SiriOrb(21.dp) }
             }
         }
-        GlassCard(15) {
+        Box(Modifier.glass(pt(Ios.SEARCH_HEIGHT / 2f), airy = true)) {
             Row(
                 modifier = Modifier
                     .pointerInput(Unit) {
@@ -2900,7 +2918,7 @@ private fun PageIndicator(
                     .clickable(onClick = onSearch)
                     .semantics { contentDescription = "Search apps" }
                     .height(pt(Ios.SEARCH_HEIGHT))
-                    .padding(horizontal = 10.dp),
+                    .padding(horizontal = pt(10.8f)),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 AnimatedContent(
@@ -2926,9 +2944,9 @@ private fun PageIndicator(
                         )
                     }
                 } else {
-                    Icon(Signs.Search, null, Modifier.size(15.dp), Color.White)
-                    Spacer(Modifier.width(3.dp))
-                    Text("Search", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Icon(Signs.Search, null, Modifier.size(pt(11.6f)), Color.White)
+                    Spacer(Modifier.width(pt(3f)))
+                    Text("Search", color = Color.White, fontSize = ptText(Ios.LABEL), fontWeight = FontWeight.Medium)
                 } } }
             }
         }
@@ -3195,7 +3213,7 @@ private fun HiddenCard(onOpen: () -> Unit) {
                 Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(inset)) {
                     repeat(2) {
                         Box(Modifier.weight(1f).fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Box(Modifier.size(big).clip(ContinuousShape(big * Ios.ICON_CORNER)).background(Color.White.copy(alpha = 0.13f)))
+                            Box(Modifier.size(big).clip(cut(big * Ios.ICON_CORNER)).background(Color.White.copy(alpha = 0.13f)))
                         }
                     }
                 }

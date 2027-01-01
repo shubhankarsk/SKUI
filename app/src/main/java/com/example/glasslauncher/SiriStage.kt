@@ -460,8 +460,8 @@ private fun Heard(host: SiriFace, motion: DropMotion, unit: Float) {
         ) {
             val said = host.words.isNotEmpty()
             Box(
-                Modifier.widthIn(max = pt(330f)).clip(ContinuousShape(pt(21f))).background(Color.Black.copy(alpha = 0.62f))
-                    .rim(ContinuousShape(pt(21f))).padding(horizontal = pt(16f), vertical = pt(10f))
+                Modifier.widthIn(max = pt(330f)).clip(cut(pt(21f))).background(Color.Black.copy(alpha = 0.62f))
+                    .rim(cut(pt(21f))).padding(horizontal = pt(16f), vertical = pt(10f))
             ) {
                 Text(
                     if (said || host.phase != SiriPhase.Listening) kept else "Try “$kept”",
@@ -494,7 +494,7 @@ private fun CardBody(host: SiriFace) {
             // Only what does not fit scrolls, so that a pull on anything else reaches the card itself.
             val scroll = rememberScrollState()
             Box(
-                Modifier.fillMaxWidth().padding(horizontal = pt(10f)).heightIn(max = minOf(pt(470f), screen * 0.55f)).clip(ContinuousShape(pt(26f)))
+                Modifier.fillMaxWidth().padding(horizontal = pt(10f)).heightIn(max = minOf(pt(470f), screen * 0.55f)).clip(cut(pt(26f)))
                     .verticalScroll(scroll, enabled = scroll.maxValue in 1 until Int.MAX_VALUE)
             ) { CardView(host, card) }
         }

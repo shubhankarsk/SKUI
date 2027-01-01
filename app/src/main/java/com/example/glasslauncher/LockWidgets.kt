@@ -106,8 +106,10 @@ internal fun rememberLockFacts(designs: List<LockDesign>): LockFacts {
     val events by produceState<List<DayEvent>?>(emptyList(), "event" in kinds, minute, named, Need.looks) {
         if ("event" in kinds) value = withContext(Dispatchers.IO) { context.planned() }?.map { if (named) it else it.unnamed() }
     }
-    val buds by produceState(-1, "buds" in kinds || "battery" in kinds, Need.looks) {
+    val seen = rememberSeen()
+    val buds by produceState(-1, "buds" in kinds || "battery" in kinds, Need.looks, seen) {
         while ("buds" in kinds || "battery" in kinds) {
+            seen.awaited()
             value = withContext(Dispatchers.IO) { context.budsBattery() }
             delay(30_000L)
         }

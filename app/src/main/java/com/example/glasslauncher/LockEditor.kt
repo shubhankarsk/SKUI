@@ -78,6 +78,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -458,7 +459,17 @@ internal fun Choice(options: List<String>, chosen: Int, onChoose: (Int) -> Unit)
     }
 }
 
-/** The clock's font, its weight, its figures, glass or solid, and its color. */
+/** What a slider goes between, and where it stands, above it. */
+@Composable
+private fun Ends(least: String, now: String, most: String) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = pt(4f)), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Text(least, color = Color.White.copy(alpha = 0.6f), fontSize = ptText(13f), maxLines = 1)
+        Text(now, color = Color.White, fontSize = ptText(13f), fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(most, color = Color.White.copy(alpha = 0.6f), fontSize = ptText(13f), maxLines = 1)
+    }
+}
+
+/** The clock's font, its weight, its figures, how much of it is glass, and its color. */
 @Composable
 private fun ClockSheet(design: LockDesign, own: List<Int>, onChange: (LockDesign) -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
@@ -516,7 +527,8 @@ private fun ClockSheet(design: LockDesign, own: List<Int>, onChange: (LockDesign
                 IosSlider(design.weight, "Thickness") { onChange(design.copy(weight = it)) }
             }
             Spacer(Modifier.height(pt(10f)))
-            Choice(listOf("Glass", "Solid"), if (design.solid) 1 else 0) { set(design.copy(solid = it == 1)) }
+            Ends("Solid", if (design.glass < 0.015f) "No Glass" else "Glass ${(design.glass * 100).roundToInt()}%", "Clear")
+            IosSlider(design.glass, "Glass of the clock, from solid to clear", marks = listOf(CLOCK_GLASS)) { onChange(design.copy(glass = it)) }
             Spacer(Modifier.height(pt(16f)))
         }
         Swatches(listOf(LockDesign.WHITE) + own + clockColors, design.color) { onChange(design.copy(color = it)) }

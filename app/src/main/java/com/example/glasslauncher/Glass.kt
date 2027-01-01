@@ -22,24 +22,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.CacheDrawScope
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
-import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.CompositingStrategy
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -217,6 +216,37 @@ val LocalGlassModule = staticCompositionLocalOf { false }
  */
 class Mist {
     var layer by mutableStateOf<GraphicsLayer?>(null)
+    /** The same as the modules show it, see [moduleMatrix]. One picture for all of them. */
+    var lit by mutableStateOf<GraphicsLayer?>(null)
+        private set
+    private var mix: List<Float>? = null
+
+    /** Takes [sharp], which is softened as it is drawn. Android works a blur out anew for everyone who draws it, so here it is drawn once, and everybody else gets that picture. */
+    fun take(scope: CacheDrawScope, sharp: GraphicsLayer, size: IntSize): GraphicsLayer = with(scope) {
+        val soft = obtainGraphicsLayer().apply {
+            compositingStrategy = CompositingStrategy.Offscreen
+            record(size = size) { drawLayer(sharp) }
+        }
+        layer = soft
+        mix = null
+        lit = obtainGraphicsLayer().apply { record(size = size) { drawLayer(soft) } }
+        soft
+    }
+
+    /** The picture for a module, in the colours of this panel. */
+    fun shown(dim: Float, through: Float, light: Float): GraphicsLayer? = lit?.also {
+        val wanted = listOf(dim, through, light)
+        if (wanted != mix) {
+            mix = wanted
+            it.colorFilter = ColorFilter.colorMatrix(ColorMatrix(moduleMatrix(dim, through, light)))
+        }
+    }
+
+    fun clear() {
+        layer = null
+        lit = null
+    }
+
     /** The picture behind it is whole, also where Home has no photo of its own. */
     var whole = false
 
@@ -228,8 +258,13 @@ class Mist {
 
 val LocalMist = staticCompositionLocalOf<Mist?> { null }
 
-/** How much a panel darkens what is behind it, where that is not Home. */
-val LocalPanelDim = staticCompositionLocalOf<Float?> { null }
+/**
+ * What a panel over another app lies on: whether there is a picture of it at all, and how much the panel darkens it, or null for as much as Home. Both are only asked for as it is
+ * drawn. The picture often comes when the panel is on its way already, and then not one of its pieces has to be built anew.
+ */
+internal class PanelGround(val bare: () -> Boolean, val dim: () -> Float?)
+
+internal val LocalPanelGround = staticCompositionLocalOf<PanelGround?> { null }
 
 /**
  * What an iPhone's modules do to the screen behind them, taken from a hundred pairs of points just inside and just
@@ -326,7 +361,7 @@ val lensProblem: String? by lazy {
  * behind them. Glass in the page throws no shadow, as on an iPhone, and what floats above it, as a menu does, throws one as if it stood [cast] above. [lucid] glass has no tint and hardly any blur. Touching it lights it from the fingertip and makes it swell and stretch like gel.
  */
 @Composable
-fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false, haze: Dp = 8.dp, frost: Boolean = false, cast: Dp = 0.dp): Modifier {
+fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false, haze: Dp = 8.dp, frost: Boolean = false, cast: Dp = 0.dp, airy: Boolean = false): Modifier {
     val prefs = LauncherState.prefs
     val onFrost = LocalGlassOnFrost.current
     val other = LocalGlassPhoto.current
@@ -341,14 +376,13 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false, haze
     val shaded = other?.dim ?: dimmed(onFrost)
     val live = LocalGlassSource.current
     val presence = LocalGlassPresence.current
-    val shape = ContinuousShape(radius)
+    val shape = cut(radius)
     val module = LocalGlassModule.current
     val plain = LocalGlassPlain.current
     val mist = LocalMist.current
-    val dim = if (module) LocalPanelDim.current ?: Ios.panelDim else 0f
+    val ground = LocalPanelGround.current
     val through = GlassMix.through()
     val lift = GlassMix.lift()
-    val material = remember(dim, through, lift) { Paint().apply { colorFilter = ColorFilter.colorMatrix(ColorMatrix(moduleMatrix(dim, through, lift))) } }
     var origin by remember { mutableStateOf(Offset.Zero) }
     var root by remember { mutableStateOf(IntSize.Zero) }
     // Falls back to plain glass if the phone is too old for shaders or rejects this one.
@@ -370,7 +404,9 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false, haze
     }
 
     // Its edges come with the glass itself.
-    val edges = { GlassMix.rim() * if (module) 1f else presence().coerceIn(0f, 1f) }
+    // On Home the line of light is fainter than on what comes over it, as a photo of both phones side by side shows.
+    val calm = if (other == null && live == null && !onFrost && !module) GlassMix.CALM else 1f
+    val edges = { GlassMix.rim() * if (module) 1f else calm * presence().coerceIn(0f, 1f) }
     val scope = rememberCoroutineScope()
     val press = remember { Animatable(0f) }
     val stretch = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
@@ -419,18 +455,15 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false, haze
         .clip(shape)
         .drawBehind {
             if (module) {
-                val behindPanel = if (plain || (LauncherState.wallpaper == null && mist?.whole != true)) null else mist?.layer
+                val bare = plain || ground?.bare?.invoke() == true
+                val behindPanel = if (bare || (LauncherState.wallpaper == null && mist?.whole != true)) null else mist?.shown(ground?.dim?.invoke() ?: Ios.panelDim, through, lift)
                 if (behindPanel != null && root.width > 0) {
-                    drawIntoCanvas { canvas ->
-                        canvas.saveLayer(Rect(0f, 0f, size.width, size.height), material)
-                        translate(-origin.x, -origin.y) {
-                            scale(Mist.SMALLER, Mist.SMALLER, Offset.Zero) { drawLayer(behindPanel) }
-                        }
-                        canvas.restore()
+                    translate(-origin.x, -origin.y) {
+                        scale(Mist.SMALLER, Mist.SMALLER, Offset.Zero) { drawLayer(behindPanel) }
                     }
                 } else {
                     // Over other apps the panel dims the screen evenly itself, whatever the wallpaper.
-                    drawRect(if (plain) Color.White.copy(alpha = GlassMix.film(0.2f)) else Ios.module)
+                    drawRect(if (bare) Color.White.copy(alpha = GlassMix.film(0.2f)) else Ios.module)
                 }
                 drawRect(Color.White.copy(alpha = 0.16f * press.value.coerceIn(0f, 1f)))
                 return@drawBehind
@@ -459,7 +492,7 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false, haze
                 radius = corner, rim = rim,
                 bend = rim * 1.55f * prefs.refraction * arrived, pixel = 1.dp.toPx(), tint = tint,
                 light = GlassLight.direction, touch = touch, glow = press.value.coerceIn(0f, 1f), dim = if (live != null) 0f else shaded,
-                share = GlassMix.share(), lift = if (lucid) 0f else GlassMix.body(onFrost) * arrived, edgeLight = if (lucid) 0.4f else GlassMix.rim() * arrived
+                share = if (airy) GlassMix.airy() else GlassMix.share(), lift = if (lucid) 0f else GlassMix.body(onFrost) * arrived, edgeLight = if (lucid) 0.4f else GlassMix.rim() * calm * arrived
             )
             if (live != null && behind != null) {
                 // Blur and lens as one effect draw nothing at all on a Galaxy, although each of them works by itself: Home was seen through the glass, sharp and

@@ -212,10 +212,13 @@ internal fun ShelfKeeper(shelf: Shelf, list: LazyListState, keys: List<Any>, vie
         }
     }
     // It opens with the small clock, and the lock screen with the whole one.
+    // Notification Center goes there as it is closed already, or is built, so that with the next pull everything is in its place from the first moment on.
     LaunchedEffect(active, two) {
-        if (!active) return@LaunchedEffect
+        if (!active && rests) return@LaunchedEffect
         if (two) {
-            withTimeoutOrNull(500L) { snapshotFlow { shelf.measured }.first { it } }
+            // The head is measured first, and it is not there while the list stands further down.
+            if (!shelf.measured && list.firstVisibleItemIndex > 0) list.scrollToItem(0)
+            withTimeoutOrNull(if (active) 500L else 4000L) { snapshotFlow { shelf.measured }.first { it } }
             if (shelf.extra > 0 && !rests) list.scrollToItem(0, shelf.extra)
         }
         shelf.ready = true

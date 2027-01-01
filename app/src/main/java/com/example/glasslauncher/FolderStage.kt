@@ -180,7 +180,7 @@ internal fun FolderStage(
                         alpha = (if (icon == null) t else t / MEETS).coerceIn(0f, 1f)
                         // Its corners are those of the icon at first, however small it is drawn.
                         val round = home.width * Ios.ICON_CORNER / scaleX.coerceAtLeast(0.02f)
-                        shape = ContinuousShape((round * (1f - t.coerceIn(0f, 1f)) + 38.dp.toPx() * t.coerceIn(0f, 1f)).toDp())
+                        shape = cut((round * (1f - t.coerceIn(0f, 1f)) + 38.dp.toPx() * t.coerceIn(0f, 1f)).toDp())
                         clip = t < 0.999f
                     }.glass(38.dp, gel = false, haze = 24.dp, frost = true)
                 ) {

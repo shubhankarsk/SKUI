@@ -12,7 +12,7 @@ What iOS 27 lets its owner change about the lock screen, and how SKUI does the s
 | Photos, Photo Shuffle, Emoji, Weather, Color | Same. Shuffle turns on tap, on lock, hourly or daily |
 | Astronomy, Collections, live photos, spatial scenes | Not there |
 | Swipe for looks, pinch to crop | Natural, Black & White, Duotone, Color Wash; pinching with two fingers |
-| Clock: fonts, weight, figures, Glass or Solid, color, strength, size, compact | Eight fonts, figures of 0 to 9, Arabic and Devanagari, all the rest. The small clock has fonts, weight and figures too |
+| Clock: fonts, weight, figures, Glass or Solid, color, strength, size, compact | Eight fonts, figures of 0 to 9, Arabic and Devanagari, all the rest. Instead of Glass or Solid there is a slider from one to the other. The small clock has fonts, weight and figures too |
 | Clock grows with its corner | Same, for the first font only, as on iOS |
 | Subject in front of the clock | Same. Not with widgets under the clock, and not where it would hide the time |
 | A widget beside the day, a row of four under the clock or at the bottom | Same places, with SKUI's own widgets: battery, earbuds, calendar, alarm, two cities, weather, rain, sun, UV, humidity. Widgets of other apps do not work there |
@@ -91,3 +91,9 @@ the owner's picture of the Empire State Building.
 ## Depth with widgets (0.29)
 
 An iPhone ends the depth effect as soon as widgets stand under the clock, and until 0.28.1 SKUI did the same. Its owner wants both. What the photo shows now stands in front of the clock with widgets as well. The widgets themselves are drawn over it, so they can always be read.
+
+## The glass clock (0.29.1)
+
+On Android 13 and later a shader draws the digits (`ClockGlass.kt`). The photo bends towards their rims, the rims catch the light from where the phone is tilted to, and inside there is the photo, soft or sharp. **Font & Color** has a slider for it: at the left end the digits are one plain colour with no glass at all, in the middle they are frosted, and at the right end perfectly clear. A lock screen that was set to Solid stays solid. Over very bright photos the glass is a little darker, or the time could not be read.
+
+Over another app Notification Center shows the lock screen's photo, as on an iPhone, where it is the lock screen that comes down.
