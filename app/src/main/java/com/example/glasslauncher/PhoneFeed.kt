@@ -239,7 +239,7 @@ object PhoneFeed {
     fun clear(group: List<Notice>) = group.filter { it.clearable }.forEach { clear(it) }
 
     fun open(context: Context, notice: Notice) {
-        notice.open?.let { send(context, it) }
+        notice.open?.let { there -> Banks.clear(context, notice.packageName, notice.appName) { send(context, there) } }
         if (notice.closesOnOpen && notice.clearable) clear(notice)
     }
 
@@ -496,15 +496,16 @@ class SkuiNotificationService : NotificationListenerService() {
             owner = ownerName(sbn.packageName, user),
             lasting = sbn.isOngoing,
             // A paused timer may be one that can be swiped away, but it is still a timer.
-            live = liveInfo(note, sbn.packageName)?.takeIf {
-                sbn.isOngoing || (it.kind == LiveKind.Timer && (it.base > 0L || (it.frozen ?: 0L) > 0L))
+            live = liveInfo(note, sbn, name)?.takeIf {
+                sbn.isOngoing || it.kind == LiveKind.Delivery || (it.kind == LiveKind.Timer && (it.base > 0L || (it.frozen ?: 0L) > 0L))
             }
         )
     }
 
     /** Reads the clock, progress and call buttons an app put in its notification, or null if it has none. */
     @Suppress("DEPRECATION")
-    private fun liveInfo(note: Notification, packageName: String): LiveInfo? {
+    private fun liveInfo(note: Notification, sbn: StatusBarNotification, name: String): LiveInfo? {
+        val packageName = sbn.packageName
         val extras = note.extras
         // Timers first: Samsung's say nothing about themselves in Android's own fields.
         readClock(this, note, packageName)?.let { face ->
@@ -525,6 +526,17 @@ class SkuiNotificationService : NotificationListenerService() {
         }
         val most = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
         val known = most > 0 && !extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false)
+        // An order or a ride, which says so in words only.
+        val carrier = Deliveries.carries(packageName, name)
+        if ((carrier || sbn.isOngoing) && packageName !in clockApps && note.category !in setOf(Notification.CATEGORY_CALL, Notification.CATEGORY_ALARM, Notification.CATEGORY_TRANSPORT, Notification.CATEGORY_MESSAGE)) {
+            val words = if (carrier) Deliveries.wordsOf(this, note) else "$title. " + extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+            Deliveries.read(words, sbn.postTime, System.currentTimeMillis(), carrier, sbn.isOngoing)?.let { errand ->
+                return LiveInfo(
+                    LiveKind.Delivery, errand.due, true, if (known) extras.getInt(Notification.EXTRA_PROGRESS, 0) / most.toFloat() else null, null, null, stage = errand.stage,
+                    until = sbn.postTime + Deliveries.LASTS, ride = Deliveries.rideOf(packageName, name, words)
+                )
+            }
+        }
         val kind = when {
             note.category == Notification.CATEGORY_CALL -> LiveKind.Call
             note.category == Notification.CATEGORY_NAVIGATION -> LiveKind.Route
@@ -558,7 +570,7 @@ class SkuiNotificationService : NotificationListenerService() {
                 // The very picture the Home Screen uses, when the app has one there.
                 val known = LauncherState.everyApp.firstOrNull { ownerOf(it.key) == ownerName(name, user) }?.icon
                 packageManager.getApplicationLabel(info).toString() to (known ?: run {
-                    val icon = packageManager.getApplicationIcon(info).toIcon(LauncherState.prefs.uniformIcons)
+                    val icon = iconsOf(name, null, LauncherState.prefs.uniformIcons, ICON_STYLE_DEFAULT) { packageManager.getApplicationIcon(info) }.day
                     (if (user == null) icon else icon.withWorkBadge()).asImageBitmap()
                 })
             }.getOrElse { name.substringAfterLast('.') to null }

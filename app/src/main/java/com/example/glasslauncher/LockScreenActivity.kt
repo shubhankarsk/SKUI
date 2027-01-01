@@ -12,6 +12,7 @@ import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.Settings
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -32,6 +33,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -42,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -93,6 +96,10 @@ object LockScreen {
     }
 
     internal var visible = false
+
+    /** It is lit and at rest, and how much its photo is darkened then. The cover over Samsung's bar has to look the same. */
+    internal var still by mutableStateOf(false)
+    internal var shade by mutableFloatStateOf(0f)
     internal const val LATE = "late"
 
     fun open(context: Context) = context.open(
@@ -163,9 +170,10 @@ class LockScreenActivity : ComponentActivity() {
             window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
         }
         enableEdgeToEdge()
+        window.swift()
         known = !guard.isDeviceLocked
         registerReceiver(unlocked, IntentFilter(Intent.ACTION_USER_PRESENT))
-        setContent {
+        setContent { Lettered {
             // Back must never open the phone.
             BackHandler { }
             LockFace(
@@ -183,7 +191,7 @@ class LockScreenActivity : ComponentActivity() {
                     open(Intent(if (secure) MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA_SECURE else MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
                 }
             )
-        }
+        } }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -204,11 +212,14 @@ class LockScreenActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         window.decorView.removeCallbacks(watch)
-        Front.set(this, false)
+        sight.paused(leaves = isFinishing || freed)
     }
+
+    private val sight = InSight(this)
 
     override fun onStop() {
         super.onStop()
+        sight.gone()
         LockScreen.visible = false
     }
 
@@ -217,13 +228,61 @@ class LockScreenActivity : ComponentActivity() {
         // A fingerprint may have opened the phone while a late start was on its way.
         if (intent?.getStringExtra(LockScreen.LATE) != null && !guard.isKeyguardLocked && !freed && !asked) return leave()
         LockScreen.visible = true
-        Front.set(this, true)
+        sight.resumed()
         window.decorView.removeCallbacks(watch)
         watch.run()
+        hideBar()
+    }
+
+    /**
+     * Samsung's own bar must not lie over this one. Asking once is not enough: a screen that is started while the phone is dark has no say over the bar yet, and
+     * the phone brings it back with whatever takes the focus. So it is asked again each time this window gets that, and whenever the bar is there after all.
+     */
+    private fun hideBar() {
         val bars = WindowCompat.getInsetsController(window, window.decorView)
         bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         bars.isAppearanceLightStatusBars = false
         bars.hide(WindowInsetsCompat.Type.statusBars())
+    }
+
+    private var topAt = -1f
+    private var pushedAt = -10_000L
+
+    /** A swipe that begins at the very top makes the phone slide its own bar over this screen for some seconds, dark behind and with a clock of its own. */
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                topAt = if (event.y < 60f * resources.displayMetrics.density) event.y else -1f
+                // Before it comes, SKUI's own is laid over the place, looking just like what is there.
+                if (topAt >= 0f) EdgeService.running?.coverTop()
+            }
+            MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (topAt >= 0f) {
+                val pulled = event.y - topAt > 6f * resources.displayMetrics.density
+                if (pulled || event.actionMasked == MotionEvent.ACTION_CANCEL) pushAway()
+                if (event.actionMasked != MotionEvent.ACTION_MOVE) topAt = -1f
+            }
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
+    /** Asking for the bar and at once taking it back sends the one away that has slid in. */
+    private fun pushAway() {
+        val now = SystemClock.uptimeMillis()
+        if (now - pushedAt < 500L) return
+        pushedAt = now
+        val bars = WindowCompat.getInsetsController(window, window.decorView)
+        window.decorView.postDelayed({
+            bars.show(WindowInsetsCompat.Type.statusBars())
+            window.decorView.postDelayed({ hideBar() }, 60L)
+        }, 90L)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) return
+        hideBar()
+        // Right after the screen lights up the phone may still be busy with its own lock screen.
+        for (wait in longArrayOf(120L, 450L, 1100L)) window.decorView.postDelayed({ if (window.decorView.hasWindowFocus()) hideBar() }, wait)
     }
 
     override fun onDestroy() {
@@ -512,6 +571,18 @@ internal fun LockFace(
             }
     ) {
         CoverSheet({ lift.value }, { look.value }, bare) { DUSK * dusk.value }
+        LaunchedEffect(Unit) {
+            snapshotFlow { lift.value < 0.002f && look.value > 0.98f && light() > 0.98f && !leaving }.collect { LockScreen.still = it }
+        }
+        LaunchedEffect(Unit) {
+            snapshotFlow {
+                val own = LockDesigns.look
+                val base = if (own != null && !LockDesigns.sameOnHome) 0f else LauncherState.prefs.wallpaperDim.coerceIn(0f, 0.9f)
+                val words = (0.5f * (own?.light ?: LauncherState.light) - 0.08f).coerceIn(0f, 0.4f)
+                1f - (1f - base) * (1f - words) * (1f - DUSK * dusk.value)
+            }.collect { LockScreen.shade = it }
+        }
+        DisposableEffect(Unit) { onDispose { LockScreen.still = false } }
         Box(Modifier.fillMaxSize().drawBehind { if (light() < 1f) drawRect(Color.Black.copy(alpha = 1f - light())) })
         Box(
             Modifier.fillMaxSize().graphicsLayer {
@@ -552,7 +623,7 @@ internal fun LockFace(
         }
         if (LauncherState.prefs.showIsland) {
             DynamicIsland(
-                Modifier.align(Alignment.TopCenter).padding(top = ((topInset - 34.dp) / 2).coerceAtLeast(2.dp))
+                Modifier.align(Alignment.TopCenter).padding(top = rememberIslandTop())
                     .graphicsLayer { alpha = (light() * 2.2f).coerceIn(0f, 1f) },
                 locked = true, padlock = padlock, shrug = puzzled
             )

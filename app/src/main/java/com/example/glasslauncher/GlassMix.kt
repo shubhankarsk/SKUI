@@ -1,6 +1,7 @@
 package com.example.glasslauncher
 
 import androidx.compose.ui.graphics.Color
+import kotlin.math.exp
 
 /**
  * What the sliders of Liquid Glass mean for each kind of glass. Everything in SKUI that is made of it asks here, the Dock as well as the cards of the App
@@ -13,6 +14,12 @@ internal object GlassMix {
 
     private val prefs get() = LauncherState.prefs
 
+    /** Where the slider has a dot under it: a little clear, in the middle, and nearly solid. */
+    val marks = listOf(0.06f, 0.5f, 0.94f)
+
+    /** What Settings calls the glass one has chosen. */
+    fun name(): String = density().let { if (it < 0.06f) "More Clear" else if (it < 0.5f) "Clear" else if (it < 0.94f) "Tinted" else "More Tinted" }
+
     /** 0 is clear and 1 tinted. */
     fun density(tint: Float = prefs.glassTint): Float = (tint / FULL).coerceIn(0f, 1f)
 
@@ -22,28 +29,29 @@ internal object GlassMix {
     /** How much softer or sharper than at first the glass shows what is behind it. */
     fun soften(frost: Int = prefs.glassBlur): Float = if (frost <= 2) 0.4f + 0.3f * frost else 1f + 0.15f * (frost - 2)
 
-    /** Over the soft background of the App Library: a light body of its own, which gives way to the tint. */
-    fun onFrost(): Color {
-        val body = 0.165f * (1f - 0.7f * density())
-        val tint = prefs.glassTint.coerceIn(0f, 0.8f) * 0.85f
-        val all = 1f - (1f - body) * (1f - tint)
-        if (all <= 0f) return Color.Transparent
-        val own = body * (1f - tint)
-        val from = base
-        return Color((own + from.red * tint) / all, (own + from.green * tint) / all, (own + from.blue * tint) / all, all)
-    }
+    /** How much of the wallpaper out of focus is mixed into glass that shows it sharp. Without frost there is none. */
+    fun share(frost: Int = prefs.glassBlur): Float = 1f - exp(-0.25f * frost.coerceAtLeast(0))
+
+    /**
+     * How much light the body of glass adds to what is behind it. An iPhone's adds 18 to 22 of 255 in the App Library, and 15 in the Dock, whatever is behind it:
+     * a film of white would do much to dark places and nothing to bright ones. It gives way to the tint.
+     */
+    fun body(onFrost: Boolean): Float = (if (onFrost) 0.078f else 0.055f) * (1f - 0.8f * density())
+
+    /** Over the soft background of the App Library the tint is a little weaker. */
+    fun onFrost(): Color = base.copy(alpha = prefs.glassTint.coerceIn(0f, 0.8f) * 0.85f)
 
     /** Glass over live icons is a little denser, so that words on it can be read. */
-    fun live(): Color = base.copy(alpha = (prefs.glassTint + 0.2f).coerceAtMost(0.8f))
+    fun live(): Color = base.copy(alpha = (prefs.glassTint * 1.5f + 0.1f).coerceAtMost(0.8f))
 
     /** The dark under white words in Search, in menus and in sheets, where [usual] is what it is at the first settings. */
-    fun under(usual: Float): Float = (usual + (density() - 0.12f) * if (density() < 0.12f) 1.1f else 0.34f).coerceIn(0f, 0.95f)
+    fun under(usual: Float): Float = (if (density() < 0.12f) usual * (0.3f + 0.7f * density() / 0.12f) else usual + (density() - 0.12f) * 0.42f).coerceIn(0f, 0.95f)
 
     /** How much of what is behind Control Center comes through its modules. */
     fun through(): Float = if (prefs.darkGlassTint) 1.036f - 0.3f * density() else 1.018f - 0.15f * density()
 
     /** And how much light they add, as a share of white. */
-    fun lift(): Float = if (prefs.darkGlassTint) 0.206f - 0.134f * density() else 0.182f + 0.07f * density()
+    fun lift(): Float = if (prefs.darkGlassTint) 0.206f - 0.134f * density() else 0.182f + 0.17f * density()
 
     /** The film where there is nothing to look through to, from what it [usual]ly is. */
     fun film(usual: Float): Float = (usual * lift() / 0.19f).coerceIn(0f, 1f)

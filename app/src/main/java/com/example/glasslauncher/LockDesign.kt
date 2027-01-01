@@ -20,7 +20,10 @@ enum class Scene(val title: String, val styles: List<String>) {
     Shuffle("Photo Shuffle", listOf("Natural", "Black & White", "Duotone", "Color Wash")),
     Tint("Color", listOf("Vibrant", "Deep", "Vapor", "Solid")),
     Emoji("Emoji", listOf("Small Grid", "Medium Grid", "Large Grid", "Rings", "Spiral")),
-    Weather("Weather", listOf("Live"));
+    Weather("Weather", listOf("Live")),
+
+    /** SKUI's own picture, see [OwnWallpaper]. */
+    Own("SKUI", OwnWallpaper.looks);
 
     val hasPhoto: Boolean get() = this == Home || this == Photo || this == Shuffle
 }
@@ -76,12 +79,33 @@ data class LockDesign(
     val home: HomeSide = HomeSide.Pair,
     val homeHue: Int = 0xFF1F3A5F.toInt(),
     val homePhoto: String = "",
+    /** Home shows another part of the photo than the lock screen does, or of its own photo: how large it is there, and what lies in the middle. */
+    val homeCrop: Boolean = false,
+    val homeZoom: Float = 1f,
+    val homeX: Float = 0.5f,
+    val homeY: Float = 0.5f,
+    /** How far out of focus it is there, from 0 to 1, where [HomeSide.Blur] is chosen. */
+    val homeSoft: Float = 0.55f,
     /** The font of the clock on one line with the day, or -1 for that of the day. */
     val tinyFont: Int = -1
 ) {
     /** Everything that its picture depends on, but not what stands on it. */
-    fun picture(shown: Int, sky: String): String =
-        "$scene|${if (scene == Scene.Shuffle) photos.getOrNull(shown) else photos.firstOrNull()}|$emoji|$hue|$style|$zoom|$panX|$panY" + if (scene == Scene.Weather) sky else ""
+    fun picture(shown: Int, sky: String, hour: Int = 0): String =
+        "$scene|${if (scene == Scene.Shuffle) photos.getOrNull(shown) else photos.firstOrNull()}|$emoji|$hue|$style|$zoom|$panX|$panY" +
+            if (scene == Scene.Weather) sky else if (follows) "|$hour" else ""
+
+    /** Its picture changes with the hour. */
+    val follows: Boolean get() = scene == Scene.Own && style == OwnWallpaper.DYNAMIC
+
+    /** The photo that is seen behind the icons, as its owner may have cut it for Home. */
+    val homeName: String? get() = if (home == HomeSide.Photo) homePhoto.ifEmpty { null } else if (scene.hasPhoto && (home == HomeSide.Pair || home == HomeSide.Blur)) photos.firstOrNull() else null
+
+    /** This design with Home's cut in place of its own. */
+    fun cutForHome(): LockDesign = when {
+        home == HomeSide.Photo -> copy(scene = Scene.Photo, photos = listOf(homePhoto), style = 0, zoom = homeZoom, panX = homeX, panY = homeY)
+        homeCrop && scene.hasPhoto -> copy(zoom = homeZoom, panX = homeX, panY = homeY)
+        else -> this
+    }
 
     val canStretch: Boolean get() = font == 0 && figures == Figures.Western && !tiny
 
@@ -89,7 +113,7 @@ data class LockDesign(
         "id" to id, "scene" to scene.name, "photos" to photos.joinToString("|"), "every" to every, "emoji" to emoji, "hue" to hue, "style" to style, "zoom" to zoom, "panX" to panX, "panY" to panY,
         "depth" to depth, "font" to font, "weight" to weight, "figures" to figures.name, "color" to color, "strength" to strength, "solid" to solid, "stretch" to stretch,
         "tiny" to tiny, "tinyFont" to tinyFont, "line" to line, "widgets" to widgets.joinToString("|"), "low" to low, "left" to left, "right" to right, "focus" to focus, "home" to home.name,
-        "homeHue" to homeHue, "homePhoto" to homePhoto
+        "homeHue" to homeHue, "homePhoto" to homePhoto, "homeCrop" to homeCrop, "homeZoom" to homeZoom, "homeX" to homeX, "homeY" to homeY, "homeSoft" to homeSoft
     ).joinToString("&") { (name, value) -> name + "=" + URLEncoder.encode(value.toString(), "UTF-8") }
 
     companion object {
@@ -114,7 +138,8 @@ data class LockDesign(
                 figures = Figures.entries.firstOrNull { it.name == parts["figures"] } ?: d.figures, color = whole("color", WHITE), strength = share("strength", 1f),
                 solid = yes("solid", false), stretch = share("stretch", d.stretch), tiny = yes("tiny", false), tinyFont = whole("tinyFont", -1).coerceIn(-1, CLOCK_FONTS - 1), line = parts["line"].orEmpty(),
                 widgets = fitting(list("widgets")), low = yes("low", false), left = parts["left"] ?: d.left, right = parts["right"] ?: d.right, focus = yes("focus", false),
-                home = HomeSide.entries.firstOrNull { it.name == parts["home"] } ?: d.home, homeHue = whole("homeHue", d.homeHue), homePhoto = parts["homePhoto"].orEmpty()
+                home = HomeSide.entries.firstOrNull { it.name == parts["home"] } ?: d.home, homeHue = whole("homeHue", d.homeHue), homePhoto = parts["homePhoto"].orEmpty(),
+                homeCrop = yes("homeCrop", false), homeZoom = share("homeZoom", 1f, 1f, 5f), homeX = share("homeX", 0.5f), homeY = share("homeY", 0.5f), homeSoft = share("homeSoft", d.homeSoft)
             )
         }
     }
@@ -220,7 +245,7 @@ fun restyle(pixels: IntArray, style: Int, hue: Int) {
     }
 }
 
-private fun smooth(from: Float, to: Float, x: Float): Float {
+internal fun smooth(from: Float, to: Float, x: Float): Float {
     val t = ((x - from) / (to - from)).coerceIn(0f, 1f)
     return t * t * (3f - 2f * t)
 }

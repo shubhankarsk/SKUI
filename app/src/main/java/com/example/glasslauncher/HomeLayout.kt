@@ -373,6 +373,19 @@ data class HomeLayout(
         return if (next == home) this else copy(home = next)
     }
 
+    /**
+     * The weather and a clock at the head of the first page, as a new iPhone has them. Those that are there already move up, and everything else follows in its
+     * order. Cells left empty on that page are used up first, so that as little as possible has to leave it.
+     */
+    fun widgetsOnTop(city: String): HomeLayout {
+        fun own(kind: OwnWidget) = home.firstOrNull { it is Entry.Widget && it.key == kind.key } as Entry.Widget?
+        val weather = (own(OwnWidget.Weather) ?: OwnWidget.Weather.entry(4 to 2, city)).copy(w = 4, h = 2)
+        val clock = (own(OwnWidget.Clock) ?: OwnWidget.Clock.entry(2 to 2)).copy(w = 2, h = 2)
+        val first = home.indexOfFirst { it is Entry.Break }.let { if (it < 0) home.size else it }
+        val rest = home.filterIndexed { at, entry -> entry.id != weather.id && entry.id != clock.id && !(entry is Entry.Gap && at < first) }
+        return copy(home = listOf(weather, clock) + rest)
+    }
+
     /** The pages as they lie, for the page editor. */
     fun pages(): List<List<Spot>> = boardsOf(home).mapIndexed { page, board ->
         board.entries().map { (entry, at) -> Spot(entry, page, at % GRID_COLUMNS, at / GRID_COLUMNS) }

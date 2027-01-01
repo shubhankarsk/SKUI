@@ -39,35 +39,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BatteryAlert
-import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.Call
-import androidx.compose.material.icons.rounded.CallEnd
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.Earbuds
-import androidx.compose.material.icons.rounded.Flag
-import androidx.compose.material.icons.rounded.FlashlightOn
-import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.Navigation
-import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.NotificationsOff
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material.icons.rounded.VolumeOff
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -89,6 +69,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -147,13 +128,13 @@ private val RouteBlue = Color(0xFF64D2FF)
 private const val TIMER_LINGERS = 60000L
 
 /** How high the island is at rest, and how wide. */
-internal val ISLAND_REST = 34.dp
-private val ISLAND_REST_WIDE = 116.dp
+internal val ISLAND_REST = 36.dp
+internal val ISLAND_REST_WIDE = 116.dp
 
 /** The island with nothing in it, for SKUI's own full-screen pages that have no use for a working one. */
 @Composable
 internal fun RestingIsland(modifier: Modifier = Modifier) =
-    Box(modifier.padding(top = ((rememberTopInset() - ISLAND_REST) / 2).coerceAtLeast(2.dp)).size(ISLAND_REST_WIDE, ISLAND_REST).background(Color.Black, CircleShape))
+    Box(modifier.padding(top = rememberIslandTop()).size(ISLAND_REST_WIDE, ISLAND_REST).background(Color.Black, CircleShape))
 
 /** What the island leaves of the top of the screen. */
 object IslandRoom {
@@ -177,7 +158,7 @@ object IslandRoom {
 }
 
 /** Digits of one width, so a running time does not shiver. */
-private val evenDigits = TextStyle(fontFeatureSettings = "tnum")
+private val evenDigits = TextStyle(fontFamily = Inter, fontFeatureSettings = "tnum")
 
 /**
  * Springs that follow an iPhone's island frame by frame: as it takes in an activity, lets go of one, and folds an
@@ -217,11 +198,17 @@ class LiveInfo(
     val frozen: Long? = null,
     val stopwatch: Boolean = false,
     /** Sound rather than the screen is being recorded. */
-    val voice: Boolean = false
+    val voice: Boolean = false,
+    /** How far an order or a ride is, as its app says. For these [base] is when it should be there. */
+    val stage: Leg? = null,
+    /** When this is too old to be shown, or 0. */
+    val until: Long = 0L,
+    /** What brings it, or what one is driven in. */
+    val ride: Ride? = null
 ) {
     /** Whether a countdown reached zero long enough ago to be forgotten. */
     fun over(now: Long): Boolean =
-        kind == LiveKind.Timer && countsDown && frozen == null && base > 0L && now >= base + TIMER_LINGERS
+        kind == LiveKind.Timer && countsDown && frozen == null && base > 0L && now >= base + TIMER_LINGERS || until in 1L..now
 
     fun clockAt(now: Long): String? = when {
         frozen != null -> clock(frozen)
@@ -230,8 +217,10 @@ class LiveInfo(
     }
 }
 
-/** In the order the island prefers them. */
-enum class LiveKind { SetTimer, Siri, Call, Timer, Route, Music, Progress, Torch, Record }
+/**
+ * What can be live in the island, and its [rank] there: the lower one goes first. What Settings has switched off is kept by their order, so a new one comes last.
+ */
+enum class LiveKind(val rank: Int) { SetTimer(0), Siri(1), Call(2), Timer(3), Route(4), Music(6), Progress(7), Torch(8), Record(9), Delivery(5) }
 
 /** Something in the island: a notification, the music, or the flashlight. */
 private class Live(val kind: LiveKind, val id: String, val notice: Notice? = null, val media: Media? = null)
@@ -270,7 +259,7 @@ internal object TimerSpan {
  * bubble, as on an iPhone.
  */
 fun <T> islandPair(all: List<Pair<LiveKind, T>>, id: (T) -> String, dismissed: Set<String>, front: String?): Pair<T?, T?> {
-    val left = all.filter { id(it.second) !in dismissed }.sortedBy { it.first.ordinal }
+    val left = all.filter { id(it.second) !in dismissed }.sortedBy { it.first.rank }
     val chosen = left.firstOrNull { id(it.second) == front }
     val urgent = left.firstOrNull()?.takeIf { it.first <= LiveKind.Call }
     val pair = listOfNotNull(urgent, chosen).plus(left).distinctBy { id(it.second) }.take(2)
@@ -291,7 +280,7 @@ private fun rememberPulse(battery: Battery): Pulse? {
     LaunchedEffect(battery.charging, battery.known) {
         if (!battery.known) return@LaunchedEffect
         if (wasCharging == false && battery.charging && tells(1)) {
-            pulse = Pulse(Icons.Rounded.Bolt, Green, "Charging", "${battery.level}%")
+            pulse = Pulse(Signs.Bolt, Green, "Charging", "${battery.level}%")
         }
         wasCharging = battery.charging
     }
@@ -314,7 +303,7 @@ private fun rememberPulse(battery: Battery): Pulse? {
     LaunchedEffect(battery.level, battery.known) {
         if (!battery.known) return@LaunchedEffect
         val crossed = listOf(20, 10, 5).any { wasLevel > it && battery.level <= it }
-        if (crossed && !battery.charging && tells(1)) pulse = Pulse(Icons.Rounded.BatteryAlert, Red, "Battery", "${battery.level}%")
+        if (crossed && !battery.charging && tells(1)) pulse = Pulse(Signs.BatteryAlert, Red, "Battery", "${battery.level}%")
         wasLevel = battery.level
     }
     DisposableEffect(Unit) {
@@ -324,9 +313,9 @@ private fun rememberPulse(battery: Battery): Pulse? {
                 // Android repeats the last value at once to every new listener.
                 if (System.currentTimeMillis() - since < 1500L || !tells(8)) return
                 pulse = when (audio.ringerMode) {
-                    AudioManager.RINGER_MODE_NORMAL -> Pulse(Icons.Rounded.NotificationsActive, Color.White, "Ring", "On")
-                    AudioManager.RINGER_MODE_VIBRATE -> Pulse(Icons.Rounded.NotificationsOff, Orange, "Vibrate", "On")
-                    else -> Pulse(Icons.Rounded.NotificationsOff, Red, "Silent", "On")
+                    AudioManager.RINGER_MODE_NORMAL -> Pulse(Signs.NotificationsActive, Color.White, "Ring", "On")
+                    AudioManager.RINGER_MODE_VIBRATE -> Pulse(Signs.NotificationsOff, Orange, "Vibrate", "On")
+                    else -> Pulse(Signs.NotificationsOff, Red, "Silent", "On")
                 }
             }
         }
@@ -337,7 +326,7 @@ private fun rememberPulse(battery: Battery): Pulse? {
                 val on = manager.currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL
                 if (on == quiet) return
                 quiet = on
-                if (tells(4)) pulse = Pulse(Icons.Rounded.DarkMode, Color(0xFF8E8CFF), "Focus", if (on) "On" else "Off")
+                if (tells(4)) pulse = Pulse(Signs.DarkMode, Color(0xFF8E8CFF), "Focus", if (on) "On" else "Off")
             }
         }
         context.registerReceiver(focus, IntentFilter(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED))
@@ -351,7 +340,7 @@ private fun rememberPulse(battery: Battery): Pulse? {
                 val device = added.firstOrNull { it.isSink && it.type in wearable } ?: return
                 val name = device.productName.toString().ifBlank { "Headphones" }
                 val bluetooth = device.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || device.type == AudioDeviceInfo.TYPE_BLE_HEADSET
-                val icon = if (bluetooth) Icons.Rounded.Earbuds else Icons.Rounded.Headphones
+                val icon = if (bluetooth) Signs.Earbuds else Signs.Headphones
                 // Earbuds have a card of their own at the foot of the screen, and nothing else is to move meanwhile.
                 if (!tells(2) || (bluetooth && BudsCard.takes(context, name))) return
                 heard = name
@@ -390,7 +379,7 @@ private fun rememberSecond(info: LiveInfo?): Long {
     LaunchedEffect(running, base, down) {
         now = System.currentTimeMillis()
         while (running) {
-            delay(untilNextSecond(System.currentTimeMillis(), base, down))
+            delay(if (info?.kind == LiveKind.Delivery) 15_000L else untilNextSecond(System.currentTimeMillis(), base, down))
             withFrameNanos { }
             now = System.currentTimeMillis()
         }
@@ -444,6 +433,8 @@ fun DynamicIsland(
     /** Each time this counts up, the island widens for a moment: the phone has not recognised its owner. */
     shrug: Int = 0,
     quiet: Boolean = false,
+    /** What it lies on is nearly black. As on an iPhone, a thin line then keeps its shape apart from that, while there is something in it. */
+    dusk: Boolean = false,
     onActive: (Int) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -499,8 +490,11 @@ fun DynamicIsland(
         // Neither the dial nor a lamp that is off has a small form, so they go as soon as the island folds.
         if (setting && expanded) add(LiveKind.SetTimer to Live(LiveKind.SetTimer, "set timer"))
         if (siri) add(LiveKind.Siri to Live(LiveKind.Siri, "siri"))
+        // Each thing that happens to an order may be a notification of its own. Only the last word on it counts.
+        val latest = PhoneFeed.notices.filter { it.live?.kind == LiveKind.Delivery }.groupBy { it.owner }.mapValues { (_, all) -> all.maxBy { it.time }.key }
         PhoneFeed.notices.forEach { notice ->
-            notice.live?.takeUnless { it.over(checked) }?.let { add(it.kind to Live(it.kind, notice.key, notice = notice)) }
+            val live = notice.live?.takeUnless { it.over(checked) } ?: return@forEach
+            if (live.kind != LiveKind.Delivery || latest[notice.owner] == notice.key) add(live.kind to Live(live.kind, notice.key, notice = notice))
         }
         if (media != null && (media.playing || musicLingers)) {
             add(LiveKind.Music to Live(LiveKind.Music, MUSIC, media = media))
@@ -548,7 +542,7 @@ fun DynamicIsland(
     // On Home a touch goes to its own island, also while the one above still stands in for it.
     if (!overApps) LaunchedEffect(expanded) { if (expanded) IslandRoom.standsIn = false }
     LaunchedEffect(expanded, first?.kind) { lampOpen = expanded && first?.kind == LiveKind.Torch }
-    // Only SKUI's own screens can keep Samsung's volume panel away, so only there does the island show it.
+    // Over other apps it has a window of its own, which is there without the island and on a phone on its side as well: see VolumeOver.
     val volume = !overApps && VolumeKeys.showing
     val put = if (quiet) 0 else IslandOrder.away.size
     val count = if (second != null && pulse == null) 2 else if (first != null || pulse != null || volume) 1 else if (put > 0) 4 else 0
@@ -721,8 +715,9 @@ fun DynamicIsland(
                     )
                 },
             glow = first?.kind == LiveKind.Siri && pulse == null,
-            // The flashlight has the whole of its panel black, to stand out against. Over an app nothing softens the words behind a clear edge.
-            glassy = first?.kind != LiveKind.Torch && !overApps
+            // The flashlight has the whole of its panel black, to stand out against.
+            glassy = first?.kind != LiveKind.Torch, bare = overApps,
+            line = if (!dusk || shown == null && pulse == null) null else first?.media?.tint?.let { androidx.compose.ui.graphics.lerp(Color.White, Color(it), 0.45f) } ?: Color.White
         ) {
             AnimatedContent(
                 state, contentAlignment = Alignment.TopCenter, label = "island",
@@ -777,7 +772,7 @@ fun DynamicIsland(
                                 last?.let { DeviceRow(it) }
                             }
                             // A padlock beside the camera for as long as the phone is locked.
-                            name == LOCK -> Box(Modifier.width(pt(158f)).height(34.dp).padding(start = pt(11f)), contentAlignment = Alignment.CenterStart) {
+                            name == LOCK -> Box(Modifier.width(pt(158f)).height(ISLAND_REST).padding(start = pt(11f)), contentAlignment = Alignment.CenterStart) {
                                 PadlockSign(padlock == Padlock.Closed)
                             }
                             live == null -> Spacer(Modifier.width(ISLAND_REST_WIDE).height(ISLAND_REST))
@@ -856,7 +851,7 @@ private fun Bubble(live: Live?, onOpen: (Live) -> Unit, onHold: (Live) -> Unit) 
             .padding(start = 7.5.dp)
     ) {
         Box(
-            Modifier.size(34.dp).background(Color.Black, CircleShape).pointerInput(Unit) {
+            Modifier.size(ISLAND_REST).background(Color.Black, CircleShape).pointerInput(Unit) {
                 detectTapGestures(
                     onLongPress = { hold(latest) },
                     onTap = {
@@ -879,16 +874,22 @@ private fun Bubble(live: Live?, onOpen: (Live) -> Unit, onHold: (Live) -> Unit) 
     }
 }
 
-/** The body of the island: solid black. Opened up, its lower edge clears into Liquid Glass, if that is wanted. */
+/**
+ * The body of the island: solid black. Opened up, its lower edge clears into Liquid Glass, if that is wanted. Over an app it is [bare]: Android lets nobody bend
+ * what another app shows, so there the app itself is seen through the edge, live and unbent, under the light of a rim.
+ */
 @Composable
 private fun IslandBody(
-    corner: Float, large: Boolean, modifier: Modifier, glow: Boolean = false, glassy: Boolean = true, content: @Composable () -> Unit
+    corner: Float, large: Boolean, modifier: Modifier, glow: Boolean = false, glassy: Boolean = true, bare: Boolean = false, line: Color? = null, content: @Composable () -> Unit
 ) {
     val lit by animateFloatAsState(if (glow) 1f else 0f, tween(320), label = "glow")
     val clear = animateFloatAsState(if (large && glassy && LauncherState.prefs.islandGlass) 1f else 0f, tween(260), label = "clear")
     val shape = RoundedCornerShape(corner.dp)
+    val drawn = animateFloatAsState(if (line != null) 1f else 0f, tween(240), label = "line")
+    val ink = remember { mutableStateOf(Color.White) }
+    if (line != null) ink.value = line
     val lens by remember { derivedStateOf { clear.value > 0.01f } }
-    val skin = if (lens) Modifier.glass(corner.dp, lucid = true) else Modifier.clip(shape)
+    val skin = if (lens && !bare) Modifier.glass(corner.dp, lucid = true) else Modifier.clip(shape)
     val smoke = Modifier.drawBehind {
         // As on iOS 27: solid black, which over the last stretch dissolves into perfectly clear glass.
         // An island only one row high keeps its words on black.
@@ -898,17 +899,35 @@ private fun IslandBody(
         )
         fun black(left: Float) = Color.Black.copy(alpha = 1f - (1f - left) * clear.value.coerceIn(0f, 1f))
         drawRect(
-            Brush.verticalGradient(
+            // The words of an app stay as sharp as they are, so there it clears only below what can be tapped.
+            if (bare) Brush.verticalGradient(
+                0f to Color.Black, 1f - fade * 0.66f to Color.Black, 1f - fade * 0.42f to black(0.88f),
+                1f - fade * 0.2f to black(0.46f), 1f to black(0.03f)
+            ) else Brush.verticalGradient(
                 0f to Color.Black, 1f - fade to Color.Black, 1f - fade * 0.55f to black(0.84f),
                 1f - fade * 0.25f to black(0.42f), 1f to black(0.02f)
             )
         )
-        if (clear.value > 0.01f) spectrum(clear.value.coerceIn(0f, 1f))
+        if (clear.value > 0.01f) {
+            val strength = clear.value.coerceIn(0f, 1f)
+            if (bare) rim(corner.dp.toPx(), fade, strength)
+            spectrum(strength * if (bare) 0.6f else 1f)
+        }
     }
     Box(
         modifier
             .then(skin)
             .then(smoke)
+            .drawWithContent {
+                drawContent()
+                val there = drawn.value
+                if (there > 0.01f) {
+                    val wide = 0.8.dp.toPx()
+                    drawRoundRect(
+                        ink.value.copy(alpha = 0.24f * there), Offset(wide / 2f, wide / 2f), Size(size.width - wide, size.height - wide), CornerRadius(corner.dp.toPx() - wide / 2f), style = Stroke(wide)
+                    )
+                }
+            }
             .then(if (lit > 0.01f) Modifier.border(1.5.dp, siriBrush(lit), shape) else Modifier)
             .semantics { contentDescription = "Dynamic Island" }
     ) { content() }
@@ -959,7 +978,7 @@ private fun VolumeRow() {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
-            if (VolumeKeys.level > 0f) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff, null, Modifier.size(pt(18f)), Color.White
+            if (VolumeKeys.level > 0f) Signs.VolumeUp else Signs.VolumeOff, null, Modifier.size(pt(18f)), Color.White
         )
         Spacer(Modifier.width(pt(7f)))
         Text("Volume", color = Color.White, fontSize = ptText(15f), fontWeight = FontWeight.SemiBold, maxLines = 1)
@@ -969,6 +988,50 @@ private fun VolumeRow() {
             drawRoundRect(Color.White.copy(alpha = 0.28f), cornerRadius = round)
             if (level.value > 0f) {
                 drawRoundRect(Color.White, size = Size(maxOf(size.height, size.width * level.value.coerceIn(0f, 1f)), size.height), cornerRadius = round)
+            }
+        }
+    }
+}
+
+/**
+ * The volume over another app. It grows out of the island, which is as black, and goes back into it. Where there is none, as over a film on a phone that lies on its
+ * [side], it comes down from the edge.
+ */
+@Composable
+internal fun VolumeOver(island: Boolean, side: Boolean) {
+    val shown = VolumeKeys.showing
+    val grown = remember { Animatable(0f) }
+    LaunchedEffect(shown) { grown.animateTo(if (shown) 1f else 0f, if (shown) iosFloat(0.34f, 0.82f) else iosFloat(0.3f, 1f)) }
+    val whole = if (side) pt(250f) else pt(Ios.ISLAND_WIDTH)
+    val top = if (side) pt(14f) else rememberIslandTop()
+    val level = animateFloatAsState(VolumeKeys.level, iosFloat(0.24f, 1f), label = "volume")
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Box(
+            Modifier.padding(top = top)
+                .graphicsLayer {
+                    if (island) return@graphicsLayer
+                    alpha = (grown.value * 2f).coerceIn(0f, 1f)
+                    translationY = -(1f - grown.value) * (top.toPx() + size.height)
+                }
+                .asWide { if (island) ISLAND_REST_WIDE + (whole - ISLAND_REST_WIDE) * grown.value.coerceAtLeast(0f) else whole }
+                .height(ISLAND_REST).clip(CircleShape).background(Color.Black),
+            contentAlignment = Alignment.Center
+        ) {
+            Row(
+                Modifier.requiredWidth(whole).graphicsLayer { alpha = ((grown.value - 0.45f) / 0.4f).coerceIn(0f, 1f) }.padding(horizontal = pt(15f)),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(if (VolumeKeys.level > 0f) Signs.VolumeUp else Signs.VolumeOff, null, Modifier.size(pt(18f)), Color.White)
+                Spacer(Modifier.width(pt(9f)))
+                if (!side) {
+                    Text("Volume", color = Color.White, fontSize = ptText(15f), fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Spacer(Modifier.weight(1f))
+                }
+                Canvas((if (side) Modifier.weight(1f) else Modifier.width(pt(84f))).height(pt(6f)).semantics { contentDescription = "Volume ${(VolumeKeys.level * 100).roundToInt()} percent" }) {
+                    val round = CornerRadius(size.height / 2f)
+                    drawRoundRect(Color.White.copy(alpha = 0.28f), cornerRadius = round)
+                    if (level.value > 0f) drawRoundRect(Color.White, size = Size(maxOf(size.height, size.width * level.value.coerceIn(0f, 1f)), size.height), cornerRadius = round)
+                }
             }
         }
     }
@@ -1051,13 +1114,13 @@ private fun CallRow(notice: Notice, info: LiveInfo?, now: Long, onSend: (Pending
         }
         val speaker = notice.actions.firstOrNull { (label, _) -> "speaker" in label.lowercase() }?.second
         if (speaker != null && info?.answer == null) {
-            CallButton(Icons.Rounded.VolumeUp, "Speaker", Color.White.copy(alpha = 0.2f)) { onSend(speaker) }
+            CallButton(Signs.VolumeUp, "Speaker", Color.White.copy(alpha = 0.2f)) { onSend(speaker) }
             Spacer(Modifier.width(pt(9f)))
         }
-        info?.hangUp?.let { CallButton(Icons.Rounded.CallEnd, "End call", Red) { onSend(it) } }
+        info?.hangUp?.let { CallButton(Signs.CallEnd, "End call", Red) { onSend(it) } }
         info?.answer?.let {
             Spacer(Modifier.width(pt(9f)))
-            CallButton(Icons.Rounded.Call, "Answer", Green) { onSend(it) }
+            CallButton(Signs.Call, "Answer", Green) { onSend(it) }
         }
     }
 }
@@ -1075,7 +1138,7 @@ private fun Caller(notice: Notice, size: Float) {
         contentAlignment = Alignment.Center
     ) {
         val letter = notice.title.firstOrNull { it.isLetter() }
-        if (letter == null) Icon(Icons.Rounded.Person, null, Modifier.size(pt(size * 0.62f)), Color.White) else {
+        if (letter == null) Icon(Signs.Person, null, Modifier.size(pt(size * 0.62f)), Color.White) else {
             Text(letter.uppercase(), color = Color.White, fontSize = ptText(size * 0.44f), fontWeight = FontWeight.Medium)
         }
     }
@@ -1142,23 +1205,23 @@ private fun Leading(live: Live) {
     val progress = notice?.live?.progress
     when (live.kind) {
         LiveKind.Siri -> TurningOrb(23.dp)
-        LiveKind.SetTimer -> Icon(Icons.Rounded.Timer, "Timer", Modifier.size(19.dp), Orange)
+        LiveKind.SetTimer -> Icon(Signs.Timer, "Timer", Modifier.size(19.dp), Orange)
         LiveKind.Record -> if (notice?.live?.voice == true) SoundBars(true, Red, Modifier.width(24.dp).height(15.dp)) else {
             Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) { Box(Modifier.size(11.dp).background(Red, CircleShape)) }
         }
         LiveKind.Music -> Cover(live.media, 5.2.dp, Modifier.size(22.dp))
-        LiveKind.Call -> if (notice?.live?.answer != null) Caller(notice, 24f) else Icon(Icons.Rounded.Call, "Call", Modifier.size(19.dp), Green)
+        LiveKind.Call -> if (notice?.live?.answer != null) Caller(notice, 24f) else Icon(Signs.Call, "Call", Modifier.size(19.dp), Green)
         LiveKind.Timer -> {
             val info = notice?.live
-            if (info == null || info.stopwatch || !info.countsDown) Icon(Icons.Rounded.Timer, "Timer", Modifier.size(19.dp), Orange) else {
+            if (info == null || info.stopwatch || !info.countsDown) Icon(Signs.Timer, "Timer", Modifier.size(19.dp), Orange) else {
                 val now = rememberSecond(info)
                 val left = info.frozen ?: (info.base - now).coerceAtLeast(0L)
                 TimerSign(TimerSpan.share(live.id, info.base, left, info.frozen != null), info.frozen != null, Modifier.size(21.dp))
             }
         }
         LiveKind.Route -> TurnSign(notice, Modifier.size(23.dp))
-        LiveKind.Torch -> Icon(Icons.Rounded.FlashlightOn, "Flashlight", Modifier.size(19.dp), Color.White)
-        LiveKind.Progress -> {
+        LiveKind.Torch -> Icon(Signs.FlashlightOn, "Flashlight", Modifier.size(19.dp), Color.White)
+        LiveKind.Progress, LiveKind.Delivery -> {
             val icon = notice?.icon
             if (icon != null) Image(icon, null, Modifier.size(22.dp)) else if (progress != null) ProgressRing(progress)
         }
@@ -1180,16 +1243,18 @@ private fun SmallIsland(live: Live, paired: Boolean) {
         }
         LiveKind.Route, LiveKind.Torch -> ""
         LiveKind.Progress -> info?.clockAt(now).orEmpty()
+        LiveKind.Delivery -> if ((info?.base ?: 0L) > 0L) "${Deliveries.minutes(info!!.base, now)} min" else ""
         else -> ""
     }
     // Longer times need more room beside the camera. Next to a bubble there is only the sign on the left.
-    val wide by animateDpAsState(
+    val wide = animateDpAsState(
         when {
             paired -> 150.dp
             live.kind == LiveKind.Call || live.kind == LiveKind.Siri -> 208.dp
             live.kind == LiveKind.Record && words.isEmpty() -> 148.dp
             live.kind == LiveKind.Route || live.kind == LiveKind.Torch -> 167.dp
             live.kind == LiveKind.Music -> 168.dp
+            live.kind == LiveKind.Delivery -> if (words.isEmpty()) 167.dp else 196.dp
             words.length > 5 -> 206.dp
             else -> 178.dp
         },
@@ -1198,7 +1263,7 @@ private fun SmallIsland(live: Live, paired: Boolean) {
     val alone = animateFloatAsState(if (paired) 0f else 1f, tween(if (paired) 90 else 170, if (paired) 0 else 170), label = "alone")
     val both by remember { derivedStateOf { alone.value > 0.01f } }
     Row(
-        Modifier.width(wide).height(34.dp).padding(start = 8.5.dp, end = 10.5.dp),
+        Modifier.asWide { wide.value }.height(ISLAND_REST).padding(start = 8.5.dp, end = 10.5.dp),
         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
     ) {
         Leading(live)
@@ -1212,12 +1277,15 @@ private fun SmallIsland(live: Live, paired: Boolean) {
             Spacer(Modifier.weight(1f))
         }
         when (live.kind) {
-            LiveKind.Call -> if (info?.answer != null) Icon(Icons.Rounded.Call, "Incoming call", Modifier.size(18.dp), Green) else {
+            LiveKind.Call -> if (info?.answer != null) Icon(Signs.Call, "Incoming call", Modifier.size(18.dp), Green) else {
                 SoundBars(info?.clockAt(now) != null, Orange, Modifier.width(26.dp).height(14.dp))
             }
             LiveKind.Music -> SoundBars(live.media?.playing == true, Color(live.media?.tint ?: PLAIN_TINT), Modifier.width(19.dp).height(11.dp))
             LiveKind.Progress -> if (info?.progress != null) ProgressRing(info.progress) else {
                 Text(words, color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, style = evenDigits)
+            }
+            LiveKind.Delivery -> if (words.isEmpty()) (info?.ride ?: Ride.Bike).let { RideArt(it, Modifier.size((19f * it.wide / it.high).coerceAtMost(40f).dp, 19.dp)) } else {
+                Text(words, color = Green, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, style = evenDigits)
             }
             else -> Text(
                 words, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -1239,7 +1307,7 @@ private fun TurnSign(notice: Notice?, modifier: Modifier) {
     val picture = notice?.picture
     val cut = remember(picture) { picture != null && isCutOut(picture.asAndroidBitmap()) }
     if (picture == null || !cut) {
-        Icon(Icons.Rounded.Navigation, "Directions", modifier.padding(2.dp), RouteBlue)
+        Icon(Signs.Navigation, "Directions", modifier.padding(2.dp), RouteBlue)
     } else {
         Image(picture, "Next turn", modifier, colorFilter = ColorFilter.tint(RouteBlue))
     }
@@ -1292,7 +1360,7 @@ private fun MusicPanel(media: Media, audio: AudioManager) {
             Box(seat, contentAlignment = Alignment.Center) {
                 if (like != null) {
                     Icon(
-                        Icons.Rounded.Star, like.second,
+                        Signs.Star, like.second,
                         Modifier.clip(CircleShape).clickable { PhoneFeed.like() }.padding(pt(9f)).size(pt(27f)),
                         // iOS keeps the star filled, and only lights it for a favourite.
                         Color.White.copy(alpha = if (media.liked) 1f else 0.42f)
@@ -1351,6 +1419,7 @@ private fun OpenIsland(live: Live, audio: AudioManager, torch: Torch, locked: Bo
     if (live.kind == LiveKind.Call && notice != null) return CallRow(notice, info, now, onSend)
     if (live.kind == LiveKind.Music && live.media != null) return MusicPanel(PhoneFeed.media ?: live.media, audio)
     if (live.kind == LiveKind.Timer && notice != null) return TimerRow(notice, info, now, locked, onSend)
+    if (live.kind == LiveKind.Delivery && notice != null && info != null) return DeliveryPanel(notice, info, now, locked, onSend)
     Column(
         // The bottom is left to the clear edge, so nothing there has to be read.
         Modifier.width(pt(Ios.ISLAND_WIDTH)).padding(start = 22.dp, end = 22.dp, top = 42.dp, bottom = 36.dp),
@@ -1371,7 +1440,8 @@ private fun OpenIsland(live: Live, audio: AudioManager, torch: Torch, locked: Bo
                     if (private) notice?.appName.orEmpty() else notice?.title.orEmpty(), color = Color.White, fontSize = 17.sp,
                     fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
-                val words = if (private) "" else notice?.text.orEmpty()
+                // Google Play counts down to nothing and then goes on installing without a word.
+                val words = if (private) "" else notice?.text.orEmpty().let { if (it.startsWith("0 sec")) "Almost Done" else it }
                 if (words.isNotBlank()) {
                     Text(
                         words, color = Color.White.copy(alpha = 0.65f), fontSize = 14.sp, lineHeight = 17.sp,
@@ -1403,6 +1473,65 @@ private fun OpenIsland(live: Live, audio: AudioManager, torch: Torch, locked: Bo
     }
 }
 
+/** An order or a ride: how far it is, what its app says about it, and in how many minutes it should be there. */
+@Composable
+private fun DeliveryPanel(notice: Notice, info: LiveInfo, now: Long, locked: Boolean, onSend: (PendingIntent) -> Unit) {
+    val private = locked && !LauncherState.prefs.lockPreviews
+    Column(
+        Modifier.width(pt(Ios.ISLAND_WIDTH)).padding(start = 22.dp, end = 22.dp, top = 42.dp, bottom = 26.dp), verticalArrangement = Arrangement.spacedBy(11.dp)
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            notice.icon?.let {
+                Image(it, null, Modifier.size(46.dp).clip(ContinuousShape(46.dp * Ios.ICON_CORNER)))
+                Spacer(Modifier.width(12.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (private) notice.appName else info.stage?.words ?: notice.title.ifBlank { notice.appName }, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+                val said = if (private) "" else notice.text.ifBlank { notice.title }
+                if (said.isNotBlank()) Text(said, color = Color.White.copy(alpha = 0.62f), fontSize = 14.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            if (info.base > 0L) Column(Modifier.padding(start = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("${Deliveries.minutes(info.base, now)}", color = Green, fontSize = 32.sp, lineHeight = 34.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, style = evenDigits)
+                Text("min", color = Green, fontSize = 13.sp, lineHeight = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+            }
+        }
+        val part = info.progress
+        val at = info.stage
+        // How far along it is, by the app's own bar or else by the stage, whose middle it has reached.
+        val far = part ?: at?.let { (it.ordinal + if (it == Leg.Near) 0.92f else 0.6f) / Leg.entries.size }
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (far != null) {
+                val ride = info.ride ?: Ride.Bike
+                val gone = animateFloatAsState(far.coerceIn(0f, 1f), iosFloat(0.9f, 1f), label = "ride")
+                Canvas(Modifier.fillMaxWidth().height(34.dp).padding(bottom = 1.dp).semantics { contentDescription = ride.words }) {
+                    val high = if (ride == Ride.Car) size.height * 0.72f else size.height
+                    val unit = high / ride.high
+                    // Its nose stands where the green ends, and all of it stays on the road.
+                    val left = (size.width * gone.value - ride.nose * unit).coerceIn(0f, (size.width - ride.wide * unit).coerceAtLeast(0f))
+                    ride.draw(this, left, unit)
+                }
+            }
+            Canvas(Modifier.fillMaxWidth().height(6.dp).semantics { contentDescription = at?.words ?: "On its way" }) {
+                val round = CornerRadius(size.height / 2f)
+                if (part != null) {
+                    drawRoundRect(Color.White.copy(alpha = 0.2f), cornerRadius = round)
+                    drawRoundRect(Green, size = Size((size.width * part.coerceIn(0f, 1f)).coerceAtLeast(size.height), size.height), cornerRadius = round)
+                } else if (at != null) {
+                    val gap = 5.dp.toPx()
+                    val wide = (size.width - gap * (Leg.entries.size - 1)) / Leg.entries.size
+                    Leg.entries.forEach { one -> drawRoundRect(if (one <= at) Green else Color.White.copy(alpha = 0.2f), Offset(one.ordinal * (wide + gap), 0f), Size(wide, size.height), round) }
+                }
+            }
+        }
+        if (!locked && notice.actions.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            notice.actions.take(3).forEach { (label, intent) -> Chip(label, Color.White.copy(alpha = 0.2f), Modifier.weight(1f)) { onSend(intent) } }
+        }
+    }
+}
+
 @Composable
 private fun Chip(label: String, color: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Box(
@@ -1411,6 +1540,18 @@ private fun Chip(label: String, color: Color, modifier: Modifier = Modifier, onC
     ) {
         Text(label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
+}
+
+/** The edge of clear glass where nothing behind it can be bent: dark on the outside, so that it is seen on a white page, and a line of light within. */
+private fun DrawScope.rim(corner: Float, part: Float, strength: Float) {
+    fun line(inset: Float, wide: Float, color: Color, alpha: Float) = drawRoundRect(
+        Brush.verticalGradient(1f - part to color.copy(alpha = 0f), 1f to color.copy(alpha = alpha * strength)),
+        Offset(inset, inset), Size(size.width - 2f * inset, size.height - 2f * inset), CornerRadius(corner - inset), style = Stroke(wide)
+    )
+    val dot = 1.dp.toPx()
+    line(3f * dot, 6f * dot, Color.Black, 0.1f)
+    line(0.4f * dot, 0.8f * dot, Color.Black, 0.3f)
+    line(1.3f * dot, dot, Color.White, 0.62f)
 }
 
 /** Light splitting into colours where the clear edge of the island bends it: blue, white, then orange. */
@@ -1436,11 +1577,11 @@ private fun DrawScope.spectrum(strength: Float) {
 private fun TimerButton(label: String, onClick: () -> Unit) {
     val word = label.lowercase()
     val (icon, main) = when {
-        "pause" in word || "stop" in word -> Icons.Rounded.Pause to true
-        "resume" in word || "start" in word || "continue" in word -> Icons.Rounded.PlayArrow to true
-        "cancel" in word || "dismiss" in word || "delete" in word -> Icons.Rounded.Close to false
-        "lap" in word -> Icons.Rounded.Flag to false
-        "reset" in word -> Icons.Rounded.Refresh to false
+        "pause" in word || "stop" in word -> Signs.Pause to true
+        "resume" in word || "start" in word || "continue" in word -> Signs.PlayArrow to true
+        "cancel" in word || "dismiss" in word || "delete" in word -> Signs.Close to false
+        "lap" in word -> Signs.Flag to false
+        "reset" in word -> Signs.Refresh to false
         else -> null to false
     }
     if (icon == null) {
@@ -1454,8 +1595,8 @@ private fun TimerButton(label: String, onClick: () -> Unit) {
         contentAlignment = Alignment.Center
     ) {
         when (icon) {
-            Icons.Rounded.Pause -> PlayerGlyph(PlayerSign.Pause, Modifier.size(pt(26f)).semantics { contentDescription = label }, Orange)
-            Icons.Rounded.PlayArrow -> PlayerGlyph(PlayerSign.Play, Modifier.size(pt(28f)).semantics { contentDescription = label }, Orange)
+            Signs.Pause -> PlayerGlyph(PlayerSign.Pause, Modifier.size(pt(26f)).semantics { contentDescription = label }, Orange)
+            Signs.PlayArrow -> PlayerGlyph(PlayerSign.Play, Modifier.size(pt(28f)).semantics { contentDescription = label }, Orange)
             else -> Icon(icon, label, Modifier.size(pt(28f)), Color.White)
         }
     }

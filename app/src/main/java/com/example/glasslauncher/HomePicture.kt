@@ -45,6 +45,9 @@ internal object HomePicture {
 
     var shot by mutableStateOf<Shot?>(null)
 
+    /** Where the icon of the app stands that was opened last, which is not on Home while that is open. Null if it was opened from anywhere else. */
+    var empty by mutableStateOf<Rect?>(null)
+
     fun minuteNow(): Long = System.currentTimeMillis() / 60_000L
 }
 
@@ -75,13 +78,14 @@ internal fun HomeArt(shot: HomePicture.Shot, seat: Rect?, comes: Float, leaves: 
     val (paper, glass) = rememberPaper()
     if (paper == null) return
     val prefs = LauncherState.prefs
-    val old = remember(shot) { shot.minute != HomePicture.minuteNow() }
+    // Hands that jump a little are seen by nobody. A clock that goes and comes back is.
+    val old = remember(shot) { HomePicture.minuteNow() - shot.minute !in 0L..30L }
     fun strength(now: Float) = soft((now - 6f) / comes) * (1f - soft((now - leaves) / 110f))
     Box(Modifier.fillMaxSize().graphicsLayer { alpha = strength(ms()) }) {
         Canvas(Modifier.fillMaxSize()) {
             val now = ms()
             if (strength(now) <= 0f) return@Canvas
-            fillWith(paper, 1f)
+            scale(Motion.paper(now)) { fillWith(paper, 1f) }
             if (prefs.wallpaperDim > 0f) drawRect(Color.Black, alpha = prefs.wallpaperDim.coerceIn(0f, 0.9f))
             scale(1f - Motion.SINK * 0.68f * left(now / 1000f * prefs.animationSpeed, 0.58f, 1f)) {
                 // With the light on its rim.

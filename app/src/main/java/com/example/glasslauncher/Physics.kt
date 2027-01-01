@@ -1,5 +1,6 @@
 package com.example.glasslauncher
 
+import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.SpringSpec
@@ -21,7 +22,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import kotlin.math.PI
@@ -64,6 +68,10 @@ object Motion {
     fun home() = iosFloat(0.56f, 1f, speed())
     /** Back into focus, where nothing has flown away over it. */
     fun focus() = iosFloat(0.32f, 1f, speed())
+    /** A sheet that comes up from below, and the dark behind it. */
+    fun <T> sheet() = iosSpring<T>(0.33f, 1f, speed())
+    /** One page of Settings over another. */
+    fun push() = iosFloat(0.29f, 1f, speed())
     /** One page to the next. */
     fun page() = iosSpring<Float>(0.314f, 1f)
     /** Notification Center on its way down, and up again with a long tail. */
@@ -93,6 +101,15 @@ object Motion {
     fun fall() = iosFloat(0.41f, 0.82f)
     /** How much of its size the Home Screen gives up while something opens over it. */
     const val SINK = 0.065f
+
+    /** How much larger the wallpaper is behind an app. As since iOS 27.3 it draws back to its place while Home returns, slower than the icons come forward. */
+    const val PAPER = 0.06f
+    private const val DRAWS_BACK = 0.92f
+
+    fun drawsBack() = iosFloat(DRAWS_BACK, 1f, speed())
+
+    /** The size of the wallpaper [ms] after an app was let go. */
+    fun paper(ms: Float): Float = 1f + PAPER * left(ms / 1000f * speed(), DRAWS_BACK, 1f)
 
     private fun speed() = LauncherState.prefs.animationSpeed
 }
@@ -144,7 +161,7 @@ fun unrubber(shown: Float, length: Float): Float {
     return sign(shown) * (1f / (1f - part) - 1f) * length / 0.55f
 }
 
-private class RubberBand(private val scope: CoroutineScope, private val vertical: Boolean) : NestedScrollConnection {
+private class RubberBand(private val scope: CoroutineScope, private val vertical: Boolean, private val top: Boolean) : NestedScrollConnection {
     val shift = Animatable(0f)
     var length = 1f
     private var pull = 0f
@@ -175,7 +192,7 @@ private class RubberBand(private val scope: CoroutineScope, private val vertical
 
     override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
         val amount = along(available)
-        if (source != NestedScrollSource.UserInput || amount == 0f) return Offset.Zero
+        if (source != NestedScrollSource.UserInput || amount == 0f || amount > 0f && !top) return Offset.Zero
         move(amount)
         return offsetOf(amount)
     }
@@ -197,12 +214,12 @@ private class RubberBand(private val scope: CoroutineScope, private val vertical
     }
 }
 
-/** Gives a scrolling list iOS's rubber-band edges in place of Android's stretch. */
+/** Gives a scrolling list iOS's rubber-band edges in place of Android's stretch. In a sheet a pull at the [top] belongs to the sheet. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Bouncy(modifier: Modifier = Modifier, vertical: Boolean = true, content: @Composable () -> Unit) {
+fun Bouncy(modifier: Modifier = Modifier, vertical: Boolean = true, top: Boolean = true, content: @Composable () -> Unit) {
     val scope = rememberCoroutineScope()
-    val band = remember { RubberBand(scope, vertical) }
+    val band = remember(top) { RubberBand(scope, vertical, top) }
     Box(
         modifier
             .onSizeChanged { band.length = (if (vertical) it.height else it.width).toFloat().coerceAtLeast(1f) }
@@ -215,4 +232,40 @@ fun Bouncy(modifier: Modifier = Modifier, vertical: Boolean = true, content: @Co
     ) {
         CompositionLocalProvider(LocalOverscrollConfiguration provides null, content = content)
     }
+}
+
+/**
+ * How fast a finger is as it lets go. One that came to rest before that lets go at no speed at all, however fast it was: a gesture is not told of the finger
+ * coming up, and would otherwise go on with the speed of its last movement, however long ago that was.
+ */
+internal class FingerSpeed {
+    private val tracker = VelocityTracker()
+    private var movedAt = 0L
+
+    fun addPosition(time: Long, position: Offset) {
+        tracker.addPosition(time, position)
+        movedAt = time
+    }
+
+    fun resetTracking() = tracker.resetTracking()
+
+    fun calculateVelocity(): Velocity = if (SystemClock.uptimeMillis() - movedAt > REST) Velocity.Zero else tracker.calculateVelocity()
+
+    private companion object {
+        const val REST = 80L
+    }
+}
+
+/** As wide as [wide] says at each moment. Only the places of things are worked out again while it moves, and nothing is built anew. */
+internal fun Modifier.asWide(wide: () -> Dp): Modifier = layout { thing, room ->
+    val across = wide().roundToPx().coerceIn(0, room.maxWidth)
+    val placed = thing.measure(room.copy(minWidth = across, maxWidth = across))
+    layout(across, placed.height) { placed.place(0, 0) }
+}
+
+/** Keeps [space] free on the right in the same way. */
+internal fun Modifier.freeAtEnd(space: () -> Dp): Modifier = layout { thing, room ->
+    val left = space().roundToPx().coerceIn(0, room.maxWidth)
+    val placed = thing.measure(room.copy(minWidth = (room.minWidth - left).coerceAtLeast(0), maxWidth = room.maxWidth - left))
+    layout((placed.width + left).coerceAtLeast(room.minWidth), placed.height) { placed.place(0, 0) }
 }

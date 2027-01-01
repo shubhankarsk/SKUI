@@ -23,9 +23,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Fingerprint
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -195,7 +192,7 @@ internal fun GatePage(area: Area, store: InstalledApp?, onAsk: () -> Unit, onHom
         verticalArrangement = Arrangement.Center
     ) {
         Box(Modifier.size(pt(92f)), contentAlignment = Alignment.Center) {
-            if (store != null) AppArt(store, pt(84f)) else Icon(Icons.Rounded.Lock, null, Modifier.size(pt(60f)), Color.White)
+            if (store != null) AppArt(store, pt(84f)) else Icon(Signs.Lock, null, Modifier.size(pt(60f)), Color.White)
         }
         Spacer(Modifier.height(pt(26f)))
         Text(
@@ -216,7 +213,7 @@ internal fun GatePage(area: Area, store: InstalledApp?, onAsk: () -> Unit, onHom
             Modifier.fillMaxWidth().height(pt(52f)).clip(CircleShape).background(Color(0xFF0A84FF)).clickable(onClick = onAsk), contentAlignment = Alignment.Center
         ) {
             Text("Use Fingerprint", color = Color.White, fontSize = ptText(17f), fontWeight = FontWeight.SemiBold)
-            Icon(Icons.Rounded.Fingerprint, null, Modifier.align(Alignment.CenterStart).padding(start = pt(18f)).size(pt(24f)), Color.White)
+            Icon(Signs.Fingerprint, null, Modifier.align(Alignment.CenterStart).padding(start = pt(18f)).size(pt(24f)), Color.White)
         }
         Text(
             "Go Home", color = Color(0xFF0A84FF), fontSize = ptText(17f), modifier = Modifier.padding(top = pt(10f)).clip(CircleShape).clickable(onClick = onHome).padding(horizontal = pt(20f), vertical = pt(10f))

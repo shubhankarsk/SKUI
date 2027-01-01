@@ -36,7 +36,6 @@ import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -77,6 +76,8 @@ internal object Banners {
 internal object HomeFace {
     /** Only the wallpaper is there: nothing is open, softened or being edited. */
     var plain by mutableStateOf(false)
+    /** Its Notification Center covers all of it, with the picture of the lock screen. */
+    var noted by mutableStateOf(false)
     /** How high its status bar is. */
     var bar by mutableStateOf(36.dp)
 
@@ -98,8 +99,6 @@ internal object HomeFace {
     val wasCovered: Boolean get() = covered || SystemClock.uptimeMillis() - uncoveredAt < 700L
 }
 
-/** Below the island, and over all of Samsung's, whose upper edge is a little lower. */
-internal val BANNER_TOP = 39.dp
 private const val STAYS = 5200L
 
 /**
@@ -159,7 +158,7 @@ internal fun BannerStage(
         // Stands for the whole screen, so that the glass knows which part of the wallpaper is behind it.
         Box(
             with(density) {
-                Modifier.wrapContentSize(Alignment.TopStart, unbounded = true).offset(y = -BANNER_TOP).requiredSize(screen.width.toDp(), screen.height.toDp()).onGloballyPositioned { room.at = it }
+                Modifier.wrapContentSize(Alignment.TopStart, unbounded = true).offset(y = -BannerPlace.top).requiredSize(screen.width.toDp(), screen.height.toDp()).onGloballyPositioned { room.at = it }
             }
         )
         CompositionLocalProvider(
@@ -174,7 +173,7 @@ internal fun BannerStage(
                     .offset { IntOffset((across.value * screen.width + pulled.value.x).roundToInt(), pulled.value.y.roundToInt()) }
                     .semantics { contentDescription = "Notification from ${one.notice.appName}" }
                     .pointerInput(Unit) {
-                        val speeds = VelocityTracker()
+                        val speeds = FingerSpeed()
                         var gone = Offset.Zero
                         fun back() = scope.launch { pulled.animateTo(Offset.Zero, iosSpring(0.36f, 0.82f)) }
                         detectDragGestures(
@@ -236,7 +235,7 @@ internal fun BannerStage(
  * wallpaper that is there anyway, and the island keeps its place between the two halves.
  */
 @Composable
-internal fun BarCover(picture: ImageBitmap, screen: IntSize, dim: Float, height: Dp) {
+internal fun BarCover(picture: ImageBitmap, screen: IntSize, dim: Float, height: Dp, noted: Boolean = false) {
     var frame by remember { mutableLongStateOf(0L) }
     // The island may be on its way to another size.
     LaunchedEffect(Unit) { while (true) withFrameNanos { frame = it } }
@@ -250,13 +249,13 @@ internal fun BarCover(picture: ImageBitmap, screen: IntSize, dim: Float, height:
         this@half.content()
     }
     Box(
-        Modifier.fillMaxWidth().fillMaxHeight().graphicsLayer { alpha = if (HomeFace.plain) 1f else 0f }.drawWithContent {
+        Modifier.fillMaxWidth().fillMaxHeight().graphicsLayer { alpha = if (HomeFace.plain || HomeFace.noted || LockScreen.still) 1f else 0f }.drawWithContent {
             if (frame < 0L) return@drawWithContent
             val hole = IslandRoom.bounds.takeIf { it.width > 0f } ?: Rect(size.width / 2f, 0f, size.width / 2f, 0f)
             half(0f, hole.left - 1f) { drawContent() }
             half(hole.right + 1f, size.width) { drawContent() }
         }
     ) {
-        IosStatusBar(height, onNotifications = { }, onControls = { })
+        IosStatusBar(height, onNotifications = { }, onControls = { }, lead = if (noted) StatusLead.Network else StatusLead.Time)
     }
 }

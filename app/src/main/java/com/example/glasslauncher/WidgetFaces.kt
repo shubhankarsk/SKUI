@@ -10,7 +10,12 @@ import android.os.Build
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.text.format.DateFormat
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -31,18 +36,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Alarm
-import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.FastForward
-import androidx.compose.material.icons.rounded.FastRewind
-import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -74,9 +70,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -85,7 +81,11 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.IntSize
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -133,14 +133,14 @@ private fun hue(color: Color): Color = when (LauncherState.prefs.iconStyle) {
 }
 
 /** The colours of a widget's glass, from its head to its foot. */
-internal class Tones(val head: Color, val foot: Color, /** How much of the wallpaper they cover. */ val body: Float = 0.74f)
+internal class Tones(val head: Color, val foot: Color, /** How much of the wallpaper they cover. */ val body: Float = 0.93f)
 
-private val Night = Tones(c(0xFF3A3A40), c(0xFF17171A), 0.6f)
+private val Night = Tones(c(0xFF2C2C30), c(0xFF1A1A1D), 0.88f)
 
 /** The sky of a place by its weather, as iOS paints it behind the figures. */
 internal fun skyTones(code: Int, day: Boolean): Tones = when (code) {
     0, 1 -> if (day) Tones(c(0xFF2E7CD6), c(0xFF86C2F5)) else Tones(c(0xFF0A1230), c(0xFF34457C))
-    2 -> if (day) Tones(c(0xFF3F7FC2), c(0xFF9DBFDC)) else Tones(c(0xFF111A38), c(0xFF414F78))
+    2 -> if (day) Tones(c(0xFF3563B8), c(0xFF6F9BDD)) else Tones(c(0xFF111A38), c(0xFF414F78))
     3 -> if (day) Tones(c(0xFF62788F), c(0xFFA3B2C1)) else Tones(c(0xFF1B2333), c(0xFF444F62))
     45, 48 -> if (day) Tones(c(0xFF7B8894), c(0xFFB4BCC4)) else Tones(c(0xFF252B35), c(0xFF535B67))
     in 71..77, 85, 86 -> if (day) Tones(c(0xFF6F8BAA), c(0xFFC3D2E0)) else Tones(c(0xFF1E2A40), c(0xFF5D6F8C))
@@ -156,6 +156,9 @@ internal fun hourTones(hour: Int): Tones = when (hour) {
     else -> Tones(c(0xFF0B1130), c(0xFF33406F))
 }
 
+/** How large the glass of a widget is right now, while its corner is pulled. Its colours reach as far as that, whatever stands on it. */
+internal val LocalFace = staticCompositionLocalOf<(Density.() -> IntSize)?> { null }
+
 /**
  * Coloured glass. The wallpaper is bent and softened by the glass below, and shows through these colours a little. Light falls on it from above, and its
  * edge catches it. With clear or tinted icons the widgets go along: no colour of their own, or all of them the chosen one, as on iOS.
@@ -163,6 +166,7 @@ internal fun hourTones(hour: Int): Tones = when (hour) {
 @Composable
 private fun BoxScope.Skin(tones: Tones, scene: (DrawScope.() -> Unit)? = null) {
     val prefs = LauncherState.prefs
+    val face = LocalFace.current
     val shape = ContinuousShape(pt(Ios.WIDGET_CORNER))
     val (head, foot, body) = when (prefs.iconStyle) {
         ICON_STYLE_CLEAR -> Triple(Color.Black, Color.Black, 0.16f)
@@ -172,7 +176,11 @@ private fun BoxScope.Skin(tones: Tones, scene: (DrawScope.() -> Unit)? = null) {
     }
     val own = prefs.iconStyle == ICON_STYLE_DEFAULT || prefs.iconStyle == ICON_STYLE_DARK
     Box(
-        Modifier.matchParentSize().clip(shape).drawBehind {
+        Modifier.matchParentSize().then(if (face == null) Modifier else Modifier.layout { measurable, room ->
+            val now = face()
+            val placed = measurable.measure(Constraints.fixed(now.width, now.height))
+            layout(room.maxWidth, room.maxHeight) { placed.place(0, 0) }
+        }).clip(shape).drawBehind {
             drawRect(Brush.verticalGradient(listOf(head.copy(alpha = body), foot.copy(alpha = body))))
             if (own && scene != null) scene()
             // A soft light from above and a little from the left, and the shade at the foot.
@@ -193,8 +201,25 @@ private fun Words(
     align: TextAlign? = null
 ) = Text(
     text, color = color, fontSize = ptText(size), lineHeight = ptText(size * 1.2f), fontWeight = weight, maxLines = lines, overflow = TextOverflow.Ellipsis, modifier = modifier,
-    textAlign = align, style = if (even) TextStyle(fontFeatureSettings = "tnum") else TextStyle()
+    textAlign = align, style = if (even) TextStyle(fontFamily = Inter, fontFeatureSettings = "tnum") else TextStyle(fontFamily = Inter)
 )
+
+/** Whether what is in a widget can be used, or the widget is being moved about. */
+private val LocalLive = staticCompositionLocalOf { true }
+
+/** What a widget needs before it can show anything, and the button for it. */
+@Composable
+private fun Lacking(need: Need, size: Float = 12f) {
+    val context = LocalContext.current
+    val live = LocalLive.current
+    Column(verticalArrangement = Arrangement.spacedBy(pt(6f))) {
+        Words(need.words, size, color = LocalInk.current.main.copy(alpha = 0.8f), lines = 4)
+        if (need.step != null) Words(
+            need.step, 13f, Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.22f)).clickable(enabled = live) { need.meet(context) }.padding(horizontal = pt(12f), vertical = pt(5f)),
+            FontWeight.SemiBold
+        )
+    }
+}
 
 /** A round button of clear glass, as they are in Apple's widgets since iOS 26. */
 @Composable
@@ -206,12 +231,20 @@ private fun GlassButton(icon: ImageVector, says: String, side: Float, enabled: B
     ) { Icon(icon, says, Modifier.size(pt(side * 0.6f)), Color.White) }
 }
 
-/** One of SKUI's own widgets, on glass. [enabled] is false while the Home Screen is being edited. */
+/**
+ * One of SKUI's own widgets, on glass. [enabled] is false while the Home Screen is being edited. Where its corner can be pulled, [whole] tells how large it is at
+ * each of its sizes: what is on the glass keeps that size while the glass is between two of them, and gives way softly to what belongs on the other.
+ */
 @Composable
-fun OwnCard(entry: Entry.Widget, enabled: Boolean) {
+fun OwnCard(entry: Entry.Widget, enabled: Boolean, whole: ((Entry.Widget) -> DpSize)? = null) {
     val kind = OwnWidget.of(entry.key) ?: return
+    @Composable
+    fun inside(one: Entry.Widget) = if (kind == OwnWidget.Stack) Stack(one, enabled) else Face(kind, one, enabled)
     Box(Modifier.fillMaxSize().glass(pt(Ios.WIDGET_CORNER), frost = true)) {
-        if (kind == OwnWidget.Stack) Stack(entry, enabled) else Face(kind, entry, enabled)
+        if (whole == null) inside(entry) else AnimatedContent(
+            entry, Modifier.fillMaxSize(), transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) using null }, contentAlignment = Alignment.TopStart,
+            label = "widget_size", contentKey = { it.w to it.h }
+        ) { one -> Box(Modifier.wrapContentSize(Alignment.TopStart, unbounded = true).size(whole(one))) { inside(one) } }
     }
 }
 
@@ -232,7 +265,7 @@ private fun Face(kind: OwnWidget, entry: Entry.Widget, enabled: Boolean) {
             OwnWidget.Apps, OwnWidget.Stack -> Unit
         }
     }
-    CompositionLocalProvider(LocalInk provides WhiteInk) {
+    CompositionLocalProvider(LocalInk provides WhiteInk, LocalLive provides enabled) {
         Box(opens) {
             when (kind) {
                 OwnWidget.Clock -> Clocks(ClockSet.of(entry.set), wide)
@@ -350,7 +383,7 @@ private fun OneClock(time: ZonedDateTime, here: ZonedDateTime, hands: Boolean) {
             if (away) Words(zoneCity(time.zone.id) + ", " + clockApart(time, here), 12.5f, color = LocalInk.current.quiet)
             Spacer(Modifier.weight(1f))
             if (!hands) Digits(time, 48f) else if (!away) Today(time)
-            Line(Icons.Rounded.Alarm, if (alarm > 0L) hue(Orange) else LocalInk.current.quiet, if (alarm > 0L) alarmWords(alarm, System.currentTimeMillis(), ZoneId.systemDefault(), DateFormat.is24HourFormat(context)) else "No alarm", alarm > 0L)
+            Line(Signs.Alarm, if (alarm > 0L) hue(Orange) else LocalInk.current.quiet, if (alarm > 0L) alarmWords(alarm, System.currentTimeMillis(), ZoneId.systemDefault(), DateFormat.is24HourFormat(context)) else "No alarm", alarm > 0L)
         }
     }
 }
@@ -402,7 +435,7 @@ private fun Digits(time: ZonedDateTime, size: Float) {
     val whole = DateFormat.is24HourFormat(LocalContext.current)
     Text(
         time.format(DateTimeFormatter.ofPattern(if (whole) "HH:mm" else "h:mm", Locale.ENGLISH)), color = LocalInk.current.main, fontSize = ptText(size), lineHeight = ptText(size * 1.06f),
-        fontWeight = if (size > 30f) FontWeight.Light else FontWeight.Medium, maxLines = 1, style = TextStyle(fontFeatureSettings = "tnum")
+        fontWeight = if (size > 30f) FontWeight.Light else FontWeight.Medium, maxLines = 1, style = TextStyle(fontFamily = Inter, fontFeatureSettings = "tnum")
     )
 }
 
@@ -474,7 +507,7 @@ private fun BoxScope.NextUp(wide: Boolean, room: Int) {
     val context = LocalContext.current
     // A whole month where there is a month to put dots in.
     val far = if (room > 0) 31L else 7L
-    val events by produceState<List<DayEvent>?>(emptyList(), far) {
+    val events by produceState<List<DayEvent>?>(emptyList(), far, Need.looks) {
         while (true) {
             value = withContext(Dispatchers.IO) { context.planned(far, if (room > 0) 60 else 12) }
             delay(60_000L)
@@ -563,7 +596,7 @@ internal fun monthRows(today: LocalDate, start: DayOfWeek): List<List<LocalDate?
 private fun Events(events: List<DayEvent>?, most: Int, today: LocalDate, small: Boolean = false, span: String = "week") {
     val context = LocalContext.current
     val zone = ZoneId.systemDefault()
-    if (events == null) return Words("Ask Siri what is in your calendar, and allow it, to see it here.", 12f, color = LocalInk.current.quiet, lines = 3)
+    if (events == null) return Lacking(Need.Calendar)
     if (events.isEmpty()) return Words("No events in the next " + span, 13f, color = LocalInk.current.quiet, lines = 2)
     val whole = DateFormat.is24HourFormat(context)
     Column(verticalArrangement = Arrangement.spacedBy(pt(if (small) 4f else 6f))) {
@@ -616,8 +649,8 @@ private fun BoxScope.Batteries(wide: Boolean) {
     if (!wide) {
         Column(Modifier.fillMaxSize().padding(pt(15f))) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(pt(12f))) {
-                Ring(battery.level, battery.charging, Icons.Rounded.Smartphone, pt(58f))
-                earbuds?.let { Ring(it.second, false, Icons.Rounded.Headphones, pt(58f)) }
+                Ring(battery.level, battery.charging, Signs.Smartphone, pt(58f))
+                earbuds?.let { Ring(it.second, false, Signs.Headphones, pt(58f)) }
             }
             Spacer(Modifier.weight(1f))
             Percent(battery.level, 36f)
@@ -626,7 +659,7 @@ private fun BoxScope.Batteries(wide: Boolean) {
         return
     }
     Row(Modifier.fillMaxSize().padding(horizontal = pt(18f), vertical = pt(14f)), verticalAlignment = Alignment.CenterVertically) {
-        Ring(battery.level, battery.charging, Icons.Rounded.Smartphone, pt(118f))
+        Ring(battery.level, battery.charging, Signs.Smartphone, pt(118f))
         Spacer(Modifier.width(pt(20f)))
         Column(Modifier.weight(1f)) {
             Words(Build.MODEL.orEmpty(), 13.5f, weight = FontWeight.SemiBold, color = LocalInk.current.quiet)
@@ -635,7 +668,7 @@ private fun BoxScope.Batteries(wide: Boolean) {
             earbuds?.let { (name, level) ->
                 Spacer(Modifier.height(pt(9f)))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(pt(9f))) {
-                    Ring(level, false, Icons.Rounded.Headphones, pt(30f))
+                    Ring(level, false, Signs.Headphones, pt(30f))
                     Column {
                         Words(name, 12.5f, weight = FontWeight.SemiBold)
                         Words("$level%", 11.5f, color = LocalInk.current.quiet)
@@ -691,7 +724,7 @@ private fun Ring(level: Int, charging: Boolean, icon: ImageVector, side: Dp) {
                 drawArc(color, -90f + gap, sweep, false, at, box, style = Stroke(line, cap = StrokeCap.Round))
             }
         }
-        if (charging) Icon(Icons.Rounded.Bolt, null, Modifier.align(Alignment.TopCenter).offset(y = side * -0.045f).size(side * 0.2f), color)
+        if (charging) Icon(Signs.Bolt, null, Modifier.align(Alignment.TopCenter).offset(y = side * -0.045f).size(side * 0.2f), color)
         Icon(icon, null, Modifier.size(side * 0.42f), ink.main)
     }
 }
@@ -712,12 +745,12 @@ private fun BoxScope.Playing(wide: Boolean, enabled: Boolean, room: Int) {
         Skin(if (media == null) Tones(c(0xFFFA4D63), c(0xFF8F1430), 0.78f) else Tones(Color(toned(media.tint, BLACK_INT, 0.5f)), Color(toned(media.tint, BLACK_INT, 0.8f))))
     }
     val play: @Composable (Float) -> Unit = { side ->
-        GlassButton(if (media?.playing == true) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (media?.playing == true) "Pause" else "Play", side, enabled) { PhoneFeed.playPause(audio) }
+        GlassButton(if (media?.playing == true) Signs.Pause else Signs.PlayArrow, if (media?.playing == true) "Pause" else "Play", side, enabled) { PhoneFeed.playPause(audio) }
     }
     val words: @Composable (Boolean) -> Unit = { large ->
         Words(media?.title?.ifBlank { null } ?: "Not Playing", if (large) 16.5f else 14.5f, weight = FontWeight.SemiBold, lines = if (large && (media?.length ?: 0L) <= 0L) 2 else 1)
         if (media != null) Words(media.artist.ifBlank { media.appName }, if (large) 14f else 13f, color = Color.White.copy(alpha = 0.72f))
-        if (!PhoneFeed.connected) Words("Needs Notification Access", 11.5f, color = Color.White.copy(alpha = 0.72f))
+        if (!PhoneFeed.connected) Lacking(Need.Music)
     }
     if (!wide) {
         Column(Modifier.fillMaxSize().padding(pt(14f))) {
@@ -733,9 +766,9 @@ private fun BoxScope.Playing(wide: Boolean, enabled: Boolean, room: Int) {
     val next by produceState(emptyList<QueueLine>(), media?.title, media?.packageName, room) { if (room > 0) value = withContext(Dispatchers.IO) { PhoneFeed.upNext(12) } }
     val controls: @Composable (Float) -> Unit = { side ->
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            GlassButton(Icons.Rounded.FastRewind, "Previous", side * 0.86f, enabled) { PhoneFeed.previous(audio) }
+            GlassButton(Signs.FastRewind, "Previous", side * 0.86f, enabled) { PhoneFeed.previous(audio) }
             play(side)
-            GlassButton(Icons.Rounded.FastForward, "Next", side * 0.86f, enabled) { PhoneFeed.next(audio) }
+            GlassButton(Signs.FastForward, "Next", side * 0.86f, enabled) { PhoneFeed.next(audio) }
         }
     }
     if (room > 0 && next.isEmpty()) {
@@ -825,7 +858,7 @@ private fun Queue(next: List<QueueLine>, enabled: Boolean) {
     next.forEach { one ->
         Row(Modifier.fillMaxWidth().clickable(enabled = enabled) { PhoneFeed.playQueued(one.id) }.padding(vertical = pt(6f)), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(pt(42f)).clip(RoundedCornerShape(pt(9f))).background(Color.White.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-                if (one.art != null) Image(one.art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) else Icon(Icons.Rounded.MusicNote, null, Modifier.size(pt(20f)), Color.White.copy(alpha = 0.7f))
+                if (one.art != null) Image(one.art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) else Icon(Signs.MusicNote, null, Modifier.size(pt(20f)), Color.White.copy(alpha = 0.7f))
             }
             Spacer(Modifier.width(pt(12f)))
             Column(Modifier.weight(1f)) {
@@ -874,13 +907,7 @@ private fun BoxScope.WeatherNow(chosen: String, wide: Boolean, room: Int) {
     val now = rememberSky(city)
     if (now == null) {
         Skin(skyTones(1, LocalTime.now().hour in 6..18)) { sky(1, LocalTime.now().hour in 6..18) }
-        Words(
-            when {
-                city.isBlank() -> "Hold this widget and choose Edit Widget to name a city."
-                !prefs.siriWeb -> "Turn on Answers from the Web in SKUI Settings, Siri."
-                else -> "Asking for the weather in $city…"
-            }, 14f, Modifier.padding(pt(16f)), FontWeight.Medium, lines = 5
-        )
+        Box(Modifier.fillMaxSize().padding(pt(16f)), contentAlignment = Alignment.BottomStart) { Lacking(Need.weather(city), 14f) }
         return
     }
     Skin(skyTones(now.code, now.daylight)) { sky(now.code, now.daylight) }
@@ -1041,7 +1068,7 @@ private fun Stack(entry: Entry.Widget, enabled: Boolean) {
     Box(
         Modifier.fillMaxSize().clip(shape).onGloballyPositioned { StackRoom.places[entry.id] = it.boundsInRoot() }.pointerInput(kinds.size) {
             if (kinds.size < 2) return@pointerInput
-            val speed = VelocityTracker()
+            val speed = FingerSpeed()
             var from = 0
             detectVerticalDragGestures(
                 onDragStart = {

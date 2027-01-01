@@ -5,6 +5,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
@@ -12,6 +13,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
@@ -19,6 +21,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
+import kotlin.math.pow
 
 /**
  * Every measurement and material that makes a screen read as iOS, in one place. Home, Dock, App Library
@@ -47,8 +51,13 @@ object Ios {
     const val SEARCH_HEIGHT = 29.5f
     const val SEARCH_TO_DOCK = 18f
 
+    /** What every sheet of SKUI's own is made of: its grey, its corners, and how much of the light behind it is left. */
+    val SHEET = Color(0xFF1C1C1E)
+    val SHEET_CORNER = 38.dp
+    const val SHEET_DIM = 0.5f
+
     /** The corner of every icon, folder and icon-shaped tile, as a share of its width. */
-    const val ICON_CORNER = 0.225f
+    const val ICON_CORNER = 0.26f
 
     // App Library: 164.5 point cards, with the same 12 points around and between their icons.
     const val LIBRARY_TOP = 88f
@@ -112,7 +121,7 @@ object Ios {
     val module: Color get() = Color.White.copy(alpha = GlassMix.film(0.3f - 0.16f * LauncherState.light))
 
     /** How much the whole screen darkens behind Control Center and Search. */
-    val panelDim: Float get() = 0.14f + 0.36f * LauncherState.light
+    val panelDim: Float get() = 0.5f + 0.12f * LauncherState.light
 
     /** A switched-off button lying on a module. */
     val moduleButton = Color.White.copy(alpha = 0.18f)
@@ -198,18 +207,58 @@ fun Modifier.hairline(shape: Shape): Modifier = drawWithCache {
     }
 }
 
-/** Light caught by the edge of thick glass: bright along the top and bottom, faint down the sides. Goes after a clip. */
-fun Modifier.rim(shape: Shape, strength: Float = 1f): Modifier = drawWithCache {
+/** How far round a corner the light on its rim reaches, from the level edge to the upright one, in parts of its radius. */
+private val RIM_LIGHT = listOf(0f to 1f, 0.15f to 0.77f, 0.4f to 0.42f, 0.6f to 0.22f, 0.78f to 0.09f, 1f to 0.02f)
+
+/** That as a brush for a shape [high] pixels tall. Light that comes from the side [leans] further round the corner and down that side, or less far. */
+private fun alongRim(radius: Float, high: Float, leans: Float = 0f, colour: (Float) -> Color): Brush {
+    val part = (radius / high.coerceAtLeast(1f)).coerceIn(0.01f, 0.5f)
+    val reach = 1f + 0.8f * leans.coerceIn(-1f, 1f)
+    val least = 0.3f * leans.coerceIn(0f, 1f)
+    val head = RIM_LIGHT.map { (at, much) -> minOf(at * part * reach, 0.5f) to colour(maxOf(much, least)) }
+    val foot = head.reversed().map { (at, c) -> 1f - at to c }
+    return Brush.verticalGradient(*(head + foot).toTypedArray(), startY = 0f, endY = high)
+}
+
+/** The fine line of light along the edge of glass, see [rimmed]. */
+fun Modifier.rim(shape: Shape, strength: Float = 1f): Modifier = rimmed(shape, 1000.dp) { strength }
+
+/**
+ * The fine line of light along the edge of glass, measured on an iPad: light is added, a little more than a quarter, where the edge lies level, and less and
+ * less of it as the edge turns upright. Added light keeps the colour of what is behind it, which a white line would cover. It moves as the phone is tilted.
+ * [deep] glass has a soft light along the inside of that line as well, which elsewhere the lens draws. Goes after a clip.
+ */
+internal fun Modifier.rimmed(shape: Shape, radius: Dp, deep: Boolean = false, strength: () -> Float): Modifier = drawWithCache {
     val outline = shape.createOutline(size, layoutDirection, this)
-    val light = Brush.verticalGradient(
-        0f to Color.White.copy(alpha = 0.5f * strength), 0.24f to Color.White.copy(alpha = 0.2f * strength),
-        0.76f to Color.White.copy(alpha = 0.2f * strength), 1f to Color.White.copy(alpha = 0.46f * strength)
-    )
-    val line = Stroke(1.1f * density)
+    val corner = minOf(radius.toPx(), size.minDimension / 2f)
+    val much = strength()
+    fun light(leans: Float) = alongRim(corner, size.height, leans) { Color.White.copy(alpha = (0.3f * it * much).coerceIn(0f, 1f)) }
+    val usual = light(0f)
+    // Half of it lies outside, where it is cut off.
+    val line = Stroke(1.5f * density)
+    val inside = if (deep) listOf(4f to 0.2f, 9f to 0.13f, 17f to 0.09f).map { (wide, part) -> Stroke(wide * density) to part } else emptyList()
     onDrawWithContent {
+        inside.forEach { (wide, part) -> drawOutline(outline, usual, alpha = part, style = wide, blendMode = BlendMode.Plus) }
         drawContent()
-        drawOutline(outline, light, style = line)
+        val leans = GlassLight.direction.x
+        if (abs(leans) < 0.03f) {
+            drawOutline(outline, usual, style = line, blendMode = BlendMode.Plus)
+        } else {
+            // Both halves are equally bright in the middle, where they meet.
+            clipRect(right = size.width / 2f) { drawOutline(outline, light(-leans), style = line, blendMode = BlendMode.Plus) }
+            clipRect(left = size.width / 2f) { drawOutline(outline, light(leans), style = line, blendMode = BlendMode.Plus) }
+        }
     }
+}
+
+/** Just outside its upright edges the same glass draws a hair of shade, which is all that parts it there from what is around it. Goes before the clip. */
+internal fun Modifier.contour(shape: Shape, radius: Dp, strength: () -> Float): Modifier = drawWithCache {
+    val outline = shape.createOutline(size, layoutDirection, this)
+    val corner = minOf(radius.toPx(), size.minDimension / 2f)
+    val much = strength()
+    val shade = alongRim(corner, size.height) { Color.Black.copy(alpha = (0.4f * (1f - it).pow(1.5f) * much).coerceIn(0f, 0.6f)) }
+    val line = Stroke(1.1f * density)
+    onDrawBehind { drawOutline(outline, shade, style = line) }
 }
 
 /**

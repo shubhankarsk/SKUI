@@ -71,3 +71,19 @@ From the owner's recording of two iPhones side by side, the newer one with iOS 2
 
 Notification Center uses the same list. There it opens right away, with new notifications above its title. `NoticeShelf.kt` holds the line and the two resting places, `NoticeBoard.kt` the cards, `NoticeCurtain.kt` the pane of glass on which Notification Center comes down.
 
+## Wallpaper (0.28)
+
+- **Home has its own cut of the photo.** Two fingers make it larger, one moves it, two taps zoom, with the owner's own icons on it. The lock screen keeps its own cut. "Same as Lock Screen" takes Home's back.
+- **Blur** has a slider, and colours two lines on which any colour can be chosen.
+- **SKUI's own wallpaper**, under Add New Wallpaper: a low sun behind fluted glass, painted by `OwnWallpaper.kt`. Dynamic goes with the time of day and is painted again each hour, when Home is next seen. The others stay as they are, and one takes any colour. It is not Apple's wallpaper, which belongs to Apple.
+- A pinch no longer lags behind the fingers. Both editors worked from what was drawn last, and lost a movement when two came at once.
+
+## What stands in front of the clock (0.28)
+
+The small network that looks for what a photo is of finds nothing in a skyline. Two more ways come after it:
+
+1. **The sky.** It is followed down from the top edge over everything that changes softly. What is left and stands on the ground is in front: mountains, roofs, trees.
+2. **A second look** at the part of the screen where the clock stands. In a wide view a tower is too small to be the subject, but there it is. This takes a few seconds, once for each photo.
+
+What is in front may cover some of the upper half of the clock, or keep to its lower half. The Home wallpaper on the Lock Screen has this effect now, too. It is worked out on the phone. Tried on five photos, one of them rebuilt from
+the owner's picture of the Empire State Building.

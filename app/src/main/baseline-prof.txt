@@ -1,0 +1,2 @@
+HSPLcom/example/glasslauncher/**->**(**)**
+Lcom/example/glasslauncher/**;

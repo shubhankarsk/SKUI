@@ -23,8 +23,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -180,7 +178,7 @@ private fun Card(
                 ) {
                     when (entry) {
                         is Entry.App -> apps[entry.key]?.let { AppArt(it, side) }
-                        is Entry.Folder -> Box(Modifier.size(side).background(Color.White.copy(alpha = 0.35f), RoundedCornerShape(side * 0.24f)))
+                        is Entry.Folder -> Box(Modifier.size(side).background(Color.White.copy(alpha = 0.35f), ContinuousShape(side * Ios.ICON_CORNER)))
                         is Entry.Widget -> Box(
                             Modifier.fillMaxSize().padding(3.dp).background(Color.White.copy(alpha = 0.3f), RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center
                         ) { Text(entry.label, color = Color.White, fontSize = ptText(10f), maxLines = 1) }
@@ -195,6 +193,6 @@ private fun Card(
                 .border(1.5.dp, if (shown) Color(0xFF0A84FF) else Color.White.copy(alpha = 0.6f), CircleShape).clickable(onClick = onMark)
                 .semantics { contentDescription = if (shown) "Hide this page" else "Show this page" },
             contentAlignment = Alignment.Center
-        ) { if (shown) Icon(Icons.Rounded.Check, null, Modifier.size(18.dp), Color.White) }
+        ) { if (shown) Icon(Signs.Check, null, Modifier.size(18.dp), Color.White) }
     }
 }

@@ -32,7 +32,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -67,19 +66,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AddCircle
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.PowerSettingsNew
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Vibration
-import androidx.compose.material.icons.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -112,7 +98,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -129,8 +114,10 @@ import androidx.compose.ui.zIndex
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 
 const val CONTROL_COLUMNS = 4
@@ -138,7 +125,7 @@ private const val APP_PREFIX = "app:"
 
 /** Favourites, the player, and every connection: the pages iOS marks along the right edge. */
 private val leafIcons = listOf(
-    Icons.Rounded.Favorite to "Favourites", Icons.Rounded.MusicNote to "Now Playing", Icons.Rounded.WifiTethering to "Connectivity"
+    Signs.Favorite to "Favourites", Signs.MusicNote to "Now Playing", Signs.WifiTethering to "Connectivity"
 )
 
 /**
@@ -401,7 +388,7 @@ fun ControlCenter(
             }
             .pointerInput(Unit) {
                 // From the bottom edge the panel follows the finger away. Anywhere else the pages turn.
-                val tracker = VelocityTracker()
+                val tracker = FingerSpeed()
                 var fromEdge = false
                 var closing: Boolean? = null
                 detectVerticalDragGestures(
@@ -545,7 +532,7 @@ fun ControlCenter(
 
         // The edit button and the power button, level with the island. Both leave while editing.
         if (!editing) Row(
-            Modifier.fillMaxWidth().padding(horizontal = if (lying) 14.dp else pt(27f)).height(if (lying) 56.dp else topInset),
+            Modifier.fillMaxWidth().padding(horizontal = if (lying) 14.dp else pt(27f)).height(if (lying) 56.dp else rememberLevel() * 2),
             horizontalArrangement = if (lying) Arrangement.End else Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -557,7 +544,7 @@ fun ControlCenter(
                 contentAlignment = Alignment.Center
             ) {
                 Box(Modifier.size(pt(29f)).background(Color.White.copy(alpha = 0.17f), CircleShape), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.Add, "Edit controls", Modifier.size(pt(20f)), Color.White)
+                    Icon(Signs.Add, "Edit controls", Modifier.size(pt(20f)), Color.White)
                 }
             }
             // Only the service that draws over the status bar may open the power menu.
@@ -571,7 +558,7 @@ fun ControlCenter(
                     contentAlignment = Alignment.Center
                 ) {
                     Box(Modifier.size(pt(29f)).background(Color.White.copy(alpha = 0.17f), CircleShape), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.PowerSettingsNew, "Power", Modifier.size(pt(18f)), Color.White)
+                        Icon(Signs.PowerSettingsNew, "Power", Modifier.size(pt(18f)), Color.White)
                     }
                 }
             }
@@ -737,22 +724,16 @@ fun ControlCenter(
                     .clickable { gallery = true }.padding(horizontal = 18.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Rounded.AddCircle, null, Modifier.size(19.dp), Color.White)
+                Icon(Signs.AddCircle, null, Modifier.size(19.dp), Color.White)
                 Spacer(Modifier.width(6.dp))
                 Text("Add a Control", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             }
         }
 
-        AnimatedVisibility(
-            visible = gallery,
-            modifier = Modifier.zIndex(2f),
-            enter = slideInVertically(spring(dampingRatio = 0.86f, stiffness = 320f)) { it } + fadeIn(tween(120)),
-            exit = slideOutVertically(tween(240)) { it } + fadeOut(tween(240))
-        ) {
+        Sheet(gallery, { gallery = false }, Modifier.zIndex(2f)) {
             Gallery(
                 apps = apps,
                 used = slots.map { it.id }.toSet(),
-                topInset = topInset,
                 onSearchPanel = {
                     PanelHands.running?.look(latestClose) { found ->
                         LauncherState.updateTiles(found)
@@ -822,7 +803,7 @@ fun ControlCenter(
         }
         AnimatedVisibility(
             visible = note != null, modifier = Modifier.align(Alignment.BottomCenter).zIndex(4f).navigationBarsPadding().padding(horizontal = 24.dp, vertical = 26.dp),
-            enter = slideInVertically(spring(dampingRatio = 0.86f, stiffness = 320f)) { it / 2 } + fadeIn(tween(160)), exit = fadeOut(tween(200))
+            enter = slideInVertically(Motion.sheet()) { it / 2 } + fadeIn(tween(160)), exit = fadeOut(tween(200))
         ) {
             val last = remember { arrayOfNulls<PhoneControls.Note>(1) }
             if (note != null) last[0] = note
@@ -835,7 +816,7 @@ fun ControlCenter(
                     if (told.id != null) Column(horizontalAlignment = Alignment.End) {
                         @Composable
                         fun Word(words: String, onTap: () -> Unit) = Text(
-                            words, color = Color(0xFF64B5FF), fontSize = ptText(14f), fontWeight = FontWeight.SemiBold, maxLines = 1,
+                            words, color = Color(0xFF0A84FF), fontSize = ptText(14f), fontWeight = FontWeight.SemiBold, maxLines = 1,
                             modifier = Modifier.clip(CircleShape).clickable {
                                 PhoneControls.note = null
                                 onTap()
@@ -865,7 +846,7 @@ fun ControlCenter(
             exit = fadeOut(tween(150)) + scaleOut(Motion.fold(), 0.35f, from)
         ) {
             Box(
-                Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f))
+                Modifier.fillMaxSize().background(Color.Black.copy(alpha = Ios.SHEET_DIM))
                     .pointerInput(Unit) { detectTapGestures { player = false } }
                     .padding(start = side, end = side, top = topInset),
                 contentAlignment = Alignment.Center
@@ -949,14 +930,14 @@ private fun Tile(
             slot.id == "media" -> MediaTile(slot.w, slot.h, controls.audio, controls.playing, controls.visible, onPlayer)
 
             slot.id == "brightness" ->
-                Slider(cell, Icons.Rounded.LightMode, "Brightness", controls.brightness, Color(0xFFFFCC00), controls.setBrightness, onHold)
+                Slider(cell, Signs.LightMode, "Brightness", controls.brightness, Color(0xFFFFCC00), controls.setBrightness, onHold)
 
             slot.id == "volume" ->
-                Slider(cell, Icons.Rounded.VolumeUp, "Volume", controls.volume, Color(0xFF0A84FF), controls.setVolume, onHold)
+                Slider(cell, Signs.VolumeUp, "Volume", controls.volume, Color(0xFF0A84FF), controls.setVolume, onHold)
 
             kind != null -> {
                 val on = controls.on(slot.id)
-                val icon = if (slot.id == "ringer" && controls.vibrating) Icons.Rounded.Vibration else kind.icon
+                val icon = if (slot.id == "ringer" && controls.vibrating) Signs.Vibration else kind.icon
                 Launchable(slot, cell, kind.label, on, tintOf(slot.id), said = controls.said(slot.id), ring = slot.id == "focus", onHold = onHold, onClick = { controls.act(slot.id) }) { size ->
                     if (slot.id == "assistant") {
                         SiriOrb(size * 0.6f)
@@ -1127,6 +1108,8 @@ internal fun Slider(cell: Dp, icon: ImageVector, label: String, value: Float, ti
     val latest by rememberUpdatedState(onChange)
     val latestHold by rememberUpdatedState(onHold)
     val latestValue by rememberUpdatedState(value)
+    val under = remember { mutableStateOf(false) }
+    TapAtEnds({ under.value }) { value }
     Box(
         Modifier
             .fillMaxSize()
@@ -1137,6 +1120,7 @@ internal fun Slider(cell: Dp, icon: ImageVector, label: String, value: Float, ti
                     val down = awaitFirstDown()
                     down.consume()
                     val start = latestValue
+                    under.value = true
                     var still = latestHold != null
                     while (true) {
                         // A finger that rests on it without moving asks for more than the level.
@@ -1153,6 +1137,7 @@ internal fun Slider(cell: Dp, icon: ImageVector, label: String, value: Float, ti
                         change.consume()
                         if (!change.pressed) break
                     }
+                    under.value = false
                 }
             }
     ) {
@@ -1177,92 +1162,80 @@ internal fun Slider(cell: Dp, icon: ImageVector, label: String, value: Float, ti
  */
 @Composable
 private fun Gallery(
-    apps: List<InstalledApp>, used: Set<String>, topInset: Dp, onAdd: (String) -> Unit, onSearchPanel: () -> Unit, onSetUp: () -> Unit, onClose: () -> Unit
+    apps: List<InstalledApp>, used: Set<String>, onAdd: (String) -> Unit, onSearchPanel: () -> Unit, onSetUp: () -> Unit, onClose: () -> Unit
 ) {
     val context = LocalContext.current
     var query by remember { mutableStateOf("") }
-    val latestClose by rememberUpdatedState(onClose)
     val wanted = query.trim()
     val here = remember { controlKinds.filter { kind -> kind.app == null || context.packageManager.getLaunchIntentForPackage(kind.app) != null } }
     val kinds = here.filter { it.answers(wanted) }
     val known = remember { controlKinds.flatMap { kind -> kind.tiles.map { it.lowercase() } }.toSet() }
     val tiles = LauncherState.tiles.filter { it.lowercase() !in known && it.contains(wanted, ignoreCase = true) }
     val openable = apps.filter { it.label.contains(wanted, ignoreCase = true) }
-    Column(
-        Modifier
-            .fillMaxSize()
-            .padding(top = topInset + 10.dp)
-            .clip(RoundedCornerShape(topStart = 38.dp, topEnd = 38.dp))
-            .background(Color(0xF52A2C30))
-            .pointerInput(Unit) { detectTapGestures { } }
-            .imePadding()
-            .padding(horizontal = pt(18f))
-    ) {
-        // The handle: tapping it or pulling it down puts the sheet away.
-        Box(
-            Modifier.fillMaxWidth().height(26.dp).clickable(onClick = onClose).semantics { contentDescription = "Close" }
-                .pointerInput(Unit) { detectVerticalDragGestures { _, amount -> if (amount > 6f) latestClose() } },
-            contentAlignment = Alignment.Center
-        ) { Box(Modifier.width(pt(36f)).height(5.dp).background(Color.White.copy(alpha = 0.35f), CircleShape)) }
-        CompositionLocalProvider(LocalGlassModule provides true) {
-            SearchField(query, "Search Controls", centred = true, onChange = { query = it }, onGo = {
-                val first = kinds.firstOrNull { it.id !in used }?.id ?: tiles.firstOrNull()?.let { TILE_PREFIX + it } ?: openable.firstOrNull()?.let { APP_PREFIX + it.key }
-                if (first != null) onAdd(first)
-            })
-        }
-        Bouncy(Modifier.fillMaxSize()) { LazyVerticalGrid(
-            columns = GridCells.Fixed(CONTROL_COLUMNS),
-            flingBehavior = iosFling(),
-            verticalArrangement = Arrangement.spacedBy(pt(20f)),
-            contentPadding = PaddingValues(top = pt(22f), bottom = 60.dp),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            ControlGroup.entries.forEach { group ->
-                val shown = kinds.filter { it.group == group }
-                if (shown.isEmpty()) return@forEach
-                item(key = "group " + group.name, span = { GridItemSpan(maxLineSpan) }) { GalleryTitle(group.title) }
-                items(shown, key = { it.id }) { kind ->
-                    GalleryItem(kind.label, kind.id in used, onClick = { onAdd(kind.id) }) {
-                        Box(
-                            Modifier.size(pt(62f)).background(Color.White.copy(alpha = 0.1f), CircleShape), contentAlignment = Alignment.Center
-                        ) { if (kind.id == "assistant") SiriOrb(pt(32f)) else Icon(kind.icon, null, Modifier.size(pt(27f)), Color.White) }
-                    }
+    Box(Modifier.imePadding()) {
+        SheetCard("Add a Control", onClose, high = 0.88f) {
+            Column(Modifier.fillMaxSize().padding(horizontal = pt(18f))) {
+                CompositionLocalProvider(LocalGlassModule provides true) {
+                    SearchField(query, "Search Controls", centred = true, onChange = { query = it }, onGo = {
+                        val first = kinds.firstOrNull { it.id !in used }?.id ?: tiles.firstOrNull()?.let { TILE_PREFIX + it } ?: openable.firstOrNull()?.let { APP_PREFIX + it.key }
+                        if (first != null) onAdd(first)
+                    })
                 }
-            }
-            if (wanted.isEmpty() || tiles.isNotEmpty() || kinds.isEmpty()) {
-                item(key = "samsung title", span = { GridItemSpan(maxLineSpan) }) { GalleryTitle("Samsung's Own Buttons") }
-                items(tiles, key = { TILE_PREFIX + it }) { name ->
-                    GalleryItem(name, TILE_PREFIX + name in used, onClick = { onAdd(TILE_PREFIX + name) }) {
-                        Box(Modifier.size(pt(62f)).background(Color.White.copy(alpha = 0.1f), CircleShape), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.GridView, null, Modifier.size(pt(27f)), Color.White)
+                Bouncy(Modifier.fillMaxSize(), top = false) { LazyVerticalGrid(
+                    columns = GridCells.Fixed(CONTROL_COLUMNS),
+                    flingBehavior = iosFling(),
+                    verticalArrangement = Arrangement.spacedBy(pt(20f)),
+                    contentPadding = PaddingValues(top = pt(22f), bottom = 60.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    ControlGroup.entries.forEach { group ->
+                        val shown = kinds.filter { it.group == group }
+                        if (shown.isEmpty()) return@forEach
+                        item(key = "group " + group.name, span = { GridItemSpan(maxLineSpan) }) { GalleryTitle(group.title) }
+                        items(shown, key = { it.id }) { kind ->
+                            GalleryItem(kind.label, kind.id in used, onClick = { onAdd(kind.id) }) {
+                                Box(
+                                    Modifier.size(pt(62f)).background(Color.White.copy(alpha = 0.1f), CircleShape), contentAlignment = Alignment.Center
+                                ) { if (kind.id == "assistant") SiriOrb(pt(32f)) else Icon(kind.icon, null, Modifier.size(pt(27f)), Color.White) }
+                            }
                         }
                     }
-                }
-                item(key = "samsung words", span = { GridItemSpan(maxLineSpan) }) {
-                    val ready = PanelHands.running != null
-                    Column(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(pt(22f))).background(Color.White.copy(alpha = 0.08f))
-                            .clickable { if (ready) onSearchPanel() else onSetUp() }.padding(horizontal = pt(18f), vertical = pt(13f))
-                    ) {
-                        Text(
-                            if (!ready) "Use Every Button of Samsung's Panel" else if (LauncherState.tiles.isEmpty()) "Find Samsung's Buttons" else "Look Again",
-                            color = Color(0xFF64B5FF), fontSize = ptText(16f), fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            if (ready) "Opens Samsung's panel for a moment and lists every button in it here, by its own name."
-                            else "Android lets no app switch Wi-Fi, mobile data or the hotspot. With one more permission SKUI presses Samsung's own buttons for you.",
-                            color = Color.White.copy(alpha = 0.62f), fontSize = ptText(13f), lineHeight = ptText(17f)
-                        )
+                    if (wanted.isEmpty() || tiles.isNotEmpty() || kinds.isEmpty()) {
+                        item(key = "samsung title", span = { GridItemSpan(maxLineSpan) }) { GalleryTitle("Samsung's Own Buttons") }
+                        items(tiles, key = { TILE_PREFIX + it }) { name ->
+                            GalleryItem(name, TILE_PREFIX + name in used, onClick = { onAdd(TILE_PREFIX + name) }) {
+                                Box(Modifier.size(pt(62f)).background(Color.White.copy(alpha = 0.1f), CircleShape), contentAlignment = Alignment.Center) {
+                                    Icon(Signs.GridView, null, Modifier.size(pt(27f)), Color.White)
+                                }
+                            }
+                        }
+                        item(key = "samsung words", span = { GridItemSpan(maxLineSpan) }) {
+                            val ready = PanelHands.running != null
+                            Column(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(pt(22f))).background(Color.White.copy(alpha = 0.08f))
+                                    .clickable { if (ready) onSearchPanel() else onSetUp() }.padding(horizontal = pt(18f), vertical = pt(13f))
+                            ) {
+                                Text(
+                                    if (!ready) "Use Every Button of Samsung's Panel" else if (LauncherState.tiles.isEmpty()) "Find Samsung's Buttons" else "Look Again",
+                                    color = Color(0xFF0A84FF), fontSize = ptText(16f), fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    if (ready) "Opens Samsung's panel for a moment and lists every button in it here, by its own name."
+                                    else "Android lets no app switch Wi-Fi, mobile data or the hotspot. With one more permission SKUI presses Samsung's own buttons for you.",
+                                    color = Color.White.copy(alpha = 0.62f), fontSize = ptText(13f), lineHeight = ptText(17f)
+                                )
+                            }
+                        }
                     }
-                }
+                    if (openable.isNotEmpty()) {
+                        item(key = "apps title", span = { GridItemSpan(maxLineSpan) }) { GalleryTitle("Apps") }
+                    }
+                    items(openable, key = { APP_PREFIX + it.key }) { app ->
+                        GalleryItem(app.label, APP_PREFIX + app.key in used, onClick = { onAdd(APP_PREFIX + app.key) }) { AppArt(app, pt(62f)) }
+                    }
+                } }
             }
-            if (openable.isNotEmpty()) {
-                item(key = "apps title", span = { GridItemSpan(maxLineSpan) }) { GalleryTitle("Apps") }
-            }
-            items(openable, key = { APP_PREFIX + it.key }) { app ->
-                GalleryItem(app.label, APP_PREFIX + app.key in used, onClick = { onAdd(APP_PREFIX + app.key) }) { AppArt(app, pt(62f)) }
-            }
-        } }
+        }
     }
 }
 
@@ -1281,7 +1254,7 @@ private fun GalleryItem(label: String, added: Boolean, onClick: () -> Unit, art:
             Box(Modifier.graphicsLayer { alpha = if (added) 0.45f else 1f }) { art() }
             if (added) Box(
                 Modifier.align(Alignment.TopEnd).size(pt(20f)).background(Color(0xFF30D158), CircleShape), contentAlignment = Alignment.Center
-            ) { Icon(Icons.Rounded.Check, null, Modifier.size(pt(14f)), Color.White) }
+            ) { Icon(Signs.Check, null, Modifier.size(pt(14f)), Color.White) }
         }
         Spacer(Modifier.height(6.dp))
         Text(
@@ -1291,10 +1264,17 @@ private fun GalleryItem(label: String, added: Boolean, onClick: () -> Unit, art:
     }
 }
 
+/** How everything stood at one moment. */
+private class Standing(
+    val playing: Boolean, val rotation: Boolean, val vibrating: Boolean, val saving: Boolean, val syncing: Boolean, val located: Boolean, val touching: Boolean, val others: Set<String>,
+    val staysOn: String
+)
+
 @Composable
 internal fun rememberControls(visible: Boolean, onClose: () -> Unit, onDetail: (Detail) -> Unit): Controls {
     val context = LocalContext.current
     val audio = remember { context.getSystemService(AudioManager::class.java) }
+    val taps = LocalTaps.current
     val torch = rememberTorch()
     val connection = rememberConnectivity(1000L, visible, closely = true)
     var playing by remember { mutableStateOf(false) }
@@ -1320,17 +1300,27 @@ internal fun rememberControls(visible: Boolean, onClose: () -> Unit, onDetail: (
             brightness = system(Settings.System.SCREEN_BRIGHTNESS, 128) / 255f
         }
         while (visible) {
-            playing = audio.isMusicActive
-            rotationLocked = system(Settings.System.ACCELEROMETER_ROTATION, 1) == 0
-            vibrating = audio.ringerMode != AudioManager.RINGER_MODE_NORMAL
-            saving = context.getSystemService(PowerManager::class.java).isPowerSaveMode
-            syncing = runCatching { ContentResolver.getMasterSyncAutomatically() }.getOrDefault(false)
-            located = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
-                runCatching { context.getSystemService(LocationManager::class.java).isLocationEnabled }.getOrDefault(false)
-            touching = runCatching { NfcAdapter.getDefaultAdapter(context)?.isEnabled == true }.getOrDefault(false)
-            // Three of them also stand under the brightness, whether they are in the panel or not.
-            others = (LauncherState.controls.map { it.id } + listOf("dark", "eyecomfort", "autobright")).distinct().filter { PhoneControls.isOn(context, it, audio) }.toSet()
-            staysOn = PhoneControls.timeout(context)
+            // Android is asked a dozen things here, each of which is a call to another process. While the panel is on its way none of them may keep a frame waiting.
+            val seen = withContext(Dispatchers.Default) {
+                Standing(
+                    audio.isMusicActive, system(Settings.System.ACCELEROMETER_ROTATION, 1) == 0, audio.ringerMode != AudioManager.RINGER_MODE_NORMAL,
+                    context.getSystemService(PowerManager::class.java).isPowerSaveMode, runCatching { ContentResolver.getMasterSyncAutomatically() }.getOrDefault(false),
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && runCatching { context.getSystemService(LocationManager::class.java).isLocationEnabled }.getOrDefault(false),
+                    runCatching { NfcAdapter.getDefaultAdapter(context)?.isEnabled == true }.getOrDefault(false),
+                    // Three of them also stand under the brightness, whether they are in the panel or not.
+                    (LauncherState.controls.map { it.id } + listOf("dark", "eyecomfort", "autobright")).distinct().filter { PhoneControls.isOn(context, it, audio) }.toSet(),
+                    PhoneControls.timeout(context)
+                )
+            }
+            playing = seen.playing
+            rotationLocked = seen.rotation
+            vibrating = seen.vibrating
+            saving = seen.saving
+            syncing = seen.syncing
+            located = seen.located
+            touching = seen.touching
+            others = seen.others
+            staysOn = seen.staysOn
             delay(500L)
         }
     }
@@ -1346,46 +1336,52 @@ internal fun rememberControls(visible: Boolean, onClose: () -> Unit, onDetail: (
         }
     }
 
+    val stands: (String) -> Boolean = { id ->
+        PhoneControls.pending[id] ?: when (id) {
+            "airplane" -> connection.airplane
+            "wifi" -> connection.wifiOn
+            "bluetooth" -> connection.bluetooth
+            "data" -> connection.dataOn && !connection.airplane
+            "hotspot" -> connection.hotspot == true
+            "focus" -> connection.focus
+            "torch" -> torch.on
+            "rotation" -> rotationLocked
+            "ringer" -> vibrating
+            "saver" -> saving
+            "sync" -> syncing
+            "location" -> located
+            "nfc" -> touching
+            else -> id in others
+        }
+    }
+
     return Controls(
         audio = audio,
         connection = connection,
         playing = PhoneFeed.media?.playing ?: playing,
         visible = visible,
         vibrating = vibrating,
-        on = { id ->
-            PhoneControls.pending[id] ?: when (id) {
-                "airplane" -> connection.airplane
-                "wifi" -> connection.wifiOn
-                "bluetooth" -> connection.bluetooth
-                "data" -> connection.dataOn && !connection.airplane
-                "hotspot" -> connection.hotspot == true
-                "focus" -> connection.focus
-                "torch" -> torch.on
-                "rotation" -> rotationLocked
-                "ringer" -> vibrating
-                "saver" -> saving
-                "sync" -> syncing
-                "location" -> located
-                "nfc" -> touching
-                else -> id in others
-            }
-        },
+        on = stands,
         brightness = brightness,
         volume = volume,
         setBrightness = { value ->
             changeSystem {
+                // A finger moves far more often than there are steps, and each step goes through Android's settings.
+                val step = (value * 255).toInt().coerceIn(1, 255)
+                val before = (brightness * 255).toInt().coerceIn(1, 255)
                 brightness = value
-                Settings.System.putInt(
-                    context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, (value * 255).toInt().coerceIn(1, 255)
-                )
+                if (step != before) Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, step)
             }
         },
         setVolume = { value ->
+            val step = (value * maxVolume).roundToInt()
+            val before = (volume * maxVolume).roundToInt()
             volume = value
-            runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, (value * maxVolume).roundToInt(), 0) }
+            if (step != before) runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, step, 0) }
         },
         act = { id ->
             last = id to SystemClock.uptimeMillis()
+            taps.play(if (stands(id)) Tap.Off else Tap.On)
             when (id) {
                 // As on iOS 27, its panel opens in the island as the light goes on.
                 "torch" -> {

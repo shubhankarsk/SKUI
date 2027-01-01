@@ -15,7 +15,6 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -40,16 +39,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.EmojiEmotions
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -67,9 +56,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -79,7 +65,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
@@ -125,6 +110,7 @@ class StudioActivity : ComponentActivity() {
     /** It hides the status bar and draws all of the screen itself, so nothing of what SKUI lays over other apps may lie over it. */
     override fun onResume() {
         super.onResume()
+        Need.looks++
         Front.set(this, true)
     }
 
@@ -174,6 +160,7 @@ class StudioActivity : ComponentActivity() {
         val bars = WindowCompat.getInsetsController(window, window.decorView)
         bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         bars.hide(WindowInsetsCompat.Type.statusBars())
+        window.swift()
         val fromLock = Studio.fromLock(intent)
         thread { LockDesigns.settle() }
         setContent {
@@ -267,27 +254,6 @@ internal fun ScenePhoto(look: LockLook?) {
     if (look != null) Image(look.photo, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
     // The phone's own wallpaper, which Android shows to no app, or a picture that is still being made.
     else Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF3E5573), Color(0xFF1B2433)))))
-}
-
-/** Home as it will look: its picture, with places for icons and a Dock. */
-@Composable
-internal fun HomePreview(picture: ImageBitmap?) {
-    Box(Modifier.fillMaxSize().background(Color(0xFF1B2433))) {
-        if (picture != null) Image(picture, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        Canvas(Modifier.fillMaxSize()) {
-            val unit = size.width / Ios.SCREEN
-            val side = Ios.ICON * unit
-            val step = (size.width - 2 * 24f * unit - side) / 3f
-            val round = CornerRadius(side * 0.26f)
-            for (row in 0 until 6) for (column in 0 until 4) {
-                drawRoundRect(Color.White.copy(alpha = 0.3f), Offset(24f * unit + column * step, (92f + row * 100f) * unit), Size(side, side), round)
-            }
-            val dock = Size(size.width - 24f * unit, 96f * unit)
-            val top = size.height - dock.height - 14f * unit
-            drawRoundRect(Color.White.copy(alpha = 0.22f), Offset(12f * unit, top), dock, CornerRadius(36f * unit))
-            for (column in 0 until 4) drawRoundRect(Color.White.copy(alpha = 0.4f), Offset(27f * unit + column * (step - 2f * unit), top + 16f * unit), Size(side, side), round)
-        }
-    }
 }
 
 @Composable
@@ -407,7 +373,7 @@ internal fun LockStudio(fromLock: Boolean, place: String, busy: Boolean, onPick:
                 if (closing || split.value > 0.5f || apart.value < 0.5f || over != Place.Cards || focusing) return@awaitEachGesture
                 val from = at.value
                 val rose = rise.value
-                val speed = VelocityTracker()
+                val speed = FingerSpeed()
                 var way = 0
                 while (true) {
                     val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
@@ -512,7 +478,7 @@ internal fun LockStudio(fromLock: Boolean, place: String, busy: Boolean, onPick:
         if (split.value < 0.5f && !closing && apart.value > 0.5f) {
             // Waits under the card that is pushed up.
             RoundSign(
-                Icons.Rounded.Delete, "Delete this Lock Screen",
+                Signs.Delete, "Delete this Lock Screen",
                 chrome.align(Alignment.BottomCenter).padding(bottom = pt(112f)).graphicsLayer {
                     alpha = rise.value.coerceIn(0f, 1f)
                     scaleX = 0.5f + 0.5f * rise.value.coerceIn(0f, 1f)
@@ -531,14 +497,14 @@ internal fun LockStudio(fromLock: Boolean, place: String, busy: Boolean, onPick:
             }
             Box(chrome.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = pt(26f)).padding(bottom = pt(38f))) {
                 RoundSign(
-                    Icons.Rounded.DarkMode, if (shown.focus) "Comes with Do Not Disturb, on" else "Comes with Do Not Disturb", Modifier.align(Alignment.CenterStart),
+                    Signs.DarkMode, if (shown.focus) "Comes with Do Not Disturb, on" else "Comes with Do Not Disturb", Modifier.align(Alignment.CenterStart),
                     fill = if (shown.focus) Color(0xFF5E5CE6) else Color.White.copy(alpha = 0.18f)
                 ) { focusing = true }
                 PillButton("Customize", Modifier.align(Alignment.Center)) {
                     scope.launch { rise.animateTo(0f, iosFloat(0.3f, 0.9f)) }
                     scope.launch { split.animateTo(1f, iosFloat(0.42f, 0.84f)) }
                 }
-                RoundSign(Icons.Rounded.Add, "Add a new Lock Screen", Modifier.align(Alignment.CenterEnd), fill = Color(0xFF0A84FF)) { over = Place.Adding }
+                RoundSign(Signs.Add, "Add a new Lock Screen", Modifier.align(Alignment.CenterEnd), fill = Color(0xFF0A84FF)) { over = Place.Adding }
             }
         }
 
@@ -547,14 +513,16 @@ internal fun LockStudio(fromLock: Boolean, place: String, busy: Boolean, onPick:
             val inset = rememberTopInset()
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = (1f - apart.value * 3f).coerceIn(0f, 1f) }) {
                 IosStatusBar(inset, onNotifications = { }, onControls = { }, lead = StatusLead.Network, grabber = true)
-                if (LauncherState.prefs.showIsland) DynamicIsland(Modifier.align(Alignment.TopCenter).padding(top = ((inset - 34.dp) / 2).coerceAtLeast(2.dp)), locked = true)
+                if (LauncherState.prefs.showIsland) DynamicIsland(Modifier.align(Alignment.TopCenter).padding(top = rememberIslandTop()), locked = true)
             }
         }
 
-        if (focusing) FocusCard(shown, Modifier.align(Alignment.BottomCenter)) { focusing = false }
+        val shownLook = rememberLook(shown, 270)
+        val behindCard = remember(shownLook) { GlassPhoto(shownLook?.backdrop, shownLook?.frosted, shownLook?.light ?: 0.3f, soft = shownLook?.soft) }
+        Sheet(focusing, { focusing = false }) { CompositionLocalProvider(LocalGlassPhoto provides behindCard) { FocusCard(shown) { focusing = false } } }
 
         val top = over
-        Rising(top == Place.Adding) {
+        Sheet(top == Place.Adding, { over = Place.Cards }, dim = 0f) {
             AddScreen(facts, busy, onPick, onClose = { over = Place.Cards }) { over = Place.Lock(it, true) }
         }
         if (top is Place.Lock) key(top.design.id) {
@@ -581,38 +549,20 @@ internal fun LockStudio(fromLock: Boolean, place: String, busy: Boolean, onPick:
 /** The corner of an iPhone's screen, which its cards keep. */
 private val pt55 = 53.dp
 
-/** Slides [content] up over everything, and down again. */
-@Composable
-internal fun BoxScope.Rising(shown: Boolean, content: @Composable BoxScope.() -> Unit) {
-    val up = remember { Animatable(0f) }
-    LaunchedEffect(shown) { up.animateTo(if (shown) 1f else 0f, iosFloat(0.42f, 0.95f)) }
-    if (!shown && up.value < 0.002f) return
-    Box(Modifier.matchParentSize().graphicsLayer { translationY = (1f - up.value).coerceAtLeast(0f) * size.height }) { content() }
-}
-
 /** Ties a lock screen to Do Not Disturb, as iOS ties one to a Focus. */
 @Composable
-private fun FocusCard(design: LockDesign, modifier: Modifier, onClose: () -> Unit) {
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)).pointerInput(Unit) { detectTapGestures { onClose() } })
-    Column(
-        modifier.padding(pt(10f)).fillMaxWidth().clip(RoundedCornerShape(pt(38f))).background(Color(0xFF1C1C1E)).pointerInput(Unit) { detectTapGestures { } }
-            .padding(horizontal = pt(20f), vertical = pt(20f))
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Focus", color = Color.White, fontSize = ptText(20f), fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            RoundSign(Icons.Rounded.Close, "Close", side = 32f, onClick = onClose)
-        }
-        Spacer(Modifier.height(pt(14f)))
+private fun FocusCard(design: LockDesign, onClose: () -> Unit) {
+    SheetCard("Focus", onClose) {
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(pt(22f))).background(Color.White.copy(alpha = 0.09f)).padding(pt(14f)), verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Rounded.DarkMode, null, Modifier.size(pt(26f)), Color(0xFF8E8CFF))
+            Icon(Signs.DarkMode, null, Modifier.size(pt(26f)), Color(0xFF8E8CFF))
             Text("Do Not Disturb", color = Color.White, fontSize = ptText(17f), modifier = Modifier.padding(start = pt(12f)).weight(1f))
             IosSwitch(design.focus, "Comes with Do Not Disturb") { on -> LockDesigns.put(design.copy(focus = on), on = false) }
         }
         Text(
             "This Lock Screen and its Home Screen come up by themselves while Do Not Disturb is on.", color = Color.White.copy(alpha = 0.6f), fontSize = ptText(13.5f),
-            lineHeight = ptText(18f), modifier = Modifier.padding(start = pt(6f), top = pt(10f), bottom = pt(14f))
+            lineHeight = ptText(18f), modifier = Modifier.padding(start = pt(6f), top = pt(10f))
         )
     }
 }
@@ -622,6 +572,8 @@ private fun fresh(scene: Scene) = LockDesign(System.currentTimeMillis(), scene)
 
 /** The colors and emoji that a new lock screen may begin with. */
 private val beginnings: List<Pair<String, List<LockDesign>>> = listOf(
+    "SKUI" to (OwnWallpaper.looks.indices - OwnWallpaper.COLOR).map { LockDesign(0L, Scene.Own, style = it) } +
+        listOf(0xFF7C5CFF, 0xFF0E9F8E, 0xFFE0457B, 0xFFC9822B, 0xFF5B6B8C).map { LockDesign(0L, Scene.Own, style = OwnWallpaper.COLOR, hue = it.toInt()) },
     "Color" to listOf(0xFF3A7BD5 to 0, 0xFFD6409F to 2, 0xFFF76B15 to 0, 0xFF30A46C to 1, 0xFF8E4EC6 to 2, 0xFF12A594 to 0).map { (hue, style) ->
         LockDesign(0L, Scene.Tint, hue = hue.toInt(), style = style)
     },
@@ -638,21 +590,21 @@ private fun AddScreen(facts: LockFacts, busy: Boolean, onPick: (Boolean, (List<S
             Modifier.fillMaxWidth().padding(start = pt(20f), end = pt(16f), top = maxOf(rememberTopInset(), pt(44f)) + pt(10f), bottom = pt(16f)), verticalAlignment = Alignment.CenterVertically
         ) {
             Text("Add New Wallpaper", color = Color.White, fontSize = ptText(24f), lineHeight = ptText(30f), fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1)
-            RoundSign(Icons.Rounded.Close, "Close", side = 36f, onClick = onClose)
+            RoundSign(Signs.Close, "Close", side = 36f, onClick = onClose)
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = pt(14f)), horizontalArrangement = Arrangement.SpaceBetween) {
-            Kind(Icons.Rounded.PhotoLibrary, "Photos", Color(0xFF0A84FF)) { onPick(false) { names -> onMake(fresh(Scene.Photo).copy(photos = names.take(1))) } }
-            Kind(Icons.Rounded.Shuffle, "Photo Shuffle", Color(0xFF5E5CE6)) { onPick(true) { names -> onMake(fresh(Scene.Shuffle).copy(photos = names)) } }
-            Kind(Icons.Rounded.EmojiEmotions, "Emoji", Color(0xFFFF9F0A)) { onMake(fresh(Scene.Emoji).copy(emoji = "🌻🍋", hue = 0xFFFFB224.toInt(), style = 1)) }
-            Kind(Icons.Rounded.WbSunny, "Weather", Color(0xFF32ADE6)) { onMake(fresh(Scene.Weather)) }
-            Kind(Icons.Rounded.Palette, "Color", Color(0xFFFF375F)) { onMake(fresh(Scene.Tint)) }
+            Kind(Signs.PhotoLibrary, "Photos", Color(0xFF0A84FF)) { onPick(false) { names -> onMake(fresh(Scene.Photo).copy(photos = names.take(1))) } }
+            Kind(Signs.Shuffle, "Photo Shuffle", Color(0xFF5E5CE6)) { onPick(true) { names -> onMake(fresh(Scene.Shuffle).copy(photos = names)) } }
+            Kind(Signs.EmojiEmotions, "Emoji", Color(0xFFFF9F0A)) { onMake(fresh(Scene.Emoji).copy(emoji = "🌻🍋", hue = 0xFFFFB224.toInt(), style = 1)) }
+            Kind(Signs.WbSunny, "Weather", Color(0xFF32ADE6)) { onMake(fresh(Scene.Weather)) }
+            Kind(Signs.Palette, "Color", Color(0xFFFF375F)) { onMake(fresh(Scene.Tint)) }
         }
         Text(
             if (busy) "Getting your photos ready…" else "", color = Color.White.copy(alpha = 0.7f), fontSize = ptText(14f), lineHeight = ptText(18f),
             modifier = Modifier.padding(start = pt(20f), top = pt(12f))
         )
         val weather = LockDesign(0L, Scene.Weather, line = "weather", widgets = listOf("weather", "rain", "sun", "humidity"))
-        (listOf("Weather" to listOf(weather)) + beginnings).forEach { (title, list) ->
+        (beginnings.take(1) + ("Weather" to listOf(weather)) + beginnings.drop(1)).forEach { (title, list) ->
             Text(title, color = Color.White, fontSize = ptText(20f), lineHeight = ptText(26f), fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = pt(20f), top = pt(14f), bottom = pt(10f)))
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = pt(20f)), horizontalArrangement = Arrangement.spacedBy(pt(12f))) {
                 list.forEach { design ->
@@ -662,10 +614,11 @@ private fun AddScreen(facts: LockFacts, busy: Boolean, onPick: (Boolean, (List<S
                     }
                 }
             }
-            if (title == "Weather" && LauncherState.prefs.siriCity.isBlank()) Text(
-                "For the weather where you are, name your city in SKUI Settings, Siri.", color = Color.White.copy(alpha = 0.6f), fontSize = ptText(13f), lineHeight = ptText(17f),
-                modifier = Modifier.padding(start = pt(20f), end = pt(20f), top = pt(8f))
-            )
+            val lacks = if (title == "Weather" && facts.sky == null) Need.weather(LauncherState.prefs.siriCity).takeIf { it.step != null } else null
+            if (lacks != null) Row(Modifier.fillMaxWidth().padding(start = pt(20f), end = pt(20f), top = pt(10f)), verticalAlignment = Alignment.CenterVertically) {
+                Text(lacks.words, color = Color.White.copy(alpha = 0.7f), fontSize = ptText(14f), lineHeight = ptText(18f), modifier = Modifier.weight(1f))
+                NeedButton(lacks, Modifier.padding(start = pt(10f)))
+            }
         }
         Spacer(Modifier.height(pt(60f)))
     }

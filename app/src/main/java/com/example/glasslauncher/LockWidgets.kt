@@ -21,21 +21,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Alarm
-import androidx.compose.material.icons.rounded.BatteryFull
-import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.CalendarToday
-import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material.icons.rounded.Umbrella
-import androidx.compose.material.icons.rounded.WaterDrop
-import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -78,7 +69,9 @@ import kotlinx.coroutines.withContext
 
 /** Everything the lock screen can tell, as far as it is known. */
 internal class LockFacts(
-    val battery: Battery, val buds: Int, val sky: Sky?, val events: List<DayEvent>?, val alarm: Long, val minute: Long, val hours24: Boolean, val now: LocalDateTime
+    val battery: Battery, val buds: Int, val sky: Sky?, val events: List<DayEvent>?, val alarm: Long, val minute: Long, val hours24: Boolean, val now: LocalDateTime,
+    /** SKUI may see devices nearby, which it takes to know how full the earbuds are. */
+    val devices: Boolean = true
 )
 
 /** One kind of widget for the row under the clock, and whether its [section] of the list is the first of its app. */
@@ -112,17 +105,29 @@ internal fun rememberLockFacts(designs: List<LockDesign>): LockFacts {
     val sky = rememberSky(LauncherState.prefs.siriCity, kinds.any { it in skyKinds } || designs.any { it.scene == Scene.Weather })
     // On a locked phone the time of an event may show without what it is.
     val named = LauncherState.prefs.lockEvents || !context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
-    val events by produceState<List<DayEvent>?>(emptyList(), "event" in kinds, minute, named) {
+    val events by produceState<List<DayEvent>?>(emptyList(), "event" in kinds, minute, named, Need.looks) {
         if ("event" in kinds) value = withContext(Dispatchers.IO) { context.planned() }?.map { if (named) it else it.unnamed() }
     }
-    val buds by produceState(-1, "buds" in kinds || "battery" in kinds) {
+    val buds by produceState(-1, "buds" in kinds || "battery" in kinds, Need.looks) {
         while ("buds" in kinds || "battery" in kinds) {
             value = withContext(Dispatchers.IO) { context.budsBattery() }
             delay(30_000L)
         }
     }
     val alarm = remember(minute, kinds) { if ("alarm" in kinds) context.nextAlarm() else 0L }
-    return LockFacts(battery, buds, sky, events, alarm, minute, DateFormat.is24HourFormat(context), LocalDateTime.now())
+    val devices = remember(minute, Need.looks) { Earbuds.allowed(context) }
+    return LockFacts(battery, buds, sky, events, alarm, minute, DateFormat.is24HourFormat(context), LocalDateTime.now(), devices)
+}
+
+/** What the widget or line called [id] lacks, or nothing if it can tell what it is for. No alarm and no event are answers, too. */
+internal fun needOf(id: String, facts: LockFacts): Need? = when (kindOfWidget(id)) {
+    "weather", "humidity", "uv" -> if (facts.sky == null) Need.weather(LauncherState.prefs.siriCity) else null
+    "rain" -> if (facts.sky == null) Need.weather(LauncherState.prefs.siriCity) else if (facts.sky.hours.isEmpty()) Need.Nothing else null
+    "sun" -> if (facts.sky == null) Need.weather(LauncherState.prefs.siriCity) else if (facts.nextSun() == null) Need.Nothing else null
+    "event" -> if (facts.events == null) Need.Calendar else null
+    "buds" -> if (facts.buds >= 0) null else if (!facts.devices) Need.Devices else Need.Buds
+    "battery" -> if (facts.battery.known) null else Need.Nothing
+    else -> null
 }
 
 private fun Context.nextAlarm(): Long = runCatching { getSystemService(AlarmManager::class.java).nextAlarmClock?.triggerTime }.getOrNull() ?: 0L
@@ -209,7 +214,7 @@ internal fun LockHead(
                 part(LockPart.Small) {
                     Text(
                         time, color = ink, fontSize = ptText(17f), lineHeight = ptText(22f), fontWeight = if (own == null) FontWeight.SemiBold else null, fontFamily = own,
-                        style = TextStyle(shadow = soft), maxLines = 1
+                        style = TextStyle(fontFamily = Inter, shadow = soft), maxLines = 1
                     )
                 }
                 Spacer(Modifier.width(pt(12f)))
@@ -219,7 +224,7 @@ internal fun LockHead(
                 AnimatedContent(shown, transitionSpec = { fadeIn(tween(110, 60)) togetherWith fadeOut(tween(70)) }, contentAlignment = Alignment.Center, label = "day") { words ->
                     Text(
                         words, color = ink, fontSize = ptText(if (words.length > 18) minOf(size, 19f) else size), lineHeight = ptText(size + 5f), fontWeight = FontWeight.SemiBold,
-                        style = TextStyle(shadow = soft), maxLines = 1, overflow = TextOverflow.Ellipsis
+                        style = TextStyle(fontFamily = Inter, shadow = soft), maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -236,9 +241,11 @@ internal fun LockHead(
 }
 
 @Composable
-internal fun WidgetRow(widgets: List<String>, facts: LockFacts, ink: Color, badge: @Composable (String) -> Unit = { }) {
-    Row(horizontalArrangement = Arrangement.spacedBy(pt(Ios.PIECE_GAP))) {
-        widgets.forEach { id ->
+internal fun WidgetRow(widgets: List<String>, facts: LockFacts, ink: Color, whole: Boolean = false, badge: @Composable (String) -> Unit = { }) {
+    // On the lock screen itself a widget with nothing to tell steps aside, and comes back with the first thing it knows.
+    val shown = if (whole) widgets else widgets.filter { needOf(it, facts) == null }
+    Row(Modifier.heightIn(min = pt(Ios.PIECE)), horizontalArrangement = Arrangement.spacedBy(pt(Ios.PIECE_GAP))) {
+        shown.forEach { id ->
             Box {
                 WidgetPiece(id, facts, ink)
                 badge(id)
@@ -259,15 +266,18 @@ internal fun WidgetPiece(id: String, facts: LockFacts, ink: Color) {
         Modifier.width(if (wide) side * 2 + pt(Ios.PIECE_GAP) else side).height(side).semantics { contentDescription = widgetWords(id, facts) },
         contentAlignment = if (wide) Alignment.CenterStart else Alignment.Center
     ) {
-        if (!wide && kind != "battery" && kind != "buds") Box(Modifier.fillMaxSize().clip(CircleShape).background(film).background(ink.copy(alpha = 0.12f)))
-        if (wide) when (kind) {
+        val need = needOf(id, facts)
+        if (!wide && (need != null || kind != "battery" && kind != "buds")) Box(Modifier.fillMaxSize().clip(CircleShape).background(film).background(ink.copy(alpha = 0.12f)))
+        if (need != null) {
+            if (wide) Lines(if (kind == "event") "Calendar" else "Weather", need.step ?: need.brief, null, ink) else Signed(signOf(kind), need.brief, null, ink.copy(alpha = ink.alpha * 0.7f))
+        } else if (wide) when (kind) {
             "battery" -> Bars(facts, ink)
-            "weather" -> Lines(facts.sky?.place ?: "Weather", facts.sky?.let { "${it.now}°  ${skyWords(it.code)}" } ?: noWeather(), facts.sky?.days?.firstOrNull()?.let { "H:${it.high}° L:${it.low}°" }, ink)
+            "weather" -> Lines(facts.sky?.place ?: "Weather", facts.sky?.let { "${it.now}°  ${skyWords(it.code)}" }.orEmpty(), facts.sky?.days?.firstOrNull()?.let { "H:${it.high}° L:${it.low}°" }, ink)
             "event" -> {
                 val event = facts.nextEvent()
                 Lines(
-                    if (facts.events == null) "Calendar" else event?.let { eventTime(it, facts) } ?: "Calendar",
-                    if (facts.events == null) "Allow it in Siri" else event?.title ?: "No events this week", event?.place?.takeIf { it.isNotBlank() }, ink
+                    event?.let { eventTime(it, facts) } ?: "Calendar",
+                    event?.title ?: "No events this week", event?.place?.takeIf { it.isNotBlank() }, ink
                 )
             }
             "alarm" -> {
@@ -279,33 +289,41 @@ internal fun WidgetPiece(id: String, facts: LockFacts, ink: Color) {
                 Lines(zoneCity(zone), facts.hour(there.toLocalTime()), clockApart(there, ZonedDateTime.now()), ink)
             }
         } else when (kind) {
-            "battery" -> Ring(facts.battery.level / 100f, if (facts.battery.known) "${facts.battery.level}" else "–", if (facts.battery.charging) Icons.Rounded.Bolt else Icons.Rounded.BatteryFull, ink)
-            "buds" -> Ring(facts.buds.coerceAtLeast(0) / 100f, if (facts.buds >= 0) "${facts.buds}" else "–", Icons.Rounded.Headphones, ink)
+            "battery" -> Ring(facts.battery.level / 100f, "${facts.battery.level}", if (facts.battery.charging) Signs.Bolt else Signs.BatteryFull, ink)
+            "buds" -> Ring(facts.buds / 100f, "${facts.buds}", Signs.Headphones, ink)
             "day" -> Stack(facts.now.format(DateTimeFormatter.ofPattern("EEE", Locale.ENGLISH)).uppercase(), "${facts.now.dayOfMonth}", ink)
-            "alarm" -> Signed(Icons.Rounded.Alarm, facts.alarmTime()?.let { facts.hour(it.toLocalTime(), short = true) } ?: "Off", facts.alarmTime()?.takeIf { !facts.hours24 }?.let { if (it.hour < 12) "AM" else "PM" }, ink)
+            "alarm" -> Signed(Signs.Alarm, facts.alarmTime()?.let { facts.hour(it.toLocalTime(), short = true) } ?: "Off", facts.alarmTime()?.takeIf { !facts.hours24 }?.let { if (it.hour < 12) "AM" else "PM" }, ink)
             "clock" -> Hands(zone, ink)
             "weather" -> Box(contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     val sky = facts.sky
                     if (sky != null) SkySign(sky.code, sky.daylight, Modifier.size(pt(24f)))
-                    Text(sky?.let { "${it.now}°" } ?: "–", color = ink, fontSize = ptText(21f), lineHeight = ptText(24f), fontWeight = FontWeight.Medium, maxLines = 1)
+                    Text(sky?.let { "${it.now}°" }.orEmpty(), color = ink, fontSize = ptText(21f), lineHeight = ptText(24f), fontWeight = FontWeight.Medium, maxLines = 1)
                 }
             }
-            "rain" -> Signed(Icons.Rounded.Umbrella, facts.sky?.hours?.firstOrNull()?.let { "${it.rain}%" } ?: "–", null, ink)
-            "humidity" -> Signed(Icons.Rounded.WaterDrop, facts.sky?.let { "${it.humidity}%" } ?: "–", null, ink)
-            "uv" -> Signed(Icons.Rounded.LightMode, facts.sky?.let { "${it.uv}" } ?: "–", "UV", ink)
+            "rain" -> Signed(Signs.Umbrella, facts.sky?.hours?.firstOrNull()?.let { "${it.rain}%" }.orEmpty(), null, ink)
+            "humidity" -> Signed(Signs.WaterDrop, facts.sky?.let { "${it.humidity}%" }.orEmpty(), null, ink)
+            "uv" -> Signed(Signs.LightMode, facts.sky?.let { "${it.uv}" }.orEmpty(), "UV", ink)
             "sun" -> {
                 val next = facts.nextSun()
-                Signed(Icons.Rounded.WbTwilight, next?.let { facts.hour(it.first.toLocalTime(), short = true) } ?: "–", next?.let { if (it.second) "RISE" else "SET" }, ink)
+                Signed(Signs.WbTwilight, next?.let { facts.hour(it.first.toLocalTime(), short = true) }.orEmpty(), next?.let { if (it.second) "RISE" else "SET" }, ink)
             }
-            else -> Signed(Icons.Rounded.CalendarToday, "–", null, ink)
+            else -> Unit
         }
     }
 }
 
 private fun there(zone: String): ZonedDateTime = runCatching { ZonedDateTime.now(ZoneId.of(zone)) }.getOrElse { ZonedDateTime.now() }
 
-private fun noWeather() = if (LauncherState.prefs.siriCity.isBlank()) "Name a city" else "Not here yet"
+private fun signOf(kind: String): ImageVector = when (kind) {
+    "buds" -> Signs.Headphones
+    "battery" -> Signs.BatteryFull
+    "rain" -> Signs.Umbrella
+    "humidity" -> Signs.WaterDrop
+    "sun" -> Signs.WbTwilight
+    "event" -> Signs.CalendarToday
+    else -> Signs.LightMode
+}
 
 private fun alarmDay(at: LocalDateTime, facts: LockFacts): String = when (at.toLocalDate().toEpochDay() - facts.now.toLocalDate().toEpochDay()) {
     0L -> "Today"
@@ -388,7 +406,7 @@ private fun Hands(zone: String, ink: Color) {
 /** Three lines of words, which is what most wide widgets are. */
 @Composable
 private fun Lines(first: String, second: String, third: String?, ink: Color) {
-    val soft = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.22f), Offset(0f, 1f), 8f))
+    val soft = TextStyle(fontFamily = Inter, shadow = Shadow(Color.Black.copy(alpha = 0.22f), Offset(0f, 1f), 8f))
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.Center) {
         Text(first, color = ink, fontSize = ptText(14.5f), lineHeight = ptText(18f), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, style = soft)
         Text(second, color = ink, fontSize = ptText(16f), lineHeight = ptText(20f), fontWeight = FontWeight.Medium, maxLines = if (third == null) 2 else 1, overflow = TextOverflow.Ellipsis, style = soft)
@@ -400,8 +418,8 @@ private fun Lines(first: String, second: String, third: String?, ink: Color) {
 @Composable
 private fun Bars(facts: LockFacts, ink: Color) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(pt(7f))) {
-        val rows = listOf(Triple(if (facts.battery.charging) Icons.Rounded.Bolt else Icons.Rounded.BatteryFull, facts.battery.level, facts.battery.known)) +
-            if (facts.buds >= 0) listOf(Triple(Icons.Rounded.Headphones, facts.buds, true)) else emptyList()
+        val rows = listOf(Triple(if (facts.battery.charging) Signs.Bolt else Signs.BatteryFull, facts.battery.level, facts.battery.known)) +
+            if (facts.buds >= 0) listOf(Triple(Signs.Headphones, facts.buds, true)) else emptyList()
         rows.forEach { (icon, level, known) ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(icon, null, Modifier.size(pt(17f)), ink)
@@ -410,7 +428,7 @@ private fun Bars(facts: LockFacts, ink: Color) {
                     drawRoundRect(ink.copy(alpha = 0.3f), Offset.Zero, size, round)
                     drawRoundRect(ink, Offset.Zero, Size(maxOf(size.height, size.width * level / 100f), size.height), round)
                 }
-                Text(if (known) "$level%" else "–", color = ink, fontSize = ptText(14f), lineHeight = ptText(18f), fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(if (known) "$level%" else "", color = ink, fontSize = ptText(14f), lineHeight = ptText(18f), fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
         }
     }

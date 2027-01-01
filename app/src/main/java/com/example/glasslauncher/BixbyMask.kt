@@ -153,7 +153,7 @@ internal class BixbyMask(private val service: AccessibilityService, private val 
     private var blind by mutableStateOf(false)
 
     private fun all(): List<AccessibilityWindowInfo> = runCatching { service.windows.toList() }.getOrDefault(emptyList())
-    private fun owned(window: AccessibilityWindowInfo) = runCatching { window.root?.packageName?.toString() }.getOrNull().orEmpty()
+    private fun owned(window: AccessibilityWindowInfo) = runCatching { if (service is PanelHands) service.ownerOf(window) else window.root?.packageName?.toString() }.getOrNull().orEmpty()
     private fun bixby(): List<AccessibilityWindowInfo> = all().filter { owned(it).startsWith(Bixby.FAMILY) }
     /** The app in front, not counting Bixby. */
     private fun front(): AccessibilityWindowInfo? =
@@ -356,7 +356,7 @@ internal class BixbyMask(private val service: AccessibilityService, private val 
                                 }
                             }
                         }
-                    ) { SiriStage(face, null, ((inset - 34.dp) / 2).coerceAtLeast(2.dp)) }
+                    ) { Lettered { SiriStage(face, null, rememberIslandTop()) } }
                 }
             }
         })

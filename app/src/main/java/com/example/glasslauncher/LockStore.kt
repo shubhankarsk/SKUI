@@ -32,6 +32,8 @@ import kotlin.math.max
 /** The strip of the screen a subject may stand in front of the clock in, as shares of its height. */
 const val CUT_TOP = 0.06f
 const val CUT_FOOT = 0.62f
+/** Where the second look at a photo begins. */
+private const val NEAR_TOP = 0.12f
 
 /** The picture of a lock screen, cut to this screen, and what the glass on it needs. */
 class LockLook(
@@ -68,7 +70,7 @@ object LockDesigns {
     private var onHome by mutableStateOf("")
 
     /** Home shows the very picture of the lock screen by now. */
-    val sameOnHome: Boolean get() = LauncherState.wallpaper != null && now.home == HomeSide.Pair && (now.scene == Scene.Home || onHome == homeKey(now))
+    val sameOnHome: Boolean get() = LauncherState.wallpaper != null && now.home == HomeSide.Pair && !(now.homeCrop && now.scene.hasPhoto) && (now.scene == Scene.Home || onHome == homeKey(now))
 
     /** How high this screen is for its width. */
     var tall by mutableFloatStateOf(2.17f)
@@ -95,7 +97,11 @@ object LockDesigns {
         thread {
             // Photos that no lock screen shows any more.
             val used = used()
-            folder().listFiles()?.forEach { if (it.name.removeSuffix(".who") !in used && System.currentTimeMillis() - it.lastModified() > 3_600_000L) it.delete() }
+            folder().listFiles()?.forEach {
+                // What was seen on a second look belongs to a photo as it lies on the screen. It is small, and goes after a month.
+                val old = System.currentTimeMillis() - it.lastModified()
+                if (if (it.name.endsWith(".near")) old > 30L * 86_400_000L else it.name.removeSuffix(".who") !in used && old > 3_600_000L) it.delete()
+            }
         }
     }
 
@@ -286,7 +292,16 @@ object LockDesigns {
 
     private var lastSky = "2|true"
 
-    private fun keyOf(design: LockDesign) = design.picture(turn % max(1, design.photos.size), sky())
+    private fun hourNow() = java.time.LocalTime.now().hour
+
+    /** Home is in sight again. A picture that goes with the time of day may be of another hour by now. */
+    fun hourly() {
+        if (!::prefs.isInitialized || !now.follows) return
+        toHome()
+        refresh()
+    }
+
+    private fun keyOf(design: LockDesign) = design.picture(turn % max(1, design.photos.size), sky(), hourNow())
 
     /** Pictures that were made lately, the one used last at the end. */
     private val kept = LinkedHashMap<String, LockLook>(8, 0.75f, true)
@@ -322,10 +337,10 @@ object LockDesigns {
         val mask = if (design.scene.hasPhoto && design.depth && name != null) who(name, search) else null
         val done = LockLook(
             of, scene.asImageBitmap(), blurred(scaled(minOf(540, across)), frost), blurred(scaled(SOFT_WIDE), softFor(frost)), frosted, averageLight(few),
-            mask?.let { cut(design, scene, it, name!!) }, if (design.scene.hasPhoto) outstanding(clear, 4) else emptyList()
+            if (design.scene.hasPhoto && design.depth) cut(design, scene, mask, name, search) else null, if (design.scene.hasPhoto) outstanding(clear, 4) else emptyList()
         )
         // One without its subject, because nobody has looked for it yet, is not the final picture.
-        if (mask != null || search || !design.scene.hasPhoto || !design.depth) keep(done)
+        if (done.cut != null || search || !design.scene.hasPhoto || !design.depth) keep(done)
         return done
     }
 
@@ -357,6 +372,7 @@ object LockDesigns {
                     out.setPixels(pixels, 0, across, 0, 0, across, high)
                 }
             }
+            Scene.Own -> spread(OwnWallpaper.paint(w, h, OwnWallpaper.light(design.style, design.hue, hourNow())), w, h)
             Scene.Tint -> spread(colorScene(w, h, design.hue, design.style), w, h)
             Scene.Weather -> {
                 val (code, day) = sky().split('|')
@@ -409,15 +425,48 @@ object LockDesigns {
 
     private val finding = Any()
 
-    private fun cut(design: LockDesign, scene: Bitmap, mask: FloatArray, name: String): ImageBitmap? {
+    /**
+     * Looks again, only at the part of the screen where the clock stands. In a wide view a tower or a tree is too small beside everything else to be what the photo is
+     * of, but there it is. Kept like the first, for this photo as it lies on the screen.
+     */
+    private fun near(design: LockDesign, scene: Bitmap, name: String?, search: Boolean): FloatArray? {
+        val side = SubjectFinder.SIDE
+        val own = name ?: LauncherState.store.wallpaperPath?.let { it + File(it).lastModified() } ?: return null
+        val key = "$own|${design.zoom}|${design.panX}|${design.panY}|${scene.height * 100 / scene.width}".hashCode().toUInt().toString(16)
+        val file = File(folder(), "$key.near")
+        val top = (scene.height * NEAR_TOP).toInt()
+        val high = minOf(scene.width, scene.height - top)
+        val found = if (file.exists()) runCatching { file.readBytes() }.getOrNull()?.takeIf { it.size == side * side } else if (!search) null else synchronized(finding) {
+            runCatching {
+                val pixels = IntArray(side * side)
+                Bitmap.createScaledBitmap(Bitmap.createBitmap(scene, 0, top, scene.width, high), side, side, true).getPixels(pixels, 0, side, 0, 0, side, side)
+                val looked = app.assets.open("subject.bin").use { SubjectFinder(it) }.find(pixels, side)
+                ByteArray(looked.size) { (looked[it] * 255f + 0.5f).toInt().toByte() }.also { file.writeBytes(it) }
+            }.getOrNull()
+        }
+        if (found == null) return null
+        val w = scene.width / 3
+        val h = scene.height / 3
+        return FloatArray(w * h) { i ->
+            val y = (i / w + 0.5f) * 3f - top
+            if (y < 0f || y >= high) 0f else {
+                val row = (y / high * side).toInt().coerceIn(0, side - 1)
+                val value = (found[row * side + ((i % w + 0.5f) / w * side).toInt().coerceIn(0, side - 1)].toInt() and 0xFF) / 255f
+                // What is only half recognised from afar is taken for whole, and it ends softly at the foot of the part that was looked at.
+                (value * 1.7f).coerceAtMost(1f) * ((high - y) / (high * 0.12f)).coerceIn(0f, 1f)
+            }
+        }
+    }
+
+    private fun cut(design: LockDesign, scene: Bitmap, mask: FloatArray?, name: String?, search: Boolean): ImageBitmap? {
         val side = SubjectFinder.SIDE
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(photo(name).path, bounds)
-        val part = cropOf(bounds.outWidth, bounds.outHeight, scene.width, scene.height, design.zoom, design.panX, design.panY)
+        if (name != null) BitmapFactory.decodeFile(photo(name).path, bounds)
+        val part = cropOf(bounds.outWidth.coerceAtLeast(1), bounds.outHeight.coerceAtLeast(1), scene.width, scene.height, design.zoom, design.panX, design.panY)
         // The mask of what is on the screen, at a third of its size.
         val w = scene.width / 3
         val h = scene.height / 3
-        val seen = FloatArray(w * h) { i ->
+        val seen = if (mask == null || name == null) null else FloatArray(w * h) { i ->
             val u = (part[0] + (i % w + 0.5f) / w * part[2]) / bounds.outWidth * side - 0.5f
             val v = (part[1] + (i / w + 0.5f) / h * part[3]) / bounds.outHeight * side - 0.5f
             val a = u.toInt().coerceIn(0, side - 2)
@@ -428,11 +477,13 @@ object LockDesigns {
             val under = mask[(b + 1) * side + a] * (1f - s) + mask[(b + 1) * side + a + 1] * s
             above * (1f - t) + under * t
         }
-        if (!depthWorks(seen, w, h, 0.12f, 0.15f, 0.88f, 0.34f)) return null
         val small = Bitmap.createScaledBitmap(scene, w, h, true)
         val pixels = IntArray(w * h)
         small.getPixels(pixels, 0, w, 0, 0, w, h)
-        val fine = refinedMask(seen, w, h, pixels, w, h, max(3, w / 45))
+        // Where the photo is of nothing in particular, or of something far below the clock, it may still be a skyline, or have a tower that reaches into it.
+        val front = seen?.takeIf { standsInFront(it, w, h) } ?: skylineMask(pixels, w, h)?.takeIf { standsInFront(it, w, h) }
+            ?: near(design, scene, name, search)?.takeIf { standsInFront(it, w, h, 0.003f) } ?: return null
+        val fine = refinedMask(front, w, h, pixels, w, h, max(3, w / 45))
         val top = (scene.height * CUT_TOP).toInt()
         val rows = (scene.height * (CUT_FOOT - CUT_TOP)).toInt()
         val out = IntArray(scene.width * rows)
@@ -482,27 +533,27 @@ object LockDesigns {
             // First the picture, then its subject, which takes longer to find.
             val quick = runCatching { picture(design, wide, search = false) }.getOrNull()
             main.post { if (request == asked) look = quick }
-            if (quick == null || quick.cut != null || !design.scene.hasPhoto || !design.depth || shownPhoto(design) == null) return@thread
+            if (quick == null || quick.cut != null || !design.scene.hasPhoto || !design.depth) return@thread
             val full = runCatching { picture(design, wide) }.getOrNull()
             main.post { if (request == asked && full != null) look = full }
         }
     }
 
-    private fun homeKey(design: LockDesign): String = when (design.home) {
-        HomeSide.Pair -> "pair|" + keyOf(design)
-        HomeSide.Blur -> "blur|" + keyOf(design)
+    internal fun homeKey(design: LockDesign): String = when (design.home) {
+        HomeSide.Pair -> "pair|" + keyOf(design.cutForHome())
+        HomeSide.Blur -> "blur|${design.homeSoft}|" + keyOf(design.cutForHome())
         HomeSide.Color -> "color|" + design.homeHue
         HomeSide.Gradient -> "gradient|" + design.homeHue
-        HomeSide.Photo -> "photo|" + design.homePhoto
+        HomeSide.Photo -> "photo|" + keyOf(design.cutForHome())
     }
 
     /** What Home shows with [design], [across] pixels wide. Not for the main thread. */
     fun homePicture(design: LockDesign, across: Int): Bitmap? {
         val high = (across * tall).toInt()
         return when (design.home) {
-            HomeSide.Pair -> draw(design, across, high)
-            HomeSide.Blur -> draw(design, across, high)?.let { sharp ->
-                val soft = blurred(Bitmap.createScaledBitmap(sharp, 180, (180 * tall).toInt(), true), 6)
+            HomeSide.Pair -> draw(design.cutForHome(), across, high)
+            HomeSide.Blur -> draw(design.cutForHome(), across, high)?.let { sharp ->
+                val soft = blurred(Bitmap.createScaledBitmap(sharp, 180, (180 * tall).toInt(), true), 1 + (design.homeSoft * 11f).toInt())
                 Bitmap.createScaledBitmap(soft, across, high, true)
             }
             HomeSide.Color -> Bitmap.createBitmap(across, high, Bitmap.Config.ARGB_8888).apply { eraseColor(design.homeHue) }
@@ -510,7 +561,7 @@ object LockDesigns {
                 val w = across / 2
                 Bitmap.createScaledBitmap(Bitmap.createBitmap(colorScene(w, high / 2, design.homeHue, 0), w, high / 2, Bitmap.Config.ARGB_8888), across, high, true)
             }
-            HomeSide.Photo -> draw(design.copy(scene = Scene.Photo, photos = listOf(design.homePhoto), style = 0, zoom = 1f, panX = 0.5f, panY = 0.5f), across, high)
+            HomeSide.Photo -> draw(design.cutForHome(), across, high)
         }
     }
 
@@ -521,7 +572,7 @@ object LockDesigns {
     private fun toHome() {
         val design = now
         // What was there before lock screens could be designed stays as it is.
-        if (design.scene == Scene.Home && design.home == HomeSide.Pair) return
+        if (design.scene == Scene.Home && design.home == HomeSide.Pair && !design.homeCrop) return
         val key = homeKey(design)
         if (onHome == key || going == key) return
         going = key
@@ -541,7 +592,7 @@ object LockDesigns {
                     return@post
                 }
                 prefs.edit().putString("home", key).apply()
-                LauncherState.showOnHome(app, file, lasting = design.scene != Scene.Shuffle && design.scene != Scene.Weather) {
+                LauncherState.showOnHome(app, file, lasting = design.scene != Scene.Shuffle && design.scene != Scene.Weather && !design.follows) {
                     onHome = key
                     going = ""
                 }
@@ -554,13 +605,13 @@ object LockDesigns {
         prefs.edit().remove("home").apply()
         onHome = ""
         val one = now
-        put(one.copy(scene = Scene.Home, photos = emptyList(), style = 0, home = HomeSide.Pair), on = false)
+        put(one.copy(scene = Scene.Home, photos = emptyList(), style = 0, home = HomeSide.Pair, homeCrop = false), on = false)
     }
 
     /** One photo for both screens, on the lock screen that is on. This is what choosing a wallpaper in Settings does. */
     fun setPhoto(name: String) {
         val one = now
-        put(one.copy(scene = Scene.Photo, photos = listOf(name), style = 0, zoom = 1f, panX = 0.5f, panY = 0.5f, home = HomeSide.Pair), on = false)
+        put(one.copy(scene = Scene.Photo, photos = listOf(name), style = 0, zoom = 1f, panX = 0.5f, panY = 0.5f, home = HomeSide.Pair, homeCrop = false), on = false)
     }
 }
 

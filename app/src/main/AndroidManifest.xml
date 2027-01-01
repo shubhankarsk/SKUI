@@ -73,6 +73,25 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <!-- Icon packs, which say so to launchers in one of these ways. -->
+        <intent>
+            <action android:name="com.novalauncher.THEME" />
+        </intent>
+        <intent>
+            <action android:name="org.adw.launcher.THEMES" />
+        </intent>
+        <intent>
+            <action android:name="org.adw.ActivityStarter.THEMES" />
+        </intent>
+        <intent>
+            <action android:name="com.anddoes.launcher.THEME" />
+        </intent>
+        <intent>
+            <action android:name="com.gau.go.launcherex.theme" />
+        </intent>
+        <intent>
+            <action android:name="com.teslacoilsw.launcher.THEME" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
@@ -121,6 +140,7 @@
         <activity
             android:name=".SettingsActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|fontScale"
+            android:enableOnBackInvokedCallback="true"
             android:exported="true"
             android:icon="@mipmap/ic_settings"
             android:label="SKUI Settings"
@@ -187,6 +207,20 @@
             android:resizeableActivity="false"
             android:taskAffinity="com.example.glasslauncher.guard"
             android:theme="@style/Clear" />
+
+        <!-- The phone's wallpaper with Home on it. Only the system itself can bind to it. -->
+        <service
+            android:name=".HomeWallpaper"
+            android:exported="true"
+            android:label="@string/paper_name"
+            android:permission="android.permission.BIND_WALLPAPER">
+            <intent-filter>
+                <action android:name="android.service.wallpaper.WallpaperService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.wallpaper"
+                android:resource="@xml/home_wallpaper" />
+        </service>
 
         <service
             android:name=".SkuiNotificationService"

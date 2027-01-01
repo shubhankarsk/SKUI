@@ -23,64 +23,6 @@ import android.provider.MediaStore
 import android.provider.Settings
 import android.telephony.TelephonyManager
 import android.widget.Toast
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccessibilityNew
-import androidx.compose.material.icons.rounded.AirplanemodeActive
-import androidx.compose.material.icons.rounded.Alarm
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.BatteryChargingFull
-import androidx.compose.material.icons.rounded.BatterySaver
-import androidx.compose.material.icons.rounded.Bluetooth
-import androidx.compose.material.icons.rounded.BrightnessAuto
-import androidx.compose.material.icons.rounded.BrightnessLow
-import androidx.compose.material.icons.rounded.Calculate
-import androidx.compose.material.icons.rounded.Cast
-import androidx.compose.material.icons.rounded.ChildCare
-import androidx.compose.material.icons.rounded.ClosedCaption
-import androidx.compose.material.icons.rounded.Computer
-import androidx.compose.material.icons.rounded.CropFree
-import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.DataUsage
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.DesktopWindows
-import androidx.compose.material.icons.rounded.FlashlightOn
-import androidx.compose.material.icons.rounded.FormatSize
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.InvertColors
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material.icons.rounded.LocationOn
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Nfc
-import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.PhotoCamera
-import androidx.compose.material.icons.rounded.PowerSettingsNew
-import androidx.compose.material.icons.rounded.QrCodeScanner
-import androidx.compose.material.icons.rounded.RadioButtonChecked
-import androidx.compose.material.icons.rounded.RemoveRedEye
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.ScreenRotation
-import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.SignalCellularAlt
-import androidx.compose.material.icons.rounded.Smartphone
-import androidx.compose.material.icons.rounded.Speaker
-import androidx.compose.material.icons.rounded.Sync
-import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material.icons.rounded.Tonality
-import androidx.compose.material.icons.rounded.TouchApp
-import androidx.compose.material.icons.rounded.Translate
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.VolumeOff
-import androidx.compose.material.icons.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.VpnKey
-import androidx.compose.material.icons.rounded.Wifi
-import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -106,83 +48,83 @@ internal class ControlKind(
 const val TILE_PREFIX = "tile:"
 
 internal val controlKinds: List<ControlKind> = listOf(
-    ControlKind("connectivity", "Connectivity", Icons.Rounded.Wifi, ControlGroup.Connections, "network wifi bluetooth airplane", listOf(2 to 2)),
-    ControlKind("airplane", "Airplane Mode", Icons.Rounded.AirplanemodeActive, ControlGroup.Connections, "flight aeroplane", tiles = listOf("Airplane mode", "Flight mode", "Aeroplane mode")),
-    ControlKind("wifi", "Wi-Fi", Icons.Rounded.Wifi, ControlGroup.Connections, "wifi wlan internet network", tiles = listOf("Wi-Fi", "WLAN")),
-    ControlKind("bluetooth", "Bluetooth", Icons.Rounded.Bluetooth, ControlGroup.Connections, "earbuds devices", tiles = listOf("Bluetooth")),
-    ControlKind("data", "Mobile Data", Icons.Rounded.SignalCellularAlt, ControlGroup.Connections, "cellular internet sim 5g 4g lte", tiles = listOf("Mobile data", "Cellular data")),
-    ControlKind("hotspot", "Mobile Hotspot", Icons.Rounded.WifiTethering, ControlGroup.Connections, "personal tethering share internet", tiles = listOf("Mobile Hotspot", "Mobile hotspot", "Hotspot")),
-    ControlKind("location", "Location", Icons.Rounded.LocationOn, ControlGroup.Connections, "gps maps", tiles = listOf("Location")),
-    ControlKind("nfc", "NFC", Icons.Rounded.Nfc, ControlGroup.Connections, "contactless payments tap pay", tiles = listOf("NFC", "NFC and contactless payments")),
-    ControlKind("sync", "Auto Sync", Icons.Rounded.Sync, ControlGroup.Connections, "accounts"),
-    ControlKind("datasaver", "Data Saver", Icons.Rounded.DataUsage, ControlGroup.Connections, "ultra data saving low data mode", tiles = listOf("Data saver", "Ultra data saving")),
-    ControlKind("vpn", "VPN", Icons.Rounded.VpnKey, ControlGroup.Connections, "private network"),
-    ControlKind("quickshare", "Quick Share", Icons.Rounded.Share, ControlGroup.Connections, "airdrop nearby share send files", tiles = listOf("Quick Share")),
-    ControlKind("smartview", "Smart View", Icons.Rounded.Cast, ControlGroup.Connections, "screen mirroring cast tv airplay", tiles = listOf("Smart View")),
-    ControlKind("windows", "Link to Windows", Icons.Rounded.Computer, ControlGroup.Connections, "phone link pc", tiles = listOf("Link to Windows"), app = "com.microsoft.appmanager"),
-    ControlKind("dex", "Samsung DeX", Icons.Rounded.DesktopWindows, ControlGroup.Connections, "desktop monitor", tiles = listOf("DeX", "Samsung DeX")),
+    ControlKind("connectivity", "Connectivity", Signs.Wifi, ControlGroup.Connections, "network wifi bluetooth airplane", listOf(2 to 2)),
+    ControlKind("airplane", "Airplane Mode", Signs.AirplanemodeActive, ControlGroup.Connections, "flight aeroplane", tiles = listOf("Airplane mode", "Flight mode", "Aeroplane mode")),
+    ControlKind("wifi", "Wi-Fi", Signs.Wifi, ControlGroup.Connections, "wifi wlan internet network", tiles = listOf("Wi-Fi", "WLAN")),
+    ControlKind("bluetooth", "Bluetooth", Signs.Bluetooth, ControlGroup.Connections, "earbuds devices", tiles = listOf("Bluetooth")),
+    ControlKind("data", "Mobile Data", Signs.SignalCellularAlt, ControlGroup.Connections, "cellular internet sim 5g 4g lte", tiles = listOf("Mobile data", "Cellular data")),
+    ControlKind("hotspot", "Mobile Hotspot", Signs.WifiTethering, ControlGroup.Connections, "personal tethering share internet", tiles = listOf("Mobile Hotspot", "Mobile hotspot", "Hotspot")),
+    ControlKind("location", "Location", Signs.LocationOn, ControlGroup.Connections, "gps maps", tiles = listOf("Location")),
+    ControlKind("nfc", "NFC", Signs.Nfc, ControlGroup.Connections, "contactless payments tap pay", tiles = listOf("NFC", "NFC and contactless payments")),
+    ControlKind("sync", "Auto Sync", Signs.Sync, ControlGroup.Connections, "accounts"),
+    ControlKind("datasaver", "Data Saver", Signs.DataUsage, ControlGroup.Connections, "ultra data saving low data mode", tiles = listOf("Data saver", "Ultra data saving")),
+    ControlKind("vpn", "VPN", Signs.VpnKey, ControlGroup.Connections, "private network"),
+    ControlKind("quickshare", "Quick Share", Signs.Share, ControlGroup.Connections, "airdrop nearby share send files", tiles = listOf("Quick Share")),
+    ControlKind("smartview", "Smart View", Signs.Cast, ControlGroup.Connections, "screen mirroring cast tv airplay", tiles = listOf("Smart View")),
+    ControlKind("windows", "Link to Windows", Signs.Computer, ControlGroup.Connections, "phone link pc", tiles = listOf("Link to Windows"), app = "com.microsoft.appmanager"),
+    ControlKind("dex", "Samsung DeX", Signs.DesktopWindows, ControlGroup.Connections, "desktop monitor", tiles = listOf("DeX", "Samsung DeX")),
 
-    ControlKind("brightness", "Brightness", Icons.Rounded.LightMode, ControlGroup.Display, "screen light", listOf(1 to 2, 1 to 3, 2 to 2)),
-    ControlKind("dark", "Dark Mode", Icons.Rounded.Tonality, ControlGroup.Display, "night theme appearance light", tiles = listOf("Dark mode", "Night mode")),
-    ControlKind("autobright", "Auto Brightness", Icons.Rounded.BrightnessAuto, ControlGroup.Display, "adaptive"),
-    ControlKind("eyecomfort", "Eye Comfort Shield", Icons.Rounded.RemoveRedEye, ControlGroup.Display, "blue light filter night shift true tone", tiles = listOf("Eye comfort shield", "Blue light filter")),
-    ControlKind("extradim", "Extra Dim", Icons.Rounded.BrightnessLow, ControlGroup.Display, "reduce white point darker", tiles = listOf("Extra dim")),
-    ControlKind("rotation", "Rotation Lock", Icons.Rounded.ScreenRotation, ControlGroup.Display, "auto rotate portrait orientation landscape"),
-    ControlKind("timeout", "Screen Timeout", Icons.Rounded.Schedule, ControlGroup.Display, "auto lock sleep keep screen on"),
-    ControlKind("aod", "Always On Display", Icons.Rounded.Smartphone, ControlGroup.Display, "aod clock", tiles = listOf("Always On Display")),
-    ControlKind("textsize", "Text Size", Icons.Rounded.FormatSize, ControlGroup.Display, "font larger smaller"),
+    ControlKind("brightness", "Brightness", Signs.LightMode, ControlGroup.Display, "screen light", listOf(1 to 2, 1 to 3, 2 to 2)),
+    ControlKind("dark", "Dark Mode", Signs.Tonality, ControlGroup.Display, "night theme appearance light", tiles = listOf("Dark mode", "Night mode")),
+    ControlKind("autobright", "Auto Brightness", Signs.BrightnessAuto, ControlGroup.Display, "adaptive"),
+    ControlKind("eyecomfort", "Eye Comfort Shield", Signs.RemoveRedEye, ControlGroup.Display, "blue light filter night shift true tone", tiles = listOf("Eye comfort shield", "Blue light filter")),
+    ControlKind("extradim", "Extra Dim", Signs.BrightnessLow, ControlGroup.Display, "reduce white point darker", tiles = listOf("Extra dim")),
+    ControlKind("rotation", "Rotation Lock", Signs.ScreenRotation, ControlGroup.Display, "auto rotate portrait orientation landscape"),
+    ControlKind("timeout", "Screen Timeout", Signs.Schedule, ControlGroup.Display, "auto lock sleep keep screen on"),
+    ControlKind("aod", "Always On Display", Signs.Smartphone, ControlGroup.Display, "aod clock", tiles = listOf("Always On Display")),
+    ControlKind("textsize", "Text Size", Signs.FormatSize, ControlGroup.Display, "font larger smaller"),
 
-    ControlKind("volume", "Volume", Icons.Rounded.VolumeUp, ControlGroup.Sounds, "sound louder", listOf(1 to 2, 1 to 3, 2 to 2)),
-    ControlKind("media", "Now Playing", Icons.Rounded.MusicNote, ControlGroup.Sounds, "music song player", listOf(2 to 1, 2 to 2, 4 to 1, 4 to 2)),
-    ControlKind("focus", "Focus", Icons.Rounded.DarkMode, ControlGroup.Sounds, "do not disturb dnd quiet sleep bedtime"),
-    ControlKind("ringer", "Ringer", Icons.Rounded.Notifications, ControlGroup.Sounds, "silent mode vibrate mute sound"),
-    ControlKind("mute", "Mute Media", Icons.Rounded.VolumeOff, ControlGroup.Sounds, "silence music video"),
-    ControlKind("mixer", "Volume Mixer", Icons.Rounded.Tune, ControlGroup.Sounds, "ring call alarm notification levels"),
-    ControlKind("output", "Media Output", Icons.Rounded.Speaker, ControlGroup.Sounds, "speaker earbuds airplay device"),
-    ControlKind("dolby", "Dolby Atmos", Icons.Rounded.GraphicEq, ControlGroup.Sounds, "spatial audio equalizer", tiles = listOf("Dolby Atmos")),
+    ControlKind("volume", "Volume", Signs.VolumeUp, ControlGroup.Sounds, "sound louder", listOf(1 to 2, 1 to 3, 2 to 2)),
+    ControlKind("media", "Now Playing", Signs.MusicNote, ControlGroup.Sounds, "music song player", listOf(2 to 1, 2 to 2, 4 to 1, 4 to 2)),
+    ControlKind("focus", "Focus", Signs.DarkMode, ControlGroup.Sounds, "do not disturb dnd quiet sleep bedtime"),
+    ControlKind("ringer", "Ringer", Signs.Notifications, ControlGroup.Sounds, "silent mode vibrate mute sound"),
+    ControlKind("mute", "Mute Media", Signs.VolumeOff, ControlGroup.Sounds, "silence music video"),
+    ControlKind("mixer", "Volume Mixer", Signs.Tune, ControlGroup.Sounds, "ring call alarm notification levels"),
+    ControlKind("output", "Media Output", Signs.Speaker, ControlGroup.Sounds, "speaker earbuds airplay device"),
+    ControlKind("dolby", "Dolby Atmos", Signs.GraphicEq, ControlGroup.Sounds, "spatial audio equalizer", tiles = listOf("Dolby Atmos")),
 
-    ControlKind("record", "Screen Recording", Icons.Rounded.RadioButtonChecked, ControlGroup.Capture, "screen recorder capture video record"),
-    ControlKind("screenshot", "Screenshot", Icons.Rounded.CropFree, ControlGroup.Capture, "screen capture picture"),
-    ControlKind("camera", "Camera", Icons.Rounded.PhotoCamera, ControlGroup.Capture, "photo picture"),
-    ControlKind("qr", "Scan QR Code", Icons.Rounded.QrCodeScanner, ControlGroup.Capture, "scanner barcode code reader", tiles = listOf("Scan QR code", "QR scanner")),
-    ControlKind("voicememo", "Voice Recorder", Icons.Rounded.Mic, ControlGroup.Capture, "memos sound record audio", app = "com.sec.android.app.voicenote"),
-    ControlKind("notes", "Samsung Notes", Icons.Rounded.Description, ControlGroup.Capture, "quick note write memo", app = "com.samsung.android.app.notes"),
+    ControlKind("record", "Screen Recording", Signs.RadioButtonChecked, ControlGroup.Capture, "screen recorder capture video record"),
+    ControlKind("screenshot", "Screenshot", Signs.CropFree, ControlGroup.Capture, "screen capture picture"),
+    ControlKind("camera", "Camera", Signs.PhotoCamera, ControlGroup.Capture, "photo picture"),
+    ControlKind("qr", "Scan QR Code", Signs.QrCodeScanner, ControlGroup.Capture, "scanner barcode code reader", tiles = listOf("Scan QR code", "QR scanner")),
+    ControlKind("voicememo", "Voice Recorder", Signs.Mic, ControlGroup.Capture, "memos sound record audio", app = "com.sec.android.app.voicenote"),
+    ControlKind("notes", "Samsung Notes", Signs.Description, ControlGroup.Capture, "quick note write memo", app = "com.samsung.android.app.notes"),
 
-    ControlKind("timer", "Timer", Icons.Rounded.Timer, ControlGroup.Clock, "countdown"),
-    ControlKind("alarm", "Alarm", Icons.Rounded.Alarm, ControlGroup.Clock, "wake clock"),
+    ControlKind("timer", "Timer", Signs.Timer, ControlGroup.Clock, "countdown"),
+    ControlKind("alarm", "Alarm", Signs.Alarm, ControlGroup.Clock, "wake clock"),
 
-    ControlKind("torch", "Flashlight", Icons.Rounded.FlashlightOn, ControlGroup.Power, "torch light lamp"),
-    ControlKind("saver", "Low Power Mode", Icons.Rounded.BatterySaver, ControlGroup.Power, "power saving battery saver", tiles = listOf("Power saving", "Battery saver")),
-    ControlKind("lock", "Lock Screen", Icons.Rounded.Lock, ControlGroup.Power, "sleep turn off screen"),
-    ControlKind("power", "Power Off", Icons.Rounded.PowerSettingsNew, ControlGroup.Power, "restart shut down reboot menu"),
-    ControlKind("recents", "Recent Apps", Icons.Rounded.Layers, ControlGroup.Power, "app switcher multitasking"),
-    ControlKind("wireless", "Wireless Power Sharing", Icons.Rounded.BatteryChargingFull, ControlGroup.Power, "powershare charge", tiles = listOf("Wireless power sharing")),
-    ControlKind("samsung", "Samsung's Panel", Icons.Rounded.GridView, ControlGroup.Power, "quick settings panel one ui"),
-    ControlKind("settings", "Phone Settings", Icons.Rounded.Settings, ControlGroup.Power, "preferences"),
+    ControlKind("torch", "Flashlight", Signs.FlashlightOn, ControlGroup.Power, "torch light lamp"),
+    ControlKind("saver", "Low Power Mode", Signs.BatterySaver, ControlGroup.Power, "power saving battery saver", tiles = listOf("Power saving", "Battery saver")),
+    ControlKind("lock", "Lock Screen", Signs.Lock, ControlGroup.Power, "sleep turn off screen"),
+    ControlKind("power", "Power Off", Signs.PowerSettingsNew, ControlGroup.Power, "restart shut down reboot menu"),
+    ControlKind("recents", "Recent Apps", Signs.Layers, ControlGroup.Power, "app switcher multitasking"),
+    ControlKind("wireless", "Wireless Power Sharing", Signs.BatteryChargingFull, ControlGroup.Power, "powershare charge", tiles = listOf("Wireless power sharing")),
+    ControlKind("samsung", "Samsung's Panel", Signs.GridView, ControlGroup.Power, "quick settings panel one ui"),
+    ControlKind("settings", "Phone Settings", Signs.Settings, ControlGroup.Power, "preferences"),
 
-    ControlKind("calculator", "Calculator", Icons.Rounded.Calculate, ControlGroup.Tools, "sums math"),
-    ControlKind("modes", "Modes and Routines", Icons.Rounded.AutoAwesome, ControlGroup.Tools, "shortcuts automation bixby", tiles = listOf("Modes"), app = "com.samsung.android.app.routines"),
-    ControlKind("secure", "Secure Folder", Icons.Rounded.Security, ControlGroup.Tools, "private hidden locked", tiles = listOf("Secure Folder")),
-    ControlKind("things", "SmartThings", Icons.Rounded.Home, ControlGroup.Tools, "home devices lights", tiles = listOf("SmartThings"), app = "com.samsung.android.oneconnect"),
-    ControlKind("kids", "Samsung Kids", Icons.Rounded.ChildCare, ControlGroup.Tools, "child children", tiles = listOf("Kids", "Samsung Kids")),
-    ControlKind("interpreter", "Interpreter", Icons.Rounded.Translate, ControlGroup.Tools, "translate language", tiles = listOf("Interpreter")),
-    ControlKind("edge", "Edge Panels", Icons.Rounded.Smartphone, ControlGroup.Tools, "side panel apps", tiles = listOf("Edge panels")),
-    ControlKind("touch", "Touch Sensitivity", Icons.Rounded.TouchApp, ControlGroup.Tools, "gloves screen protector", tiles = listOf("Touch sensitivity")),
+    ControlKind("calculator", "Calculator", Signs.Calculate, ControlGroup.Tools, "sums math"),
+    ControlKind("modes", "Modes and Routines", Signs.AutoAwesome, ControlGroup.Tools, "shortcuts automation bixby", tiles = listOf("Modes"), app = "com.samsung.android.app.routines"),
+    ControlKind("secure", "Secure Folder", Signs.Security, ControlGroup.Tools, "private hidden locked", tiles = listOf("Secure Folder")),
+    ControlKind("things", "SmartThings", Signs.Home, ControlGroup.Tools, "home devices lights", tiles = listOf("SmartThings"), app = "com.samsung.android.oneconnect"),
+    ControlKind("kids", "Samsung Kids", Signs.ChildCare, ControlGroup.Tools, "child children", tiles = listOf("Kids", "Samsung Kids")),
+    ControlKind("interpreter", "Interpreter", Signs.Translate, ControlGroup.Tools, "translate language", tiles = listOf("Interpreter")),
+    ControlKind("edge", "Edge Panels", Signs.Smartphone, ControlGroup.Tools, "side panel apps", tiles = listOf("Edge panels")),
+    ControlKind("touch", "Touch Sensitivity", Signs.TouchApp, ControlGroup.Tools, "gloves screen protector", tiles = listOf("Touch sensitivity")),
 
-    ControlKind("invert", "Invert Colors", Icons.Rounded.InvertColors, ControlGroup.Vision, "smart classic colour inversion negative", tiles = listOf("Color inversion", "Colour inversion")),
-    ControlKind("colorfix", "Color Correction", Icons.Rounded.InvertColors, ControlGroup.Vision, "filters colour blind", tiles = listOf("Color correction", "Colour correction", "Color adjustment")),
-    ControlKind("captions", "Live Caption", Icons.Rounded.ClosedCaption, ControlGroup.Vision, "subtitles hearing", tiles = listOf("Live Caption")),
-    ControlKind("access", "Accessibility", Icons.Rounded.AccessibilityNew, ControlGroup.Vision, "talkback zoom magnifier assistive"),
+    ControlKind("invert", "Invert Colors", Signs.InvertColors, ControlGroup.Vision, "smart classic colour inversion negative", tiles = listOf("Color inversion", "Colour inversion")),
+    ControlKind("colorfix", "Color Correction", Signs.InvertColors, ControlGroup.Vision, "filters colour blind", tiles = listOf("Color correction", "Colour correction", "Color adjustment")),
+    ControlKind("captions", "Live Caption", Signs.ClosedCaption, ControlGroup.Vision, "subtitles hearing", tiles = listOf("Live Caption")),
+    ControlKind("access", "Accessibility", Signs.AccessibilityNew, ControlGroup.Vision, "talkback zoom magnifier assistive"),
 
-    ControlKind("assistant", "Siri", Icons.Rounded.Mic, ControlGroup.Skui, "assistant voice ask"),
-    ControlKind("skui", "SKUI Settings", Icons.Rounded.Tune, ControlGroup.Skui, "launcher preferences")
+    ControlKind("assistant", "Siri", Signs.Mic, ControlGroup.Skui, "assistant voice ask"),
+    ControlKind("skui", "SKUI Settings", Signs.Tune, ControlGroup.Skui, "launcher preferences")
 )
 
 private val kindsById = controlKinds.associateBy { it.id }
 
 /** The control behind [id], also for a button that was found in Samsung's panel. */
 internal fun kindOf(id: String): ControlKind? = kindsById[id] ?: if (!id.startsWith(TILE_PREFIX)) null else id.removePrefix(TILE_PREFIX).let { name ->
-    ControlKind(id, name, Icons.Rounded.GridView, ControlGroup.Power, "samsung", tiles = listOf(name))
+    ControlKind(id, name, Signs.GridView, ControlGroup.Power, "samsung", tiles = listOf(name))
 }
 
 /** Whether what someone typed is about this control: every word of it begins a word of its names. */
@@ -432,6 +374,9 @@ internal object PhoneControls {
             if (!asked || now != on) context.open(Intent("android.settings.ZEN_MODE_SETTINGS"))
         }, 700L)
     }
+
+    /** Light or dark for the whole phone, chosen on SKUI's own page. Where Samsung does not let it, its page for that opens. */
+    fun appearance(context: Context, on: Boolean) = dark(context, on) { }
 
     private fun dark(context: Context, on: Boolean, leave: () -> Unit) {
         val modes = context.getSystemService(UiModeManager::class.java)

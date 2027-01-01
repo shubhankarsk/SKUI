@@ -43,3 +43,31 @@ While an icon is being carried, a tap with a second finger takes other apps alon
 From the owner's sixth recording: the card under "Search or Ask", the edit menu and folders were only dark, and the icons behind them stood there sharp. The picture was compared with the bare Home Screen point by point: 0.175 of its colour came through everywhere, neither blurred nor bent. Android's blur and SKUI's lens had been joined into one effect, and on this phone that draws nothing, although each of them works alone. Now a small copy of Home is blurred first, the way Control Center has always done it, and the lens only adds its light.
 
 Glass with words on it, which is widgets, menus, notifications and the player, now lies on the softened wallpaper. A clear lens bends the edge of a mountain into smears behind them.
+
+## Icons since 0.28
+
+SKUI's own set of 0.27 is gone, because it did not look as good as what it replaced. Apps have their own icons again, cut to the shape of iOS.
+
+**Icon packs.** Settings, App Icons lists every icon pack on the phone and takes its icons, including the calendar's day. SKUI reads the list that such packs carry for other launchers (`appfilter.xml`) and nothing else of them. An app that a pack leaves out keeps its own icon. Apple's icons are Apple's and are not in SKUI.
+
+## Widgets since 0.28
+
+- Pulling the corner no longer makes a widget jump between two sizes. The corner is measured on the screen and not on the widget that is changing under it, and a new size has to be clearly nearer than the one it has.
+- Settings, Home Screen, Weather and Clock on Top lays Home out like the iPhone in the owner's recording, and puts it back.
+
+## Symbols since 0.28
+
+Everything that used one of Google's Material symbols now takes it from `Signs.kt`: round ends, one thickness, solid for things and lines for actions, a little stronger than drawn so that
+they go with Inter beside them. They are made when first wanted. The library with several thousand Material symbols is no longer part of the build.
+
+The corner of icons, folders and tiles is 26% of their width, as measured on iOS 27 on two devices. It was 22.5%, and in five other places something else.
+
+## Widgets with nothing to show (0.28)
+
+A widget says what it lacks and has a button for it (`Needs.kt`): a city for the weather, answers from the web, the calendar, notification access, devices nearby. A permission is asked for
+by Android and only after a touch on that button. Without internet it says so and asks again each minute. **On the Lock Screen such a widget steps aside** until it knows something. "No alarm" and "No
+events" are answers and stay.
+
+## Folders (0.28)
+
+A folder grows out of its icon and goes back into it (`FolderStage.kt`). Pulled up or down it follows the finger, a flick closes it, and it can be turned round halfway. It holds nine apps a page.

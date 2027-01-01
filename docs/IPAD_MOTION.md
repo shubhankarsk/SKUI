@@ -74,3 +74,23 @@ SKUI Settings, Motion & Touch has a slider for the speed of everything. The numb
 - **The window under the finger.** While an app is being swiped away it is Samsung's.
 - **Glass over other apps.** Android does not show SKUI what another app draws, so there Siri's glass is clear but bends nothing. On the Home Screen it does.
 - **Pictures a second.** The iPad was recorded at 60, the phone runs at up to 120. What happens between two of the 60 pictures was not measured.
+
+## What 0.27 changed
+
+The owner's recording of 0.26 (100 seconds, 48 apps opened and closed or left early) showed three faults.
+
+- **A coloured band on Home.** SKUI's status bar for other apps fades in 70 ms, and its window went to sleep after 140 ms. If the phone was busy just then, the fade had not even begun, and the bar stood still over Home, whole or half. It is now taken away as a whole after that time, whether it has faded or not.
+- **An icon in mid-air.** With a second press of the Home button Home turned to its first page while an icon was still flying to a place on another one. The flight now ends when the page changes.
+- **Bare wallpaper, 0.3 to 0.5 s.** From the moment a finger begins to swipe an app away, Samsung shows the phone's wallpaper behind it, and lets Home in only after the finger has gone. No app can draw anything between the two. But the wallpaper itself can be SKUI's: `HomeWallpaper.kt` is a still picture of the photo with Home's icons on it, without the icon of the app that is open. It is drawn anew when Home changes, and shows only the photo while the phone is locked or another launcher is in use. The owner turns it on in Settings, Motion & Touch, in Android's own dialog.
+
+Samsung's list of recent apps flashes up now and then between an app and Home. That is Samsung's, and SKUI has no say in it.
+
+## Gestures, haptics and frames (0.28)
+
+- **Sheets** go exactly where the finger goes, can be caught on their way, and carry on at the finger's speed. A pull at the top of a list in one takes the sheet along, and pushing back puts it in place before the list moves. The dark behind belongs to the same movement. Checked in the bench: 1:1 within a point, and a finger that rested lets go at no speed.
+- **Folders** do the same, see ICONS_AND_WIDGETS.
+- **Haptics** (`Taps.kt`) are light, one for each thing: held long enough, a step, a page in its place, an icon put down, a switch on and off, a slider at its end. They use Android's own names for them, so their strength is the one set in the phone's settings.
+- **Frames.** Control Center asked Android a dozen things while it was opening, on the thread that draws. That now happens aside. The brightness and the volume are only written when a slider reaches the next step. Switches, the small island and the status bar no longer rebuild their part of the screen for each frame of a movement.
+- **At rest** nothing of SKUI's moves on Home but the second hand. The look at an app's colours, which takes a picture of the screen, comes after 9 seconds, then 18, 36 and 72 as long as nothing changes, and not at all while the phone saves power. The bars beside a song stand still then, too.
+
+Not measured on the phone: real frame times, and what this saves.

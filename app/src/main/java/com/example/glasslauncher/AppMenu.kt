@@ -34,20 +34,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.IosShare
-import androidx.compose.material.icons.rounded.Redo
-import androidx.compose.material.icons.rounded.RemoveCircleOutline
-import androidx.compose.material.icons.rounded.Smartphone
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Undo
-import androidx.compose.material.icons.rounded.ViewCarousel
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material.icons.rounded.Wallpaper
-import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -196,31 +182,31 @@ internal fun QuickActions(
                     .padding(top = pt(11f), bottom = pt(9f))
             ) {
                 if (ask.inLibrary) {
-                    if (app != null && !onHome) MenuRow("Add to Home Screen", Icons.Rounded.Add, ink) { onBringBack(app) }
-                    if (app != null) MenuRow("Delete App", Icons.Rounded.RemoveCircleOutline, Danger) { onRemoveApp(app) }
+                    if (app != null && !onHome) MenuRow("Add to Home Screen", Signs.Add, ink) { onBringBack(app) }
+                    if (app != null) MenuRow("Delete App", Signs.RemoveCircleOutline, Danger) { onRemoveApp(app) }
                 } else if (app != null) {
-                    MenuRow("Remove App", Icons.Rounded.RemoveCircleOutline, Danger) { onRemoveApp(app) }
+                    MenuRow("Remove App", Signs.RemoveCircleOutline, Danger) { onRemoveApp(app) }
                 }
-                if (widget != null) MenuRow("Remove Widget", Icons.Rounded.RemoveCircleOutline, Danger) { onRemoveWidget(widget.id) }
+                if (widget != null) MenuRow("Remove Widget", Signs.RemoveCircleOutline, Danger) { onRemoveWidget(widget.id) }
                 if (app != null && app.user == null) {
-                    MenuRow("Share App", Icons.Rounded.IosShare, ink) {
+                    MenuRow("Share App", Signs.IosShare, ink) {
                         onClose()
                         context.shareApp(app)
                     }
                 }
                 if (app != null) {
                     val gone = app.key in LauncherState.prefs.hiddenApps
-                    MenuRow(if (gone) "Don’t Hide App" else "Hide App", if (gone) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, ink) { onHide(app) }
+                    MenuRow(if (gone) "Don’t Hide App" else "Hide App", if (gone) Signs.Visibility else Signs.VisibilityOff, ink) { onHide(app) }
                 }
-                if (!ask.inLibrary && !locked) MenuRow("Edit Home Screen", Icons.Rounded.Smartphone, ink, onEdit)
+                if (!ask.inLibrary && !locked) MenuRow("Edit Home Screen", Signs.Smartphone, ink, onEdit)
                 if (app != null) {
-                    MenuRow("App Info", Icons.Rounded.Info, ink) {
+                    MenuRow("App Info", Signs.Info, ink) {
                         onClose()
                         context.openAppPage(app)
                     }
                 }
                 if (widget != null && (OwnWidget.of(widget.key)?.editable == true || (widget.widgetId != 0 && Widgets.canEdit(widget.widgetId)))) {
-                    MenuRow("Edit Widget", Icons.Rounded.Tune, ink) { onConfigure(widget) }
+                    MenuRow("Edit Widget", Signs.Tune, ink) { onConfigure(widget) }
                 }
                 shortcuts.forEach { shortcut ->
                     val art = rememberShortcutArt(shortcut)
@@ -244,7 +230,7 @@ internal fun QuickActions(
                             }
                             if (app != null) {
                                 Icon(
-                                    Icons.Rounded.Add, "More widgets of this app",
+                                    Signs.Add, "More widgets of this app",
                                     Modifier.size(pt(36f)).clip(CircleShape).clickable { onWidgets(app.key) }.padding(pt(7f)), ink
                                 )
                             }
@@ -278,7 +264,7 @@ internal fun EditMenu(
                 ) {
                     // As on iOS 27, the last changes can be taken back, and made again.
                     Row(Modifier.fillMaxWidth().padding(horizontal = pt(14f), vertical = pt(3f)), horizontalArrangement = Arrangement.spacedBy(pt(8f))) {
-                        listOf(Triple("Undo", Icons.Rounded.Undo, onUndo), Triple("Redo", Icons.Rounded.Redo, onRedo)).forEach { (name, sign, go) ->
+                        listOf(Triple("Undo", Signs.Undo, onUndo), Triple("Redo", Signs.Redo, onRedo)).forEach { (name, sign, go) ->
                             Box(
                                 Modifier.weight(1f).height(pt(38f)).clip(CircleShape).background(ink.copy(alpha = if (go == null) 0.04f else 0.1f))
                                     .clickable(enabled = go != null) { go?.invoke() }.semantics { contentDescription = name },
@@ -286,10 +272,10 @@ internal fun EditMenu(
                             ) { Icon(sign, null, Modifier.size(pt(20f)), ink.copy(alpha = if (go == null) 0.3f else 1f)) }
                         }
                     }
-                    MenuRow("Add Widget", Icons.Rounded.Widgets, ink, onWidgets)
-                    MenuRow("Customize", Icons.Rounded.Tune, ink, onCustomize)
-                    MenuRow("Edit Wallpaper", Icons.Rounded.Wallpaper, ink, onWallpaper)
-                    MenuRow("Edit Pages", Icons.Rounded.ViewCarousel, ink, onPages)
+                    MenuRow("Add Widget", Signs.Widgets, ink, onWidgets)
+                    MenuRow("Customize", Signs.Tune, ink, onCustomize)
+                    MenuRow("Edit Wallpaper", Signs.Wallpaper, ink, onWallpaper)
+                    MenuRow("Edit Pages", Signs.ViewCarousel, ink, onPages)
                 }
             }
         }

@@ -57,3 +57,19 @@ Switched off, the panel stays, dark, with a flat line over the torch.
 - The dial ends at two hours, and holding it spreads it out into single seconds until it is held again. Both come from press
   reports and from the owner, not from the videos.
 - Widths beside the camera are about 8% smaller than on an iPhone, as the S24+ has a lower status bar.
+
+## Search or Ask, measured again (31 December)
+
+From two more recordings, one of them sharp and from straight above.
+
+| | iOS 27 | SKUI 0.28 |
+|---|---|---|
+| Field | 377 wide, 80 to 94 high, black, its last 28 to 38 points clearing to about 60% | 374 by 93, the last 28 points clearing to 58% |
+| Words | 20, grey at 55 to 60%, 41 from the edge | The same, 40 from the edge |
+| Cursor | 35 high, white with a breath of orange above and blue below, fades in and out | The same while the field is empty |
+| Microphone | An outline, 50 from the end | The same |
+| Pull | The island grows into the field with the finger still down; Home slides down about 138, the Dock off the screen | The same, 112 to 140 |
+| Release | Home springs back, the suggestions unfold from the row of apps, the keyboard rises | The same |
+| Suggestions | Nearly clear with one row of apps, dark with more; temperature as plain words | The same |
+
+**Wallpaper.** Since iOS 27.3 it is about 6% larger behind an app and draws back over 0.9 s while Home returns. SKUI does the same.

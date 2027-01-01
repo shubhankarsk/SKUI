@@ -24,10 +24,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.CloseFullscreen
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -144,7 +140,7 @@ internal fun SiriTalk(host: SiriFace, top: Dp) {
                 Modifier.align(Alignment.TopEnd).padding(top = top + pt(10f), end = pt(19f)).size(pt(37f)).clip(CircleShape).background(Color(0xFF242426))
                     .clickable { host.fold() },
                 contentAlignment = Alignment.Center
-            ) { Icon(Icons.Rounded.CloseFullscreen, "Back to the card", Modifier.size(pt(18f)), Color.White) }
+            ) { Icon(Signs.CloseFullscreen, "Back to the card", Modifier.size(pt(18f)), Color.White) }
         }
         Row(
             Modifier.fillMaxWidth().padding(start = pt(14f), end = pt(14f), top = pt(6f), bottom = pt(10f)).clip(ContinuousShape(pt(23f)))
@@ -157,7 +153,7 @@ internal fun SiriTalk(host: SiriFace, top: Dp) {
                     host.touch()
                     if ('\n' in it) send() else text = it
                 },
-                textStyle = TextStyle(color = Color.White, fontSize = ptText(17f), lineHeight = ptText(22f)), cursorBrush = siriBrush(1f), maxLines = 5,
+                textStyle = TextStyle(fontFamily = Inter, color = Color.White, fontSize = ptText(17f), lineHeight = ptText(22f)), cursorBrush = siriBrush(1f), maxLines = 5,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send), keyboardActions = KeyboardActions(onSend = { send() }),
                 modifier = Modifier.weight(1f).padding(vertical = pt(5f)).focusRequester(focus).semantics { contentDescription = "Ask Siri" },
                 decorationBox = { field ->
@@ -168,7 +164,7 @@ internal fun SiriTalk(host: SiriFace, top: Dp) {
                 }
             )
             val empty = text.isBlank()
-            RoundKey(if (empty) Icons.Rounded.Mic else Icons.Rounded.ArrowUpward, if (empty) "Speak" else "Send", !empty) {
+            RoundKey(if (empty) Signs.Mic else Signs.ArrowUpward, if (empty) "Speak" else "Send", !empty) {
                 if (empty) host.listen() else send()
             }
         }

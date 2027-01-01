@@ -146,6 +146,7 @@ The settings page shows a card, a button and a menu made of that glass above the
 
 - **On its side.** With the phone in landscape the controls stand in four rows beside each other, in the order they have upright. The panel can be pulled down in every app there too. Editing is only possible upright.
 - **What was just switched** is said in place of the status line for 1.5 s, "Portrait Orientation Lock: On", once the phone says that it is so. From the owner's recording of an iPhone.
+- A touch on Home's status bar opens nothing, as on an iPhone. Until 0.27 it opened Notification Center or Control Center, which are pulled down.
 - Notification Center in landscape has the clock on the left and the list on the right, and banners are 560 dp wide.
 
 ## Top edge, App Library, edit mode (0.26)
@@ -155,3 +156,44 @@ The settings page shows a card, a button and a menu made of that glass above the
 - Over SKUI Settings the bar has exactly the colour of the page. In the gallery and the editor of lock screens the island stands above, and Cancel and Done begin below it.
 - The two buttons of edit mode are as high as the island and in line with it.
 
+## The island in 0.28
+
+- **An app going into it.** In the recording 1000207999 the app had shrunk to almost nothing when a larger black card came up in its place. SKUI is told of a closing app at a different moment each time, between two thirds of the screen's width and one third. So no card begins at the size of the window any more: the island itself reaches down, closes around whatever is left of the app and draws it up, in 244 ms. Played over both closings of that recording, nothing larger comes up behind something smaller.
+- **Opened, it is solid black,** everywhere. A real iPhone with iOS 27 shows it so over a bright wallpaper, and only Siri's surfaces clear into glass. The clear edge is still there as a setting, off to begin with, and now also works over apps.
+- **A thin line on black.** Over something nearly black, a line in a trace of the song's colour keeps its shape apart while something is in it.
+- **The app in front.** Its own song or timer is left out however it was opened, if SKUI Quick Panel Buttons is on. That service then asks Android every 1.6 seconds for the name of the package in front, only while something is playing or running and the screen is on, and nothing else about it.
+- **The clock beside it** stands in the middle between the edge and the island, and moves over when that gets wider.
+
+## Samsung's bar
+
+- On the way Home, SKUI's bar stays for 0.4 s with the top of Home on it, over Samsung's, which would flash up there.
+- **Lock Screen.** A swipe at the top makes the phone slide its own bar over the screen, dark and with a clock of its own. SKUI now covers the place as the finger comes down and sends that bar away, as it did on Home already.
+- Under the tools for a screenshot Home and the Lock Screen are only paused. SKUI took that for an app in front and laid the bar of an app over them. Now it looks whether they can still be seen.
+
+## The bar that stayed over Home (0.28)
+
+Three pictures of the owner's show the bar of an app frozen over Home, in the last of them 4% faded. So SKUI had begun to take it away, and the phone had stopped drawing its window. It lay in the window that catches the
+pulls from the top. That one stays, and changes its height just as Home comes back, which Android then holds on to. The bar now has a window of its own that keeps its size and is taken away as a whole, like the one of the island,
+which had gone every time. Home also looks once more after 0.7 seconds. That this was the cause is a conclusion from the pictures and not proven.
+
+## Deliveries and rides (0.28)
+
+Swiggy, Toing, Zomato, Uber, Ola and others tell of an order in words only. `Deliveries.kt` reads them: how far it is (placed, being prepared, on the way, almost there) and when it comes, from "12 mins" or "by 10:57 PM".
+The island shows the app's icon and the minutes, and opened the four steps, the app's own sentence and its buttons.
+
+- Nothing is made up. Without a step or a time there is no activity, and the minutes only count down from what the app said last.
+- Advertisements and orders that have arrived or were cancelled are left out. An unknown app has to say both how far and when, in a notification that stays.
+- As on an iPhone it is not in the island while its app is in front. An app that sends no notification cannot be shown.
+- It is read on the phone and kept nowhere. Settings, Dynamic Island, Deliveries and Rides switches it off.
+
+## Siri (0.28)
+
+The upper half of the drop is jet black at the top and stays dark down to the band of light. The lower half is clear glass as before.
+
+## The top of the screen in 0.28.1
+
+- The island and everything beside it stand lower, nearer to where an iPhone has them. How low is decided by the hole of the camera, which Android describes: the island covers all of it with a rim of 1.5 dp, and hangs at most 4.5 dp below the status bar of an app (`Level.kt`). It is 36 dp high instead of 34.
+- **Clear Lower Edge** is on again: an open island ends in clear glass. Switched off it is solid black, as on an iPhone with iOS 27.
+- A car for rides and a scooter with a box for deliveries drive along the bar in the island (`Rides.kt`). Both are drawn for SKUI in shapes, so they are sharp at every size. An app for rides that says "bike" gets the scooter.
+- The volume over other apps grows out of the island. On a phone that lies on its side it comes down from the edge.
+- Banners begin 45 dp below the edge, or as high as Samsung's own if that turns out to begin higher.

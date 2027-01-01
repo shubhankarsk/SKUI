@@ -47,12 +47,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AirplanemodeActive
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.ScreenLockRotation
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -98,7 +92,10 @@ fun Context.open(intent: Intent) {
 }
 
 /** Opens an app from anywhere, in whichever profile it lives. */
-internal fun Context.startApp(app: InstalledApp) = Arrivals.open(this, app) { startAppNow(app) }
+internal fun Context.startApp(app: InstalledApp) = Arrivals.open(this, app) { Banks.clear(this, app.packageName, app.label) { startAppNow(app) } }
+
+/** Where Android lets its owner switch SKUI's two services on and off. */
+internal fun Context.openAccess() = open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
 
 private fun Context.startAppNow(app: InstalledApp) {
     LauncherState.noteLaunch(app.key)
@@ -294,7 +291,7 @@ private fun StatusLine(rotationLocked: Boolean) {
     val network = rememberNetworkName()
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         if (connection.airplane) {
-            Icon(Icons.Rounded.AirplanemodeActive, "Airplane mode", Modifier.size(17.dp), Color.White)
+            Icon(Signs.AirplanemodeActive, "Airplane mode", Modifier.size(17.dp), Color.White)
         } else {
             SignalBars(connection.bars)
             if (network.isNotEmpty()) {
@@ -304,11 +301,11 @@ private fun StatusLine(rotationLocked: Boolean) {
         }
         if (connection.wifi) {
             Spacer(Modifier.width(5.dp))
-            Icon(Icons.Rounded.Wifi, "Wi-Fi", Modifier.size(18.dp), Color.White)
+            Icon(Signs.Wifi, "Wi-Fi", Modifier.size(18.dp), Color.White)
         }
         Spacer(Modifier.weight(1f))
         if (rotationLocked) {
-            Icon(Icons.Rounded.ScreenLockRotation, "Rotation locked", Modifier.size(15.dp), Color.White)
+            Icon(Signs.ScreenLockRotation, "Rotation locked", Modifier.size(15.dp), Color.White)
             Spacer(Modifier.width(5.dp))
         }
         Text("${battery.level}%", color = Color.White, fontSize = ptText(15f), fontWeight = FontWeight.SemiBold, maxLines = 1)
@@ -351,10 +348,15 @@ fun IosStatusBar(
     watched: Boolean = false
 ) {
     val aside by animateFloatAsState(if (wide) 8.5f else 0f, iosFloat(0.4f, 1f), label = "aside")
+    // What stands on the right keeps to the middle between the island and the edge as well.
+    val over = animateFloatAsState(if (IslandRoom.taken > 0) 10.5f else 0f, iosFloat(0.4f, 1f), label = "over")
+    val unit = pt(1f)
     val network = rememberNetworkName()
     val context = LocalContext.current
     val battery = rememberBattery()
     val connection = rememberConnectivity(4000L)
+    // Never so low that the words reach out of the bar.
+    val low = (rememberLevel() * 2 - height).coerceIn(0.dp, (height - 19.dp).coerceAtLeast(0.dp))
     val latestNotifications by rememberUpdatedState(onNotifications)
     val latestControls by rememberUpdatedState(onControls)
     val minute = rememberMinute()
@@ -378,18 +380,22 @@ fun IosStatusBar(
                     Size(wide, 2.6f * unit), CornerRadius(1.3f * unit)
                 )
             }
-            .padding(end = pt((35.7f - aside).coerceAtLeast(0f))),
+            // On the island's own middle line, which lies lower than that of the bar.
+            .padding(top = low)
+            .freeAtEnd { unit * (35.7f - aside - over.value).coerceAtLeast(0f) },
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Centred between the edge and an island at rest, on the island's own middle line. The time is short enough to stay there. The name of a network moves
-        // over for an island at work, and is shortened when it still does not fit.
+        // In the middle between the edge and the island, and on the island's own middle line. An island at work takes some of that room, and the time moves over
+        // with it, so that it never stands closer to the island than to the edge. The name of a network is shortened when it still does not fit.
         val whole = pt((147f - 2f * aside).coerceAtLeast(0f))
-        val free by animateDpAsState(minOf(whole, leadRoom((LocalConfiguration.current.screenWidthDp / 2f).dp, IslandRoom.taken)), iosSpring(0.4f, 1f), label = "lead_room")
+        val half = (LocalConfiguration.current.screenWidthDp / 2f).dp
+        val timeRoom = animateDpAsState(if (IslandRoom.taken == 0) whole else minOf(whole, half - if (IslandRoom.taken == 1) 78.dp else 97.dp), iosSpring(0.4f, 1f), label = "time_room")
+        val free = animateDpAsState(minOf(whole, leadRoom((LocalConfiguration.current.screenWidthDp / 2f).dp, IslandRoom.taken)), iosSpring(0.4f, 1f), label = "lead_room")
         AnimatedContent(
             lead to if (lead == StatusLead.Time) "" else leadName(network, minOf(whole, leadRoom((LocalConfiguration.current.screenWidthDp / 2f).dp, IslandRoom.taken)).value),
             transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(110)) }, contentAlignment = Alignment.Center, label = "lead"
         ) { (now, name) ->
-            Box(Modifier.width(if (now == StatusLead.Time) whole else free).padding(start = if (now == StatusLead.Time) 0.dp else 10.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.asWide { if (now == StatusLead.Time) timeRoom.value else free.value }.padding(start = if (now == StatusLead.Time) 0.dp else 10.dp), contentAlignment = Alignment.Center) {
                 Text(
                     if (now == StatusLead.Time) time else name, color = ink, fontSize = ptText(if (now == StatusLead.Time) 17f else 15f),
                     fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis
@@ -404,13 +410,13 @@ fun IosStatusBar(
         // Beside an island at work iOS leaves out the signal, and beside a wide one only the battery still fits.
         val roomy = IslandRoom.taken < 2
         if (roomy && connection.airplane) {
-            Icon(Icons.Rounded.AirplanemodeActive, "Airplane mode", Modifier.size(17.dp), ink)
+            Icon(Signs.AirplanemodeActive, "Airplane mode", Modifier.size(17.dp), ink)
         } else if (IslandRoom.taken == 0) {
             SignalBars(connection.bars, ink)
         }
         if (roomy && connection.wifi) {
             Spacer(Modifier.width(5.dp))
-            Icon(Icons.Rounded.Wifi, "Wi-Fi", Modifier.size(18.dp), ink)
+            Icon(Signs.Wifi, "Wi-Fi", Modifier.size(18.dp), ink)
         }
         Spacer(Modifier.width(6.dp))
         Box(contentAlignment = Alignment.Center) {

@@ -20,7 +20,6 @@ import android.view.ViewGroup
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,7 +56,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -356,79 +354,54 @@ fun WidgetGallery(
     val groups = remember(offers) { offers.orEmpty().groupBy { it.group } }
     val shown = groups[chosen]
 
-    Box(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f))
-            .pointerInput(Unit) { detectTapGestures { onClose() } },
-        contentAlignment = Alignment.BottomCenter
+    SheetCard(
+        shown?.first()?.appName ?: "Add Widget", onClose, high = 0.86f, onBack = if (chosen != null && only == null) ({ chosen = null }) else null
     ) {
-        Column(
-            Modifier
-                .fillMaxWidth().fillMaxHeight(0.86f)
-                .clip(RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp))
-                .background(Color(0xFF1C1C1E))
-                // A touch on the sheet itself must not close it.
-                .pointerInput(Unit) { detectTapGestures { } }
-        ) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
+        when {
+            offers == null -> Text(
+                "Looking for widgets…", color = Color.White.copy(alpha = 0.6f), fontSize = 16.sp,
+                modifier = Modifier.padding(20.dp)
+            )
+            shown != null -> Bouncy(Modifier.fillMaxSize(), top = false) { LazyColumn(
+                flingBehavior = iosFling(),
+                modifier = Modifier.fillMaxSize().navigationBarsPadding(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    shown?.first()?.appName ?: "Add Widget", color = Color.White, fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
-                )
-                Text(
-                    if (chosen != null && only == null) "Back" else "Done", color = Color(0xFF0A84FF), fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clickable { if (chosen != null && only == null) chosen = null else onClose() }.padding(6.dp)
-                )
-            }
-            when {
-                offers == null -> Text(
-                    "Looking for widgets…", color = Color.White.copy(alpha = 0.6f), fontSize = 16.sp,
-                    modifier = Modifier.padding(20.dp)
-                )
-                shown != null -> Bouncy(Modifier.fillMaxSize()) { LazyColumn(
+                items(shown) { offer -> OfferCard(offer, byKey[offer.key], onAdd) }
+            } }
+            else -> {
+                // Apps that make widgets of their own come first.
+                val order = remember(groups) {
+                    groups.values.sortedWith(
+                        compareBy({ group -> group.first().own == null }, { group -> group.none { it.info != null } }, { it.first().appName.lowercase() })
+                    )
+                }
+                Bouncy(Modifier.fillMaxSize(), top = false) { LazyColumn(
                     flingBehavior = iosFling(),
                     modifier = Modifier.fillMaxSize().navigationBarsPadding(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    contentPadding = PaddingValues(bottom = 24.dp)
                 ) {
-                    items(shown) { offer -> OfferCard(offer, byKey[offer.key], onAdd) }
-                } }
-                else -> {
-                    // Apps that make widgets of their own come first.
-                    val order = remember(groups) {
-                        groups.values.sortedWith(
-                            compareBy({ group -> group.first().own == null }, { group -> group.none { it.info != null } }, { it.first().appName.lowercase() })
-                        )
-                    }
-                    Bouncy(Modifier.fillMaxSize()) { LazyColumn(
-                        flingBehavior = iosFling(),
-                        modifier = Modifier.fillMaxSize().navigationBarsPadding(),
-                        contentPadding = PaddingValues(bottom = 24.dp)
-                    ) {
-                        items(order) { group ->
-                            Row(
-                                Modifier.fillMaxWidth().clickable { chosen = group.first().group }
-                                    .padding(horizontal = 20.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                val app = byKey[group.first().key]
-                                when {
-                                    app != null -> AppArt(app, 40.dp)
-                                    group.first().own != null -> Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { SiriOrb(34.dp) }
-                                    else -> Spacer(Modifier.size(40.dp))
-                                }
-                                Text(
-                                    group.first().appName, color = Color.White, fontSize = 17.sp, maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 14.dp)
-                                )
-                                Text("${group.size}", color = Color.White.copy(alpha = 0.5f), fontSize = 16.sp)
+                    items(order) { group ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { chosen = group.first().group }
+                                .padding(horizontal = 20.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val app = byKey[group.first().key]
+                            when {
+                                app != null -> AppArt(app, 40.dp)
+                                group.first().own != null -> Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { SiriOrb(34.dp) }
+                                else -> Spacer(Modifier.size(40.dp))
                             }
+                            Text(
+                                group.first().appName, color = Color.White, fontSize = 17.sp, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 14.dp)
+                            )
+                            Text("${group.size}", color = Color.White.copy(alpha = 0.5f), fontSize = 16.sp)
                         }
-                    } }
-                }
+                    }
+                } }
             }
         }
     }
@@ -443,7 +416,7 @@ private fun OfferCard(offer: WidgetOffer, app: InstalledApp?, onAdd: (WidgetOffe
         preview = offer.info?.let { withContext(Dispatchers.IO) { Widgets.preview(context, it) } }
     }
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Color(0xFF2C2C2E)).padding(16.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Color.White.copy(alpha = 0.1f)).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (offer.own != null) {

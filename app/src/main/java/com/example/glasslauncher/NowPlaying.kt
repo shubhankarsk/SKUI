@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioManager
 import android.media.MediaRouter2
 import android.os.Build
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -28,10 +29,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Airplay
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -88,7 +85,7 @@ fun Cover(media: Media?, corner: Dp, modifier: Modifier) {
         Image(art, "Album cover", modifier.clip(shape), contentScale = ContentScale.Crop)
     } else {
         Box(modifier.clip(shape).background(Color.White.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.MusicNote, null, Modifier.fillMaxSize(0.55f), Color.White.copy(alpha = 0.8f))
+            Icon(Signs.MusicNote, null, Modifier.fillMaxSize(0.55f), Color.White.copy(alpha = 0.8f))
         }
     }
 }
@@ -115,11 +112,17 @@ fun barHeight(index: Int, seconds: Float): Float {
 @Composable
 fun SoundBars(playing: Boolean, color: Color, modifier: Modifier) {
     var seconds by remember { mutableFloatStateOf(0f) }
+    val power = LocalContext.current.getSystemService(PowerManager::class.java)
     LaunchedEffect(playing) {
         var last = 0L
+        var frames = 0
         while (playing) {
-            // Thirty times a second looks smooth at this size. It waits here while nobody can see it.
-            delay(24L)
+            // Twenty-five times a second looks smooth at this size. It waits here while nobody can see it. While the phone saves power the bars stand still.
+            if (frames++ % 120 == 0) while (power?.isPowerSaveMode == true) {
+                last = 0L
+                delay(5000L)
+            }
+            delay(32L)
             withFrameNanos { now ->
                 if (last != 0L) seconds = (seconds + ((now - last) / 1e9f).coerceAtMost(0.1f)) % 600f
                 last = now
@@ -198,7 +201,7 @@ fun Scrubber(media: Media, active: Boolean = true, inline: Boolean = false) {
     }
     if (inline) {
         // As in the island: the times stand at either end of the line.
-        val digits = TextStyle(fontFeatureSettings = "tnum")
+        val digits = TextStyle(fontFamily = Inter, fontFeatureSettings = "tnum")
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             if (media.length > 0L) Text(clock(seconds), color = Dim, fontSize = ptText(11.4f), maxLines = 1, style = digits)
             line(Modifier.weight(1f).padding(horizontal = pt(8f)))
@@ -306,7 +309,7 @@ fun FullPlayer(media: Media, audio: AudioManager, volume: Float, onVolume: (Floa
             }
             Scrubber(media)
             MediaControls(audio, media.playing, 44.dp)
-            IosSlider(volume, "Volume", onVolume)
+            IosSlider(volume, "Volume", onChange = onVolume)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     "Open ${media.appName.ifEmpty { "App" }}",
@@ -316,7 +319,7 @@ fun FullPlayer(media: Media, audio: AudioManager, volume: Float, onVolume: (Floa
                 )
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                     Icon(
-                        Icons.Rounded.Speaker, "Choose speaker or earbuds",
+                        Signs.Speaker, "Choose speaker or earbuds",
                         Modifier.clip(CircleShape).clickable { context.chooseOutput() }.padding(8.dp).size(26.dp), Color.White
                     )
                 }
@@ -353,7 +356,7 @@ private fun OutputButton(size: Dp) {
     Box(
         Modifier.size(size).clip(CircleShape).background(Ios.moduleButton).clickable { context.chooseOutput() },
         contentAlignment = Alignment.Center
-    ) { Icon(Icons.Rounded.Speaker, "Choose speaker or earbuds", Modifier.size(size * 0.5f), Color.White) }
+    ) { Icon(Signs.Speaker, "Choose speaker or earbuds", Modifier.size(size * 0.5f), Color.White) }
 }
 
 /** The same without a button around it, as the open island has it. */
@@ -362,7 +365,7 @@ internal fun OutputSign(size: Dp) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
     val context = LocalContext.current
     Icon(
-        Icons.Rounded.Airplay, "Choose speaker or earbuds",
+        Signs.Airplay, "Choose speaker or earbuds",
         Modifier.clip(CircleShape).clickable { context.chooseOutput() }.padding(pt(5f)).size(size), Color.White.copy(alpha = 0.6f)
     )
 }

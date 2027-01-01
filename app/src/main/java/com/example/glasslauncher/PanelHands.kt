@@ -302,7 +302,7 @@ class PanelHands : AccessibilityService() {
 
     /** The windows of the system interface, with [pages] also those of the phone's settings, and of nothing else. */
     private fun roots(pages: Boolean = false): List<AccessibilityNodeInfo> =
-        runCatching { windows.mapNotNull { it.root }.filter { it.packageName?.toString().let { name -> name == SYSTEM || pages && name == SETTINGS } } }.getOrDefault(emptyList())
+        runCatching { windows.filter { ownerOf(it).let { name -> name == SYSTEM || pages && name == SETTINGS } }.mapNotNull { it.root } }.getOrDefault(emptyList())
 
     /** What the phone itself calls the button [id], in its owner's language. */
     private fun ownNames(id: String): List<String> = ownWords[id].orEmpty().mapNotNull { word ->
@@ -348,6 +348,37 @@ class PanelHands : AccessibilityService() {
     /** The windows of apps that can be seen right now, only as numbers. Nothing is asked about what is in them. */
     internal suspend fun appWindows(): Set<Int> = withContext(Dispatchers.Default) {
         runCatching { windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.map { it.id }.toSet() }.getOrDefault(emptySet())
+    }
+
+    /** The app that each window belongs to. */
+    private val owners = object : LinkedHashMap<Int, String>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, String>): Boolean = size > 60
+    }
+
+    /**
+     * The name of the package that [window] belongs to. Android asks the app itself for it. Many apps then begin to keep a list of all their words and buttons,
+     * as they would for a screen reader, and are slower from then on until they are closed. So every window is asked once and no more, and only for the
+     * outermost part of it, which wakes nothing in the app.
+     */
+    internal fun ownerOf(window: AccessibilityWindowInfo): String? {
+        synchronized(owners) { owners[window.id] }?.let { return it }
+        val name = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) window.getRoot(0) else window.root)?.packageName?.toString() ?: return null
+        synchronized(owners) { owners[window.id] = name }
+        return name
+    }
+
+    /** The name of the package that is in front, and nothing else about it. With it the island leaves out what that app shows anyway, however it was opened. */
+    internal suspend fun frontApp(): String? = withContext(Dispatchers.Default) {
+        runCatching {
+            // They come from the top down. While something of the system has the focus, the uppermost app is the one that is seen.
+            val apps = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+            (apps.firstOrNull { it.isActive || it.isFocused } ?: apps.firstOrNull())?.let { ownerOf(it) }
+        }.getOrNull()
+    }
+
+    /** Whether a window of SKUI's own screens can still be seen, perhaps under something small. */
+    internal suspend fun homeInSight(): Boolean = withContext(Dispatchers.Default) {
+        runCatching { windows.any { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && ownerOf(it) == packageName } }.getOrDefault(false)
     }
 
     /** A picture of the screen as it is, if this phone gives one. Android gives only a few in a second, so a second one may have to wait. */
@@ -444,7 +475,7 @@ class PanelHands : AccessibilityService() {
      * that can be touched, so a panel that is shut has none.
      */
     private fun samsungs(): List<Pair<Rect, AccessibilityWindowInfo>> = runCatching {
-        windows.filter { it.type == AccessibilityWindowInfo.TYPE_SYSTEM && it.root?.packageName?.toString() == SYSTEM }.map { one -> Rect().also { one.getBoundsInScreen(it) } to one }
+        windows.filter { it.type == AccessibilityWindowInfo.TYPE_SYSTEM && ownerOf(it) == SYSTEM }.map { one -> Rect().also { one.getBoundsInScreen(it) } to one }
     }.getOrDefault(emptyList())
 
     /**
@@ -480,7 +511,7 @@ class PanelHands : AccessibilityService() {
             windows.firstNotNullOfOrNull { one ->
                 val place = Rect().also { one.getBoundsInScreen(it) }
                 if (!isSign(place, screen.widthPixels, screen.heightPixels, screen.density)) return@firstNotNullOfOrNull null
-                val from = one.root?.packageName?.toString() ?: return@firstNotNullOfOrNull null
+                val from = ownerOf(one) ?: return@firstNotNullOfOrNull null
                 if (from == packageName || signers.none { from.startsWith(it) }) null else place to from
             }
         }.getOrNull()

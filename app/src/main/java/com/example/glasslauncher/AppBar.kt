@@ -1,9 +1,13 @@
 package com.example.glasslauncher
 
 import android.graphics.Bitmap
+import android.graphics.Paint
+import android.graphics.Picture
+import android.graphics.Rect
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.media.AudioRecordingConfiguration
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.animation.animateColorAsState
@@ -27,11 +31,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -48,9 +55,9 @@ private fun middle(list: IntArray, count: Int): Int {
 /**
  * The colours of an app right under the status bar, from left to right, in [parts] steps. [pixels] are rows of that place, [width]
  * wide. A letter or an icon that reaches up there does not count, because each step takes the middle one of its colours. What lies
- * within [skip] pixels of the middle is the island's, and is filled in from both sides.
+ * within [skip] pixels of the middle is the island's, and is filled in from both sides. Null if the island is so wide that nothing of the app is seen beside it.
  */
-internal fun barColours(pixels: IntArray, width: Int, skip: Int, parts: Int = 24): IntArray {
+internal fun barColours(pixels: IntArray, width: Int, skip: Int, parts: Int = 24): IntArray? {
     val rows = pixels.size / width
     val red = IntArray(rows * (width / parts + 2))
     val green = IntArray(red.size)
@@ -72,7 +79,7 @@ internal fun barColours(pixels: IntArray, width: Int, skip: Int, parts: Int = 24
     }
     // One plain colour is what most apps have there, and small differences in it are only noise.
     val known = found.filterNotNull()
-    if (known.isEmpty()) return IntArray(parts) { 255 shl 24 }
+    if (known.isEmpty()) return null
     val typical = known.groupingBy { it }.eachCount().maxBy { it.value }
     if (typical.value * 10 >= known.size * 7) return IntArray(parts) { typical.key }
     val whole = IntArray(parts) { part ->
@@ -96,6 +103,16 @@ private fun blend(a: Int, b: Int, t: Float): Int {
     return (255 shl 24) or one(16) or one(8) or one(0)
 }
 
+/** Below this the island would be lost in what it lies on. */
+internal const val NEARLY_BLACK = 0.12f
+
+/** How bright a picture is around the island. */
+internal fun darkAbove(picture: Bitmap): Float {
+    var sum = 0f
+    for (x in 0 until 9) for (y in 0 until 3) sum += brightness(picture.getPixel(((0.26f + 0.06f * x) * (picture.width - 1)).toInt(), ((0.006f + 0.018f * y) * (picture.height - 1)).toInt()))
+    return sum / 27f
+}
+
 /** Whether words on these colours have to be black. */
 internal fun wantsBlack(colours: IntArray): Boolean = colours.sumOf { brightness(it).toDouble() } / colours.size.coerceAtLeast(1) > 0.56
 
@@ -114,20 +131,40 @@ internal fun lightOf(pixels: IntArray): Float {
 }
 
 /** How much the panel darkens an app of that brightness, so that its white signs stay readable over a white page, too. */
-internal fun dimFor(light: Float): Float = 0.14f + 0.58f * light
+internal fun dimFor(light: Float): Float = 0.5f + 0.14f * light
 
-/** The small picture. [shot] is given back to Android at once. Not for the main thread. */
-internal fun behindOf(shot: Bitmap): Behind {
-    val whole = shot.copy(Bitmap.Config.ARGB_8888, false)
-    shot.recycle()
-    return soften(whole).also { whole.recycle() }
+/**
+ * [part] of a picture of the screen, [wide] by [high] pixels, in ordinary memory. The picture itself lies in the graphics memory, and to copy it out as a whole takes
+ * ten million bytes and holds up everything that is being drawn. So the graphics chip makes it small first, in steps of a half, so that thin lines fade and do not
+ * drop out, and only the little that is left is fetched.
+ */
+private fun fetched(shot: Bitmap, part: Rect, wide: Int, high: Int): Bitmap {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || shot.config != Bitmap.Config.HARDWARE) {
+        val cut = Bitmap.createBitmap(shot, part.left, part.top, part.width(), part.height())
+        val half = if (part.width() >= wide * 4) Bitmap.createScaledBitmap(cut, wide * 2, high * 2, true) else cut
+        return Bitmap.createScaledBitmap(half, wide, high, true)
+    }
+    val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+    fun drawn(from: Bitmap, seen: Rect, w: Int, h: Int, kind: Bitmap.Config): Bitmap {
+        val picture = Picture()
+        picture.beginRecording(w, h).drawBitmap(from, seen, Rect(0, 0, w, h), paint)
+        picture.endRecording()
+        return Bitmap.createBitmap(picture, w, h, kind)
+    }
+    if (part.width() < wide * 4) return drawn(shot, part, wide, high, Bitmap.Config.ARGB_8888)
+    val half = drawn(shot, part, wide * 2, high * 2, Bitmap.Config.HARDWARE)
+    return drawn(half, Rect(0, 0, wide * 2, high * 2), wide, high, Bitmap.Config.ARGB_8888).also { half.recycle() }
 }
 
-private fun soften(whole: Bitmap): Behind {
-    // In two steps, so that thin lines fade and do not drop out.
-    val half = Bitmap.createScaledBitmap(whole, (whole.width / 2).coerceAtLeast(1), (whole.height / 2).coerceAtLeast(1), true)
-    val small = Bitmap.createScaledBitmap(half, (half.width / 2).coerceAtLeast(1), (half.height / 2).coerceAtLeast(1), true)
-    if (half !== small) half.recycle()
+/** The small picture. [shot] is given back to Android at once. Not for the main thread. */
+internal fun behindOf(shot: Bitmap): Behind = try {
+    soften(shot)
+} finally {
+    shot.recycle()
+}
+
+private fun soften(shot: Bitmap): Behind {
+    val small = fetched(shot, Rect(0, 0, shot.width, shot.height), (shot.width / 4).coerceAtLeast(1), (shot.height / 4).coerceAtLeast(1))
     val tiny = Bitmap.createScaledBitmap(small, 18, 39, true)
     val pixels = IntArray(18 * 39)
     tiny.getPixels(pixels, 0, 18, 0, 0, 18, 39)
@@ -135,19 +172,19 @@ private fun soften(whole: Bitmap): Behind {
 }
 
 /** The colours under a status bar of [bar] pixels, and the small picture as well. The [island] is so wide. [shot] is given back to Android at once. Not for the main thread. */
-internal fun coloursOf(shot: Bitmap, bar: Int, density: Float, island: Float): Pair<IntArray, Behind>? {
-    val whole = shot.copy(Bitmap.Config.ARGB_8888, false)
-    shot.recycle()
+internal fun coloursOf(shot: Bitmap, bar: Int, density: Float, island: Float): Pair<IntArray, Behind>? = try {
     val rows = (5 * density).toInt().coerceAtLeast(2)
     // The island hangs a little lower than the bar.
     val top = bar + (2 * density).toInt()
-    if (top + rows > whole.height) return null
-    val pixels = IntArray(whole.width * rows)
-    whole.getPixels(pixels, 0, whole.width, 0, top, whole.width, rows)
-    val width = whole.width
-    val soft = soften(whole)
-    whole.recycle()
-    return barColours(pixels, width, maxOf(100 * density, island / 2f + 10 * density).toInt()) to soft
+    if (top + rows > shot.height) null else {
+        val width = shot.width
+        val strip = fetched(shot, Rect(0, top, width, top + rows), width, rows)
+        val pixels = IntArray(width * rows)
+        strip.getPixels(pixels, 0, width, 0, 0, width, rows)
+        barColours(pixels, width, maxOf(100 * density, island / 2f + 10 * density).toInt())?.let { it to soften(shot) }
+    }
+} finally {
+    shot.recycle()
 }
 
 /** Which of the phone's ears and eyes are in use, by any app. */
@@ -201,18 +238,30 @@ internal fun WatchDot(modifier: Modifier = Modifier) {
 
 /**
  * SKUI's status bar in another app. Android draws its own there and lets nobody take it away, so this lies over it, in the colours
- * the app has right below, and looks as if it were the app's. Its lowest part lets the app through, so that no edge shows.
+ * the app has right below, and looks as if it were the app's. Its lowest part lets the app through, so that no edge shows. With [home] it shows the top of that instead.
  */
 @Composable
-internal fun AppStatusBar(colours: IntArray, shown: Boolean, height: Dp) {
+internal fun AppStatusBar(colours: IntArray, shown: Boolean, height: Dp, home: ImageBitmap? = null, clear: Boolean = false) {
     val there = animateFloatAsState(if (shown) 1f else 0f, tween(if (shown) 140 else 70), label = "app_bar")
-    val black = wantsBlack(colours)
+    val black = home == null && wantsBlack(colours)
     val ink by animateColorAsState(if (black) Color.Black else Color.White, tween(150), label = "ink")
     // One plain colour turns into the next. A photo is simply replaced, as nobody sees where it has changed.
     val plain = colours.all { it == colours.first() }
     val fill by animateColorAsState(Color(colours[colours.size / 2]), tween(150), label = "fill")
+    val screen = screenSize().second
     Box(Modifier.fillMaxWidth().height(height).graphicsLayer { alpha = there.value }) {
-        Canvas(Modifier.fillMaxWidth().height(height)) {
+        // With Samsung's own signs hidden there is nothing to lay a colour over: the app itself is seen up to the edge.
+        if (!clear) Canvas(Modifier.fillMaxWidth().height(height)) {
+            if (home != null) {
+                // On the way Home, this is the top of Home: the owner's photo as it lies there, so that nobody sees Samsung's bar come and go under it.
+                val scale = maxOf(size.width / home.width, screen.toPx() / home.height)
+                val wide = IntSize((home.width * scale).roundToInt(), (home.height * scale).roundToInt())
+                clipRect {
+                    drawImage(home, dstOffset = IntOffset(((size.width - wide.width) / 2f).roundToInt(), ((screen.toPx() - wide.height) / 2f).roundToInt()), dstSize = wide)
+                    drawRect(Color.Black, alpha = LauncherState.prefs.wallpaperDim.coerceIn(0f, 0.9f))
+                }
+                return@Canvas
+            }
             val end = size.height - 4.dp.toPx()
             val way = Brush.horizontalGradient(colours.map { Color(it) })
             if (plain) drawRect(fill, size = size.copy(height = end)) else drawRect(way, size = size.copy(height = end))

@@ -44,6 +44,40 @@ SOFTWARE.
 
 They were tested with recordings from Mycroft's Precise Community Data (public domain) and Picovoice's wake word benchmark, which are not in SKUI either.
 
+## Symbols
+
+The symbols in `Signs.kt` are from Phosphor Icons 2.1 (https://phosphoricons.com), some of them turned, put together or drawn a little stronger. The ones for Bluetooth, earbuds and the
+mobile network are SKUI's own. Phosphor Icons is under the MIT licence:
+
+```
+MIT License
+
+Copyright (c) 2023 Phosphor Icons
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## The font of the whole app
+
+`app/src/main/res/font/inter_*.ttf` is Inter 4, cut down to the letters SKUI uses. Copyright 2016-2023 The Inter Project Authors (https://github.com/rsms/inter), under the SIL Open
+Font License 1.1, which is in `LICENSE-OFL-1.1.txt`.
+
 ## The clock's fonts
 
 `app/src/main/assets/clock` holds the figures 0 to 9 and the colon of eight fonts, cut out of the originals and renamed "SKUI Clock".
@@ -74,3 +108,7 @@ Apache License 2.0, rounded to half precision and put into a file of SKUI's own.
 - Exchange rates: https://www.exchangerate-api.com
 
 Siri, iOS and Dynamic Island are Apple's. SKUI is a personal project and has nothing to do with Apple.
+
+## The film on the card of the earbuds
+
+`app/src/main/res/raw/buds.mp4` and `app/src/main/res/drawable-nodpi/buds_still.webp` were made from a film that the owner of this repository had Google Gemini generate, and were changed for the card as described in `docs/EARBUDS_AND_SOUNDS.md`.

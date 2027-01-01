@@ -34,16 +34,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Alarm
-import androidx.compose.material.icons.rounded.Bluetooth
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -190,7 +180,7 @@ internal fun ConnectivityDetail(controls: Controls, onMore: (Detail) -> Unit) {
                                         how, color = Color.White.copy(alpha = 0.62f), fontSize = ptText(12f), lineHeight = ptText(14.5f), maxLines = 1,
                                         overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center
                                     )
-                                    if (more != null) Icon(Icons.Rounded.ChevronRight, null, Modifier.size(pt(13f)), Color.White.copy(alpha = 0.62f))
+                                    if (more != null) Icon(Signs.ChevronRight, null, Modifier.size(pt(13f)), Color.White.copy(alpha = 0.62f))
                                 }
                             }
                         }
@@ -234,7 +224,7 @@ private fun ListRow(name: String, under: String, mark: Boolean, onClick: (() -> 
         Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = pt(20f), vertical = pt(10f)),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.width(pt(26f))) { if (mark) Icon(Icons.Rounded.Check, "Connected", Modifier.size(pt(18f)), Color(0xFF0A84FF)) }
+        Box(Modifier.width(pt(26f))) { if (mark) Icon(Signs.Check, "Connected", Modifier.size(pt(18f)), Color(0xFF0A84FF)) }
         Column(Modifier.weight(1f)) {
             Text(name, color = Color.White, fontSize = ptText(16.5f), lineHeight = ptText(20f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (under.isNotEmpty()) Text(under, color = Color.White.copy(alpha = 0.6f), fontSize = ptText(12.5f), lineHeight = ptText(15f), maxLines = 2)
@@ -307,7 +297,7 @@ internal fun WifiDetail(controls: Controls) {
                 })
                 networks.filter { it.name != here }.forEach { one ->
                     ListRow(one.name, "", mark = false, onClick = { controls.join(one.name) }) {
-                        if (one.locked) Icon(Icons.Rounded.Lock, "Secured", Modifier.size(pt(14f)), Color.White.copy(alpha = 0.6f))
+                        if (one.locked) Icon(Signs.Lock, "Secured", Modifier.size(pt(14f)), Color.White.copy(alpha = 0.6f))
                         Spacer(Modifier.width(pt(8f)))
                         WifiMark(one.bars)
                     }
@@ -320,7 +310,7 @@ internal fun WifiDetail(controls: Controls) {
 
 @Composable
 private fun WifiMark(bars: Int) =
-    Icon(Icons.Rounded.Wifi, "Signal $bars of 3", Modifier.size(pt(19f)), Color.White.copy(alpha = floatArrayOf(0.35f, 0.55f, 0.8f, 1f)[bars.coerceIn(0, 3)]))
+    Icon(Signs.Wifi, "Signal $bars of 3", Modifier.size(pt(19f)), Color.White.copy(alpha = floatArrayOf(0.35f, 0.55f, 0.8f, 1f)[bars.coerceIn(0, 3)]))
 
 /** Something the phone has been paired with. */
 internal class Paired(val name: String, val connected: Boolean, val battery: Int)
@@ -359,7 +349,7 @@ internal fun BluetoothDetail(controls: Controls) {
             devices.forEach { one ->
                 val how = if (!one.connected) "Not Connected" else if (one.battery >= 0) "Connected, ${one.battery}%" else "Connected"
                 // Android connects devices only for the phone's own page.
-                ListRow(one.name, how, one.connected, { controls.open("bluetooth") }) { Icon(Icons.Rounded.Bluetooth, null, Modifier.size(pt(17f)), Color.White.copy(alpha = 0.6f)) }
+                ListRow(one.name, how, one.connected, { controls.open("bluetooth") }) { Icon(Signs.Bluetooth, null, Modifier.size(pt(17f)), Color.White.copy(alpha = 0.6f)) }
             }
         }
         ListFoot("Bluetooth Settings…") { controls.open("bluetooth") }
@@ -372,7 +362,7 @@ internal fun BluetoothDetail(controls: Controls) {
 internal fun BrightnessDetail(controls: Controls) {
     Column(Modifier.fillMaxSize().padding(vertical = pt(26f)), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween) {
         Box(Modifier.width(pt(122f)).height(pt(318f)).clip(ContinuousShape(pt(40f))).background(Ios.moduleButton)) {
-            Slider(pt(112f), Icons.Rounded.LightMode, "Brightness", controls.brightness, Color(0xFFFFCC00), controls.setBrightness)
+            Slider(pt(112f), Signs.LightMode, "Brightness", controls.brightness, Color(0xFFFFCC00), controls.setBrightness)
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = pt(10f))) {
             listOf("dark" to "Dark Mode", "eyecomfort" to "Eye Comfort", "autobright" to "Automatic").forEach { (id, label) ->
@@ -389,8 +379,8 @@ internal fun BrightnessDetail(controls: Controls) {
 }
 
 private val streams = listOf(
-    Triple(AudioManager.STREAM_MUSIC, "Media", Icons.Rounded.VolumeUp), Triple(AudioManager.STREAM_RING, "Ringtone", Icons.Rounded.Notifications),
-    Triple(AudioManager.STREAM_NOTIFICATION, "Alerts", Icons.Rounded.Notifications), Triple(AudioManager.STREAM_ALARM, "Alarm", Icons.Rounded.Alarm)
+    Triple(AudioManager.STREAM_MUSIC, "Media", Signs.VolumeUp), Triple(AudioManager.STREAM_RING, "Ringtone", Signs.Notifications),
+    Triple(AudioManager.STREAM_NOTIFICATION, "Alerts", Signs.Notifications), Triple(AudioManager.STREAM_ALARM, "Alarm", Signs.Alarm)
 )
 
 /** Every volume the phone has, side by side. */

@@ -9,7 +9,6 @@ import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
@@ -50,7 +49,6 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -64,23 +62,28 @@ import kotlin.math.tanh
 import kotlinx.coroutines.launch
 
 /**
- * A rounded-rectangle lens. The middle is flat, so what is behind shows through unchanged; toward the
- * rim the surface curves away like a droplet and samples from further and further inside. The corners
- * split colour slightly, a hairline of light runs along the two sides facing the light, and glass
- * swells under a fingertip. Works on premultiplied colour, so it can also sit over transparency.
- * The rim curve and the corner-weighted colour split follow Kyant's AndroidLiquidGlass (Apache 2.0).
+ * A rounded-rectangle lens, after the Dock, the App Library and Control Center in the owner's recordings of an iPad (docs/LIQUID_GLASS.md). What makes Apple's
+ * glass quiet is what it leaves alone: the middle is flat and shows what is behind it in its place. Only a band along the rim bends, over 0.6 of the corner's
+ * radius, and shows what lies a little further in, mirrored. No colour is split off. The body takes the hard contrasts out of the photo by mixing in a [veil],
+ * the same photo out of focus, and is a little lighter than what it lies on. A soft light runs along the inside of the rim where that faces up or down, and
+ * the fine line itself is drawn by [rim]. Works on premultiplied colour, so it can also sit over transparency.
  */
 private const val LENS_SOURCE = """
 uniform shader backdrop;
+uniform shader veil;
 uniform float2 size;
 uniform float2 origin;
 uniform float2 imageOffset;
 uniform float imageScale;
+uniform float2 veilOffset;
+uniform float veilScale;
+uniform float share;
 uniform float radius;
 uniform float rim;
 uniform float bend;
 uniform float pixel;
-uniform float hair;
+uniform float lift;
+uniform float edgeLight;
 uniform float4 tint;
 uniform float2 light;
 uniform float2 touch;
@@ -90,10 +93,6 @@ uniform float dim;
 float edgeDistance(float2 p) {
     float2 q = abs(p) - size * 0.5 + float2(radius);
     return min(max(q.x, q.y), 0.0) + length(max(q, float2(0.0))) - radius;
-}
-
-float4 look(float2 at) {
-    return float4(backdrop.eval((at - imageOffset) / imageScale));
 }
 
 half4 main(float2 position) {
@@ -106,40 +105,31 @@ half4 main(float2 position) {
     float edge = clamp(1.0 + d / rim, 0.0, 1.0);
     float curve = 1.0 - sqrt(max(1.0 - edge * edge, 0.0));
 
-    float2 inward = normal + 0.3 * p / max(length(p), 0.0001);
-    float2 shift = inward / max(length(inward), 0.0001) * bend * curve;
-
     float reach = min(max(size.x, size.y) * 0.5, 90.0 * pixel) + rim;
     float spot = 1.0 - clamp(distance(position, touch) / reach, 0.0, 1.0);
     spot = spot * spot * (3.0 - 2.0 * spot);
-    float2 at = position + origin + (touch - position) * glow * spot * 0.22;
+    float2 at = position + origin + (touch - position) * glow * spot * 0.22 - normal * bend * curve;
 
-    float4 color = look(at - shift);
-    if (curve > 0.02) {
-        float fringe = 0.015 + 0.09 * abs(p.x * p.y) / (size.x * size.y * 0.25);
-        color.r = look(at - shift * (1.0 - fringe)).r;
-        color.b = look(at - shift * (1.0 + fringe)).b;
-    }
+    float4 color = float4(backdrop.eval((at - imageOffset) / imageScale));
+    if (share > 0.0) color = mix(color, float4(veil.eval((at - veilOffset) / veilScale)), share);
     // As dark as the photo is shown around it.
     color.rgb *= 1.0 - dim;
     color = color * (1.0 - tint.a) + float4(tint.rgb * tint.a, tint.a);
 
-    float facing = dot(normal, light);
-    color.rgb *= 1.0 - curve * 0.22 * max(-facing, 0.0);
-    float hairline = smoothstep(-1.6 * hair, -0.6 * hair, d);
-    float sides = pow(abs(facing), 1.6) * (facing > 0.0 ? 1.0 : 0.7);
-    float shine = hairline * (0.16 + 0.74 * sides)
-        + curve * max(facing, 0.0) * 0.12
-        + glow * (0.04 + 0.22 * spot);
+    float facing = abs(dot(normal, light));
+    float depth = max(-d, 0.0) / pixel;
+    float shine = lift
+        + edgeLight * (0.105 * facing * facing * exp(-depth / 2.4) + 0.034 * exp(-depth / 6.5))
+        + glow * (0.03 + 0.18 * spot);
     color.a = color.a + shine * (1.0 - color.a);
     color.rgb = min(color.rgb + float3(shine), float3(color.a));
     return half4(color);
 }
 """
 
-/** Where light falls on every piece of glass: from the top left at rest, moving as the phone tilts. */
+/** Where light falls on every piece of glass: from straight above at rest, as on iOS 27, moving as the phone tilts. */
 object GlassLight {
-    private val rest = Offset(-0.5f, -0.866f)
+    private val rest = Offset(0f, -1f)
     var direction by mutableStateOf(rest)
         private set
     private var angle = REST_ANGLE
@@ -147,10 +137,10 @@ object GlassLight {
     /** [x] and [y] are gravity along the screen, from -1 to 1. */
     fun tilt(x: Float, y: Float) {
         // Upright gives the resting angle; leaning left or right swings the light around the rim.
-        val target = REST_ANGLE - x.coerceIn(-1f, 1f) * 2.2f + (y.coerceIn(-1f, 1f) - 0.7f) * 0.9f
-        val next = angle + (target - angle) * 0.2f
-        // Ignoring tiny changes lets the screen rest when the phone is still.
-        if (abs(next - angle) < 0.012f) return
+        val target = REST_ANGLE - x.coerceIn(-1f, 1f) * 1.5f
+        val next = angle + (target - angle) * 0.3f
+        // All glass on Home is drawn anew for every step, and a hand is never quite still. Steps of less than two degrees are seen by nobody.
+        if (abs(next - angle) < 0.03f) return
         angle = next
         direction = Offset(cos(next), sin(next))
     }
@@ -161,7 +151,7 @@ object GlassLight {
     }
 }
 
-private const val REST_ANGLE = -2.0944f
+private const val REST_ANGLE = -1.5708f
 
 /**
  * The live Home Screen, recorded so that glass in panels above it can bend the icons too. Null for
@@ -264,7 +254,9 @@ internal fun moduleMatrix(dim: Float, through: Float = 1f, light: Float = 0.19f)
 
 private class LensShape(
     val width: Float, val height: Float, val radius: Float, val rim: Float, val bend: Float,
-    val pixel: Float, val tint: Color, val light: Offset, val touch: Offset, val glow: Float, val dim: Float
+    val pixel: Float, val tint: Color, val light: Offset, val touch: Offset, val glow: Float, val dim: Float,
+    /** How much of the photo out of focus is mixed in, how much light the body adds, and how strong the light inside the rim is. */
+    val share: Float, val lift: Float, val edgeLight: Float
 )
 
 private val nothing: Bitmap by lazy { Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888) }
@@ -273,6 +265,7 @@ private val nothing: Bitmap by lazy { Bitmap.createBitmap(1, 1, Bitmap.Config.AR
 private class Lens {
     private val shader = RuntimeShader(LENS_SOURCE)
     private var source: Bitmap? = null
+    private var softSource: Bitmap? = null
 
     private fun set(shape: LensShape, origin: Offset, imageOffset: Offset, imageScale: Float) {
         shader.setFloatUniform("size", shape.width, shape.height)
@@ -283,25 +276,37 @@ private class Lens {
         shader.setFloatUniform("rim", shape.rim)
         shader.setFloatUniform("bend", shape.bend)
         shader.setFloatUniform("pixel", shape.pixel)
-        // The lit edge is one pixel of the screen, however dense the screen is.
-        shader.setFloatUniform("hair", 1f)
         shader.setFloatUniform("tint", shape.tint.red, shape.tint.green, shape.tint.blue, shape.tint.alpha)
         shader.setFloatUniform("light", shape.light.x, shape.light.y)
         shader.setFloatUniform("touch", shape.touch.x, shape.touch.y)
         shader.setFloatUniform("glow", shape.glow)
         shader.setFloatUniform("dim", shape.dim)
+        shader.setFloatUniform("lift", shape.lift)
+        shader.setFloatUniform("edgeLight", shape.edgeLight)
     }
 
-    /** Bends a photo that covers the screen. With no photo only the light on the glass is drawn. */
-    fun brush(bitmap: Bitmap?, shape: LensShape, origin: Offset, imageOffset: Offset, imageScale: Float): Brush {
+    private fun input(bitmap: Bitmap) = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { filterMode = BitmapShader.FILTER_MODE_LINEAR }
+
+    /** Bends a photo that covers the whole of [root], with [soft] mixed in. With no photo only the light on the glass is drawn. */
+    fun brush(bitmap: Bitmap?, soft: Bitmap?, shape: LensShape, origin: Offset, root: IntSize): Brush {
         val wanted = bitmap ?: nothing
         if (source !== wanted) {
             source = wanted
-            val input = BitmapShader(wanted, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-            input.filterMode = BitmapShader.FILTER_MODE_LINEAR
-            shader.setInputShader("backdrop", input)
+            shader.setInputShader("backdrop", input(wanted))
         }
-        set(shape, origin, imageOffset, imageScale)
+        val veil = if (bitmap == null) null else soft
+        if (softSource !== (veil ?: wanted)) {
+            softSource = veil ?: wanted
+            shader.setInputShader("veil", input(veil ?: wanted))
+        }
+        // The same mapping as ContentScale.Crop, so that the glass lines up with the wallpaper behind it.
+        val scale = if (bitmap == null) 1f else coverScale(root, wanted)
+        set(shape, origin, if (bitmap == null) Offset.Zero else coverOffset(root, wanted, scale), scale)
+        val softScale = if (veil == null) scale else coverScale(root, veil)
+        val softAt = if (bitmap == null) Offset.Zero else coverOffset(root, veil ?: wanted, softScale)
+        shader.setFloatUniform("veilScale", softScale)
+        shader.setFloatUniform("veilOffset", softAt.x, softAt.y)
+        shader.setFloatUniform("share", if (veil == null) 0f else shape.share)
         return ShaderBrush(shader)
     }
 }
@@ -318,10 +323,10 @@ val lensProblem: String? by lazy {
 /**
  * Liquid Glass. On the Home Screen it bends the SKUI wallpaper photo; in panels it bends the Home
  * Screen itself, softened by [haze]. [frost] softens the photo as well, for glass with words on it: a clear lens would bend whatever has hard edges into smears
- * behind them. It throws a shadow as if it stood [cast] above that. [lucid] glass has no tint and hardly any blur. Touching it lights it from the fingertip and makes it swell and stretch like gel.
+ * behind them. Glass in the page throws no shadow, as on an iPhone, and what floats above it, as a menu does, throws one as if it stood [cast] above. [lucid] glass has no tint and hardly any blur. Touching it lights it from the fingertip and makes it swell and stretch like gel.
  */
 @Composable
-fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false, haze: Dp = 8.dp, frost: Boolean = false, cast: Dp = 10.dp): Modifier {
+fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false, haze: Dp = 8.dp, frost: Boolean = false, cast: Dp = 0.dp): Modifier {
     val prefs = LauncherState.prefs
     val onFrost = LocalGlassOnFrost.current
     val other = LocalGlassPhoto.current
@@ -330,6 +335,8 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false, haze
         other != null -> if (onFrost) other.frosted else if (frost) other.soft ?: other.backdrop else other.backdrop
         else -> if (onFrost) LauncherState.frosted else if (frost) LauncherState.soft ?: LauncherState.backdrop else LauncherState.backdrop
     }
+    // Glass that shows the photo sharp takes the hard contrasts out of it by mixing some of this in.
+    val veil = if (frost || onFrost || lucid) null else if (other != null) other.soft else LauncherState.soft
     // What the photo is darkened by where no glass lies on it. Glass that forgets it shines like a lamp on a bright wallpaper.
     val shaded = other?.dim ?: dimmed(onFrost)
     val live = LocalGlassSource.current
@@ -362,6 +369,8 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false, haze
         else -> base.copy(alpha = prefs.glassTint)
     }
 
+    // Its edges come with the glass itself.
+    val edges = { GlassMix.rim() * if (module) 1f else presence().coerceIn(0f, 1f) }
     val scope = rememberCoroutineScope()
     val press = remember { Animatable(0f) }
     val stretch = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
@@ -405,7 +414,8 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false, haze
             translationX = leanX * 7.dp.toPx()
             translationY = leanY * 7.dp.toPx()
         }
-        .then(if (backdrop != null && !module) Modifier.shadow(cast, shape, clip = false) else Modifier)
+        .then(if (cast > 0.dp && !module) Modifier.shadow(cast, shape, clip = false) else Modifier)
+        .then(if (lucid) Modifier else Modifier.contour(shape, radius, edges))
         .clip(shape)
         .drawBehind {
             if (module) {
@@ -440,14 +450,16 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false, haze
                 drawRect(Color.White.copy(alpha = 0.12f * press.value.coerceIn(0f, 1f)))
                 return@drawBehind
             }
-            // Larger glass is thicker: a wider curved rim that bends more.
-            val rim = (size.minDimension * 0.34f).coerceIn(5.dp.toPx(), 26.dp.toPx())
+            // Glass with rounder corners is thicker: a wider curved rim that bends more.
+            val corner = minOf(radius.toPx(), size.minDimension / 2f)
+            val rim = minOf(corner * 0.6f, size.minDimension * 0.42f).coerceIn(3.dp.toPx(), 20.dp.toPx())
             val arrived = presence().coerceIn(0f, 1f)
             val form = LensShape(
                 width = size.width, height = size.height,
-                radius = minOf(radius.toPx(), size.minDimension / 2f), rim = rim,
-                bend = rim * 3.4f * prefs.refraction * arrived, pixel = 1.dp.toPx(), tint = tint,
-                light = GlassLight.direction, touch = touch, glow = press.value.coerceIn(0f, 1f), dim = if (live != null) 0f else shaded
+                radius = corner, rim = rim,
+                bend = rim * 1.55f * prefs.refraction * arrived, pixel = 1.dp.toPx(), tint = tint,
+                light = GlassLight.direction, touch = touch, glow = press.value.coerceIn(0f, 1f), dim = if (live != null) 0f else shaded,
+                share = GlassMix.share(), lift = if (lucid) 0f else GlassMix.body(onFrost) * arrived, edgeLight = if (lucid) 0.4f else GlassMix.rim() * arrived
             )
             if (live != null && behind != null) {
                 // Blur and lens as one effect draw nothing at all on a Galaxy, although each of them works by itself: Home was seen through the glass, sharp and
@@ -458,34 +470,12 @@ fun Modifier.glass(radius: Dp, gel: Boolean = true, lucid: Boolean = false, haze
                 val soft = ((if (lucid) 1.5.dp else haze * GlassMix.soften(prefs.glassBlur)).toPx() / smaller).coerceAtLeast(0.5f)
                 behind.renderEffect = BlurEffect(soft, soft, TileMode.Clamp)
                 scale(smaller, smaller, Offset.Zero) { drawLayer(behind) }
-                drawRect(lens.brush(null, form, origin, Offset.Zero, 1f))
+                drawRect(lens.brush(null, null, form, origin, root))
             } else {
-                // Same mapping as ContentScale.Crop, so the glass lines up with the wallpaper behind it.
-                val scale = if (backdrop == null) 1f else coverScale(root, backdrop)
-                val offset = if (backdrop == null) Offset.Zero else coverOffset(root, backdrop, scale)
-                drawRect(lens.brush(backdrop, form, origin, offset, scale))
+                drawRect(lens.brush(backdrop, veil, form, origin, root))
             }
         }
-        .then(
-            // The lens draws its own lit rim; plain glass needs an outline.
-            if (module) {
-                Modifier.rim(shape, GlassMix.rim())
-            } else if (lens != null) {
-                Modifier
-            } else {
-                Modifier.border(
-                    with(LocalDensity.current) { 1f.toDp() },
-                    Brush.linearGradient(
-                        listOf(
-                            Color.White.copy(alpha = 0.55f),
-                            Color.White.copy(alpha = 0.08f),
-                            Color.White.copy(alpha = 0.28f)
-                        )
-                    ),
-                    shape
-                )
-            }
-        )
+        .rimmed(shape, radius, deep = module, strength = if (lucid) ({ 0.55f }) else edges)
 }
 
 internal fun coverScale(root: IntSize, image: Bitmap) =

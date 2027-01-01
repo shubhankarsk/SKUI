@@ -35,7 +35,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -61,7 +60,6 @@ import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TileMode
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -69,7 +67,6 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
@@ -92,7 +89,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Where the drop begins, in points from the top of the screen, and how far its light lies below its middle. */
-private const val DROP_TOP = 3f
+/** The drop hangs from the upper edge of the island, a hair lower. */
+private const val DROP_TOP = 0.6f
 private const val LINE_DOWN = 7f
 
 /** What the body holds just now. */
@@ -111,7 +109,7 @@ fun SiriStage(host: SiriFace, live: GraphicsLayer?, islandTop: Dp) {
     val density = LocalDensity.current
     val unit = with(density) { pt(1f).toPx() }
     val rise = with(density) { islandTop.toPx() } / unit
-    val motion = remember(rise) { DropMotion(DROP_TOP, rise, Ios.ISLAND_WIDTH) }
+    val motion = remember(rise) { DropMotion(rise + DROP_TOP, rise, Ios.ISLAND_WIDTH) }
     val swing = remember { Swing() }
     val painter = remember { DropPainter() }
     val asking = remember { Asking() }
@@ -141,8 +139,8 @@ fun SiriStage(host: SiriFace, live: GraphicsLayer?, islandTop: Dp) {
         Holds.Nothing -> Pose.Gone
         Holds.Talk -> if (screen > 0f) Pose.Full(screen / unit) else null
         Holds.Dots -> Pose.Thinking
-        // Its foot is glass, but only as far up as there are no words on it.
-        Holds.Field -> if (fieldTall > 0f) Pose.Card(fieldTall / unit, minOf(fieldTall / unit * 0.24f, 26f), field = true) else null
+        // Black, and over its last points smoked glass.
+        Holds.Field -> if (fieldTall > 0f) Pose.Card(fieldTall / unit, 28f, field = true) else null
         Holds.Card -> if (cardTall > 0f) (cardTall / unit).let { Pose.Card(it, minOf(it * 0.4f, 46f), host.phase == SiriPhase.Listening) } else null
         Holds.Voice -> Pose.Drop
     }
@@ -198,8 +196,8 @@ fun SiriStage(host: SiriFace, live: GraphicsLayer?, islandTop: Dp) {
                 val u = unit
                 val grown = motion.grown.value.coerceIn(0f, 1f)
                 val melt = ((grown - 0.35f) / 0.55f).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
-                val pillTall = (if (hasIsland) 34.dp else 24.dp).toPx()
-                val pillWide = (if (hasIsland) 116.dp else 24.dp).toPx()
+                val pillTall = (if (hasIsland) ISLAND_REST else 24.dp).toPx()
+                val pillWide = (if (hasIsland) ISLAND_REST_WIDE else 24.dp).toPx()
                 // The island itself dissolves into the drop once the drop is large enough to hold it.
                 val wide = pillWide - (pillWide * 0.43f) * melt
                 val high = pillTall * (1f - 0.3f * melt)
@@ -248,7 +246,7 @@ fun SiriStage(host: SiriFace, live: GraphicsLayer?, islandTop: Dp) {
         if (holds == Holds.Voice) {
             Box(
                 Modifier.align(Alignment.TopCenter)
-                    .offset { IntOffset(0, ((DROP_TOP + lift.value) * unit).roundToInt()) }
+                    .offset { IntOffset(0, ((rise + DROP_TOP + lift.value) * unit).roundToInt()) }
                     .size(pt(DropMotion.WIDE * 2f), pt(DropMotion.TALL * 2f))
                     .pointerInput(host) {
                         detectTapGestures(
@@ -276,15 +274,14 @@ fun SiriStage(host: SiriFace, live: GraphicsLayer?, islandTop: Dp) {
         // As tall as the keyboard leaves room for. It hangs from the field, and scrolls when there is more.
         Box(Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
             Melt(
-                holds == Holds.Field, 90,
+                holds == Holds.Field && !host.held, 50,
                 Modifier.align(Alignment.TopCenter).layout { measurable, limits ->
                     val top = ((motion.end + lift.value + 16f) * unit).roundToInt().coerceAtLeast(0)
                     val settled = ((rise + 16f) * unit + fieldTall).roundToInt()
                     val room = (limits.maxHeight - settled - (12f * unit).roundToInt()).coerceAtLeast((120f * unit).roundToInt())
                     val placed = measurable.measure(limits.copy(minWidth = 0, minHeight = 0, maxHeight = room))
                     layout(placed.width, limits.maxHeight) { placed.place(0, top) }
-                },
-                small = 0.76f
+                }
             ) { SearchResults(host, asking, live, Modifier.width(pt(370f))) }
         }
         Melt(holds == Holds.Card, 90, seat.width(pt(Ios.ISLAND_WIDTH)).then(within)) {
@@ -367,26 +364,15 @@ private fun LeaveWithKeyboard(empty: Boolean, onLeave: () -> Unit) {
  * melt away faster than that. While they go they keep what they said.
  */
 @Composable
-private fun Melt(visible: Boolean, wait: Int, modifier: Modifier, small: Float = 1f, content: @Composable () -> Unit) {
+private fun Melt(visible: Boolean, wait: Int, modifier: Modifier, content: @Composable () -> Unit) {
     val clear = remember { Animatable(0f) }
     LaunchedEffect(visible) { clear.animateTo(if (visible) 1f else 0f, if (visible) tween(300, wait) else tween(100)) }
-    // It grows on a spring of its own, which is still moving when the words are already clear.
-    val size = remember { Animatable(small) }
-    if (small < 1f) LaunchedEffect(visible) {
-        if (visible) delay(wait.toLong())
-        size.animateTo(if (visible) 1f else 0.5f + 0.5f * small, if (visible) Motion.field() else tween(160))
-    }
     val there by remember { derivedStateOf { clear.value > 0.004f } }
     if (!visible && !there) return
     Box(
         modifier.graphicsLayer {
             val part = clear.value.coerceIn(0f, 1f)
             alpha = part
-            if (small < 1f) {
-                scaleX = size.value
-                scaleY = size.value
-                transformOrigin = TransformOrigin(0.5f, 0f)
-            }
             val soft = (1f - part) * 13.dp.toPx()
             renderEffect = if (soft > 0.5f) BlurEffect(soft, soft, TileMode.Decal) else null
         }
@@ -402,7 +388,7 @@ private fun Modifier.pull(
     scope: CoroutineScope
 ): Modifier = pointerInput(host, motion) {
     var total = 0f
-    val tracker = VelocityTracker()
+    val tracker = FingerSpeed()
     fun back() {
         scope.launch { lift.animateTo(0f, iosFloat(0.35f, 0.8f)) }
         scope.launch { stretch.animateTo(0f, iosFloat(0.35f, 0.8f)) }

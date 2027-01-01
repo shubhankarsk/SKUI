@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.lifecycleScope
 import java.util.Optional
 import java.util.stream.Collectors
 import kotlin.concurrent.thread
@@ -58,6 +59,9 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 data class InstalledApp(
     val packageName: String,
@@ -150,7 +154,7 @@ class MainActivity : ComponentActivity() {
         Widgets.init(this)
         siri = SiriHost(this)
         // Asks for the smoothest rate; the phone still decides, and lowers it to save power.
-        window.attributes = window.attributes.apply { preferredRefreshRate = 120f }
+        window.swift()
 
         registerReceiver(screenReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF).apply {
             addAction(Intent.ACTION_USER_PRESENT)
@@ -160,11 +164,13 @@ class MainActivity : ComponentActivity() {
         registerReceiver(profileReceiver, IntentFilter(Intent.ACTION_MANAGED_PROFILE_ADDED).apply {
             addAction(Intent.ACTION_MANAGED_PROFILE_REMOVED)
             addAction(Intent.ACTION_MANAGED_PROFILE_UNLOCKED)
+            // The icons of calendars show the day.
+            addAction(Intent.ACTION_DATE_CHANGED)
         })
 
         setContent {
             // Loads the apps at start, and again whenever a setting needs new icon art.
-            LaunchedEffect(LauncherState.prefs.uniformIcons, LauncherState.prefs.iconStyle) {
+            LaunchedEffect(LauncherState.prefs.uniformIcons, LauncherState.prefs.iconStyle, LauncherState.prefs.iconPack) {
                 reloadApps()
             }
             Feel {
@@ -283,8 +289,29 @@ class MainActivity : ComponentActivity() {
         resumed = false
         SiriHost.atHome = null
         Front.touches = null
-        Front.set(this, false)
+        sight.paused(leaves = SystemClock.uptimeMillis() - sentAt < 2500L)
         getSystemService(SensorManager::class.java).unregisterListener(tiltListener)
+    }
+
+    /** When SKUI itself last opened an app. */
+    private var sentAt = -10_000L
+    private val sight = InSight(this)
+
+    private var catching: Job? = null
+
+    /** Everything that can wait until Home has come to rest. In the moment it comes back, each frame is needed for the way it moves. */
+    private fun catchUp(after: Long) {
+        catching?.cancel()
+        catching = lifecycleScope.launch {
+            delay(after)
+            if (!resumed) return@launch
+            Need.looks++
+            LockDesigns.hourly()
+            // Android tells only the Home app that is in use, which SKUI may have become just now.
+            Downloads.watch(this@MainActivity)
+            // The first moment after a restart, and the only place from which Android lets listening begin.
+            HeySiri.sync(this@MainActivity)
+        }
     }
 
     override fun onStart() {
@@ -298,6 +325,7 @@ class MainActivity : ComponentActivity() {
         Widgets.listen(false)
         siri.stop()
         wasStopped = true
+        sight.gone()
         if (getSystemService(PowerManager::class.java).isInteractive && !LockScreen.visible) leftForApp = true
     }
 
@@ -308,15 +336,13 @@ class MainActivity : ComponentActivity() {
         Guard.left(Area.Installs)
         Guard.left(Area.System)
         IslandGate.inFront = null
-        // Android tells only the Home app that is in use, which SKUI may have become just now.
-        Downloads.watch(this)
+        Banks.restore(this)
         SiriHost.atHome = siri
         // With SKUI Panels on, touches along the top come through its strip, so that they never reach Samsung's bar.
         Front.touches = { event -> window.decorView.dispatchTouchEvent(event) }
-        Front.set(this, true)
+        sight.resumed()
         SiriState.end()
-        // The first moment after a restart, and the only place from which Android lets listening begin.
-        HeySiri.sync(this)
+        catchUp(if (wasStopped) 700L else 0L)
         applyStatusBar()
         if (LauncherState.prefs.motionLight) {
             val sensors = getSystemService(SensorManager::class.java)
@@ -344,6 +370,7 @@ class MainActivity : ComponentActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus) return
         applyStatusBar()
+        EdgeService.running?.atHome()
         playUnlock()
     }
 
@@ -406,7 +433,9 @@ class MainActivity : ComponentActivity() {
         return packageManager.queryIntentActivities(query, 0)
             .filter { it.activityInfo.name != MainActivity::class.java.name }
             .onAllHands { info ->
-                val icon = runCatching { info.loadIcon(packageManager).undimmed(info.activityInfo.applicationInfo, info.iconResource).toIcons(uniform, style) }.getOrNull()
+                val icon = runCatching {
+                    iconsOf(info.activityInfo.packageName, info.activityInfo.name, uniform, style) { info.loadIcon(packageManager).undimmed(info.activityInfo.applicationInfo, info.iconResource) }
+                }.getOrNull()
                     ?: return@onAllHands null
                 InstalledApp(
                     packageName = info.activityInfo.packageName,
@@ -437,7 +466,9 @@ class MainActivity : ComponentActivity() {
                 .filter { it.componentName.className != "android.app.AppDetailsActivity" }
                 .onAllHands { info ->
                     val art = runCatching {
-                        info.getIcon(0).undimmed(info.applicationInfo, info.applicationInfo.icon).toIcons(uniform, style)
+                        iconsOf(info.componentName.packageName, info.componentName.className, uniform, style) {
+                            info.getIcon(0).undimmed(info.applicationInfo, info.applicationInfo.icon)
+                        }
                     }.getOrNull() ?: return@onAllHands null
                     InstalledApp(
                         packageName = info.componentName.packageName,
@@ -471,6 +502,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun launchApp(app: InstalledApp, from: Rect?) {
+        sentAt = SystemClock.uptimeMillis()
         LauncherState.noteLaunch(app.key)
         val intent = Intent(Intent.ACTION_MAIN)
             .addCategory(Intent.CATEGORY_LAUNCHER)
@@ -493,7 +525,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private const val ICON_PX = 192
+internal const val ICON_PX = 192
 private const val BIND_WIDGET = 71
 private const val CONFIGURE_WIDGET = 72
 private const val RECONFIGURE_WIDGET = 73
@@ -598,14 +630,8 @@ internal fun Drawable.parts(): IconLayers {
         // A ground that is see-through somewhere has no colour of its own there, and stands on white.
         return layersOf(IntArray(ground.size) { over(ground[it]) }, foreground.layer(), ICON_PX)
     }
-    val art = Bitmap.createBitmap(ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888)
-    setBounds(0, 0, ICON_PX, ICON_PX)
-    draw(Canvas(art))
-    val pixels = IntArray(ICON_PX * ICON_PX)
-    art.getPixels(pixels, 0, ICON_PX, 0, 0, ICON_PX, ICON_PX)
-    art.recycle()
     // Whatever outline the artwork came with is filled out first, so that only the one below can be seen.
-    return layersOf(squareOff(pixels, ICON_PX), ICON_PX)
+    return layersOf(square(), ICON_PX)
 }
 
 private fun over(c: Int): Int = if (c ushr 24 == 255) c else toned(0xFFFFFFFF.toInt(), c or (0xFF shl 24), (c ushr 24) / 255f)
@@ -626,7 +652,20 @@ internal fun IntArray.cut(glass: Boolean = true): Bitmap {
 /** An icon for [style]: in its own colours always, and as that style needs it. */
 internal class IconArt(val day: Bitmap, val night: Bitmap?, val glyph: Bitmap?)
 
-internal fun Drawable.toIcons(uniform: Boolean, style: Int): IconArt {
+/** The icon as its maker drew it, filling a square. */
+private fun Drawable.square(): IntArray {
+    if (this is AdaptiveIconDrawable) return background.layer().let { ground -> over(IntArray(ground.size) { over(ground[it]) }, foreground.layer()) }
+    val art = Bitmap.createBitmap(ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888)
+    setBounds(0, 0, ICON_PX, ICON_PX)
+    draw(Canvas(art))
+    val pixels = IntArray(ICON_PX * ICON_PX)
+    art.getPixels(pixels, 0, ICON_PX, 0, 0, ICON_PX, ICON_PX)
+    art.recycle()
+    return squareOff(pixels, ICON_PX)
+}
+
+/** What an app's icon becomes. One that was [drawn] for an icon pack has its light and its proportions already, and in its own colours only gets iOS's outline. */
+internal fun Drawable.toIcons(uniform: Boolean, style: Int, drawn: Boolean = false): IconArt {
     if (!uniform) {
         val own = Bitmap.createBitmap(ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888)
         setBounds(0, 0, ICON_PX, ICON_PX)
@@ -635,7 +674,7 @@ internal fun Drawable.toIcons(uniform: Boolean, style: Int): IconArt {
     }
     val parts = parts()
     return IconArt(
-        dayIcon(parts).cut(), if (style == ICON_STYLE_DARK) nightIcon(parts).cut() else null,
+        if (drawn) square().cut(glass = false) else dayIcon(parts).cut(), if (style == ICON_STYLE_DARK) nightIcon(parts).cut() else null,
         if (style == ICON_STYLE_CLEAR || style == ICON_STYLE_TINTED) glyphOf(parts).cut(glass = false) else null
     )
 }

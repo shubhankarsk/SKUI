@@ -335,7 +335,7 @@ internal fun DrawScope.opening(app: InstalledApp, from: Rect, p: Float, colour: 
     val top = between(from.top, -beyond * size.height)
     val wide = between(from.right, (1f + beyond) * size.width) - left
     val high = between(from.bottom, (1f + beyond) * size.height) - top
-    val round = if (island) from.height / 2f else from.width * 0.225f
+    val round = if (island) from.height / 2f else from.width * Ios.ICON_CORNER
     val corner = CornerRadius(minOf(round + (48.dp.toPx() - round) * (p * 4f).coerceAtMost(1f), wide / 2f))
     val seen = (p * 14f).coerceIn(0f, 1f)
     val place = Offset(left, top)

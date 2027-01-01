@@ -295,7 +295,7 @@ private fun boxMean(of: FloatArray, w: Int, h: Int, reach: Int): FloatArray {
 }
 
 /** Whether a subject belongs in front of the clock: it has to touch the clock's place, but must not hide the time. [mask] is of the screen, [w] by [h]. */
-fun depthWorks(mask: FloatArray, w: Int, h: Int, left: Float, top: Float, right: Float, bottom: Float): Boolean {
+fun depthWorks(mask: FloatArray, w: Int, h: Int, left: Float, top: Float, right: Float, bottom: Float, least: Float = 0.01f): Boolean {
     var hidden = 0f
     var count = 0
     var all = 0f
@@ -309,5 +309,110 @@ fun depthWorks(mask: FloatArray, w: Int, h: Int, left: Float, top: Float, right:
     val share = if (count == 0) 0f else hidden / count
     val whole = all / (w * h)
     // Under the line where a subject fills almost everything there is no telling it from its surroundings.
-    return share in 0.004f..0.42f && whole in 0.01f..0.85f && abs(whole) > 0f
+    return share in 0.004f..0.42f && whole in least..0.85f
+}
+
+/**
+ * The same for a tall clock, which reaches down to the middle of the screen: what is in front of it may cover some of its upper half, or keep to its lower half and
+ * cover some of that, as a spire does.
+ */
+internal fun standsInFront(mask: FloatArray, w: Int, h: Int, least: Float = 0.01f): Boolean =
+    depthWorks(mask, w, h, 0.12f, 0.15f, 0.88f, 0.34f, least) || depthWorks(mask, w, h, 0.12f, 0.34f, 0.88f, 0.47f, least)
+
+/**
+ * What stands against the sky: buildings, mountains, trees. The network looks for one thing that a photo is of and sees none in a skyline, but there the clock
+ * belongs behind the roofs. So the sky is followed down from the top edge, over everything that changes only softly, and what is left and stands on the ground is in
+ * front. Null for a photo without a sky, or one in which it cannot be told where it ends. [pixels] is the picture on the screen, [w] by [h].
+ */
+internal fun skylineMask(pixels: IntArray, w: Int, h: Int): FloatArray? {
+    val red = FloatArray(w * h)
+    val green = FloatArray(w * h)
+    val blue = FloatArray(w * h)
+    // A little softened, or the grain of a photo taken at night would stop the search at once.
+    for (y in 0 until h) for (x in 0 until w) {
+        var r = 0
+        var g = 0
+        var b = 0
+        for (v in -1..1) for (u in -1..1) {
+            val p = pixels[(y + v).coerceIn(0, h - 1) * w + (x + u).coerceIn(0, w - 1)]
+            r += p shr 16 and 0xFF
+            g += p shr 8 and 0xFF
+            b += p and 0xFF
+        }
+        val i = y * w + x
+        red[i] = r / 9f
+        green[i] = g / 9f
+        blue[i] = b / 9f
+    }
+    fun apart(a: Int, b: Int) = max(abs(red[a] - red[b]), max(abs(green[a] - green[b]), abs(blue[a] - blue[b])))
+    val sky = BooleanArray(w * h)
+    // What the sky looked like on the way to each point, which forgets slowly. A soft edge changes little from one point to the next, but much against that.
+    val wasR = FloatArray(w * h)
+    val wasG = FloatArray(w * h)
+    val wasB = FloatArray(w * h)
+    val queue = IntArray(w * h)
+    var first = 0
+    var end = 0
+    for (x in 0 until w) {
+        sky[x] = true
+        wasR[x] = red[x]
+        wasG[x] = green[x]
+        wasB[x] = blue[x]
+        queue[end++] = x
+    }
+    while (first < end) {
+        val i = queue[first++]
+        val x = i % w
+        val y = i / w
+        for (way in 0 until 4) {
+            val u = x + (if (way == 0) 1 else if (way == 1) -1 else 0)
+            val v = y + (if (way == 2) 1 else if (way == 3) -1 else 0)
+            if (u < 0 || u >= w || v < 0 || v >= h) continue
+            val j = v * w + u
+            if (sky[j] || apart(i, j) > 9f) continue
+            if (max(abs(red[j] - wasR[i]), max(abs(green[j] - wasG[i]), abs(blue[j] - wasB[i]))) > 26f) continue
+            sky[j] = true
+            wasR[j] = wasR[i] * 0.95f + red[j] * 0.05f
+            wasG[j] = wasG[i] * 0.95f + green[j] * 0.05f
+            wasB[j] = wasB[i] * 0.95f + blue[j] * 0.05f
+            queue[end++] = j
+        }
+    }
+    // Nearly all of the top has to be sky, and a good part of the whole.
+    val head = h / 6
+    var above = 0
+    for (i in 0 until head * w) if (sky[i]) above++
+    if (above < head * w * 0.93f || end < w * h * 0.2f || end > w * h * 0.9f) return null
+    // A bird or a cloud is not in front of anything: only what stands on the ground counts.
+    val front = FloatArray(w * h)
+    first = 0
+    end = 0
+    for (x in 0 until w) {
+        val i = (h - 1) * w + x
+        if (sky[i]) continue
+        front[i] = 1f
+        queue[end++] = i
+    }
+    while (first < end) {
+        val i = queue[first++]
+        val x = i % w
+        val y = i / w
+        for (v in -1..1) for (u in -1..1) {
+            if (x + u < 0 || x + u >= w || y + v < 0 || y + v >= h) continue
+            val j = i + v * w + u
+            if (sky[j] || front[j] > 0f) continue
+            front[j] = 1f
+            queue[end++] = j
+        }
+    }
+    // Along its upper edge the picture has to change at once. In haze nobody could say what is in front.
+    var edge = 0f
+    var count = 0
+    for (x in 0 until w) {
+        val y = (1 until h).firstOrNull { front[it * w + x] > 0f } ?: continue
+        if (y < 4 || y > h - 4) continue
+        edge += apart((y - 3) * w + x, (y + 2) * w + x)
+        count++
+    }
+    return front.takeIf { count > w / 2 && edge / count > 16f }
 }

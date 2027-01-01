@@ -43,10 +43,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -77,7 +73,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
@@ -115,7 +110,7 @@ fun Modifier.liftable(
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
         val allowed = canLift() || down.position.y > size.height * 0.88f
-        val tracker = VelocityTracker()
+        val tracker = FingerSpeed()
         var claimed = false
         var from = 0f
         while (true) {
@@ -376,7 +371,7 @@ private fun Context.openNoticeSettings(packageName: String) = open(
 private fun AccessCard() {
     val context = LocalContext.current
     Column(
-        Modifier.fillMaxWidth().clip(ContinuousShape(pt(Ios.CARD_CORNER))).background(Color(0xE61C1C1E)).padding(18.dp),
+        Modifier.fillMaxWidth().glass(pt(Ios.CARD_CORNER), gel = false, frost = true, cast = 2.dp).background(Color.Black.copy(alpha = GlassMix.under(0.42f))).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text("Show your notifications here", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
@@ -391,7 +386,7 @@ private fun AccessCard() {
             "Open Samsung's Notifications" to { context.openNotifications() }
         ).forEach { (label, action) ->
             Text(
-                label, color = Color(0xFF0A84FF), fontSize = 16.sp,
+                label, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.fillMaxWidth().clickable(onClick = action).padding(vertical = 7.dp)
             )
         }
@@ -403,7 +398,7 @@ private fun RoundButton(label: String, onClick: () -> Unit) {
     val side = pt(Ios.NOTICE_BUTTON)
     Box(Modifier.size(side).glass(side / 2, frost = true, cast = 2.dp), contentAlignment = Alignment.Center) {
         Box(Modifier.fillMaxSize().cardFilm(glassLight()).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.Close, label, Modifier.size(side * 0.56f), Color.White)
+            Icon(Signs.Close, label, Modifier.size(side * 0.56f), Color.White)
         }
     }
 }
@@ -442,7 +437,7 @@ private fun NoticeGroup(
                     Row(
                         Modifier.fillMaxHeight().cardFilm(glassLight()).clickable(onClick = onSpread).padding(start = pt(8f), end = pt(12f)), verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(pt(18f)), Color.White)
+                        Icon(Signs.KeyboardArrowDown, null, Modifier.size(pt(18f)), Color.White)
                         Text("Show Less", color = Color.White, fontSize = ptText(14.5f), lineHeight = ptText(18f), fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.padding(start = pt(3f)))
                     }
                 }
@@ -577,7 +572,7 @@ private fun ReplyField(way: ReplyWay, onSent: () -> Unit) {
         Box(Modifier.weight(1f).padding(vertical = pt(5f))) {
             if (words.isEmpty()) Text(way.label.ifBlank { "Message" }, color = Color.White.copy(alpha = 0.5f), fontSize = ptText(16f), lineHeight = ptText(20f), maxLines = 1)
             BasicTextField(
-                words, { words = it.take(2000) }, Modifier.fillMaxWidth().semantics { contentDescription = "Reply" }, textStyle = TextStyle(color = Color.White, fontSize = ptText(16f), lineHeight = ptText(20f)),
+                words, { words = it.take(2000) }, Modifier.fillMaxWidth().semantics { contentDescription = "Reply" }, textStyle = TextStyle(fontFamily = Inter, color = Color.White, fontSize = ptText(16f), lineHeight = ptText(20f)),
                 maxLines = 5, cursorBrush = SolidColor(Color(0xFF0A84FF)), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send), keyboardActions = KeyboardActions(onSend = { send() })
             )
         }
@@ -585,7 +580,7 @@ private fun ReplyField(way: ReplyWay, onSent: () -> Unit) {
         Box(
             Modifier.size(pt(32f)).clip(CircleShape).background(if (ready) Color(0xFF0A84FF) else Color.White.copy(alpha = 0.14f)).clickable(enabled = ready) { send() },
             contentAlignment = Alignment.Center
-        ) { Icon(Icons.Rounded.ArrowUpward, "Send", Modifier.size(pt(20f)), Color.White.copy(alpha = if (ready) 1f else 0.5f)) }
+        ) { Icon(Signs.ArrowUpward, "Send", Modifier.size(pt(20f)), Color.White.copy(alpha = if (ready) 1f else 0.5f)) }
     }
     if (state == false) Text("${way.label.ifBlank { "The answer" }} did not go through. Open the app instead.", color = Color(0xFFFF6961), fontSize = ptText(13f), modifier = Modifier.padding(top = pt(6f)))
 }
@@ -627,7 +622,7 @@ private fun Swipeable(clearable: Boolean, onOptions: () -> Unit, onGone: () -> U
         Modifier
             .onSizeChanged { shift.updateBounds(-1.2f * it.width.coerceAtLeast(1), 60f) }
             .pointerInput(Unit) {
-                val tracker = VelocityTracker()
+                val tracker = FingerSpeed()
                 detectHorizontalDragGestures(
                     onDragStart = { tracker.resetTracking() },
                     onDragEnd = {

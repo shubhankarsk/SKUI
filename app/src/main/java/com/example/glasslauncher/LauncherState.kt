@@ -48,6 +48,8 @@ data class LauncherPreferencesState(
     val wallpaperDim: Float = 0.08f,
     val iconSize: Int = 60,
     val uniformIcons: Boolean = true,
+    /** The app that holds the icon pack in use, or empty for the apps' own icons. */
+    val iconPack: String = "",
     val iconStyle: Int = ICON_STYLE_DEFAULT,
     val iconTint: Int = 0xFF64D2FF.toInt(),
     val showDockGlass: Boolean = true,
@@ -66,7 +68,7 @@ data class LauncherPreferencesState(
     val badges: Boolean = false,
     /** Work apps, second copies and repeats on the Home pages too, not only in the App Library. */
     val showCopies: Boolean = false,
-    val siriButton: Boolean = true,
+    val siriButton: Boolean = false,
     /** Says its answers aloud when it was spoken to. */
     val siriSpeaks: Boolean = true,
     /** Keeps quiet while the phone is on silent or vibrate, as iOS does after its button is pressed. */
@@ -103,6 +105,7 @@ data class LauncherPreferencesState(
     val siriHelper: String = "",
     val homeTipDismissed: Boolean = false,
     val matchTipDismissed: Boolean = false,
+    val behindTipDismissed: Boolean = false,
     /** The lock screen's clock in one small line above the wallpaper. */
     val compactClock: Boolean = false,
     val islandGlass: Boolean = true,
@@ -130,9 +133,15 @@ data class LauncherPreferencesState(
     val doubleTap: Int = 0,
     /** Apps that show nowhere in SKUI but in its Settings. */
     val hiddenApps: Set<String> = emptySet(),
+    /** What happens as an app for money opens, see [Banks], and which apps its owner counts among them, or does not. */
+    val bankMode: Int = Banks.OFF,
+    val bankApps: Set<String> = emptySet(),
+    val bankNot: Set<String> = emptySet(),
     /** The wallpaper out of focus behind the icons, as iOS offers for its Home Screen. */
     val wallpaperBlur: Boolean = false,
     val haptics: Boolean = true,
+    /** The volume buttons go to SKUI Panels first in every app. Off until its owner wants that. */
+    val volumeKeys: Boolean = false,
     /** SKUI's own sounds as the phone locks, charges, or knows a finger. */
     val sounds: Boolean = true,
     /** Its owner says that Samsung's are off, on a phone that does not tell. */
@@ -147,6 +156,9 @@ data class LauncherPreferencesState(
     val islandQuiet: Int = 0,
     /** Earbuds that connect are shown on a card at the foot of the screen, turning in the air. */
     val budsCard: Boolean = true,
+    /** The card shows the owner's photo of their earbuds, rather than SKUI's drawing. */
+    /** What stands on the card of the earbuds: [ART_FILM], [ART_MODEL] or [ART_PHOTO]. */
+    val budsArt: Int = ART_FILM,
     /** A tap unfolds the island and holding it goes to the app, the other way round from iOS. */
     val islandTapOpens: Boolean = false,
     /** How long an open island stays open when it is left alone. */
@@ -191,6 +203,7 @@ class LauncherPrefsStore(context: Context) {
             wallpaperDim = prefs.getFloat("wallpaper_dim", d.wallpaperDim),
             iconSize = prefs.getInt("icon_size", d.iconSize),
             uniformIcons = prefs.getBoolean("uniform_icons", d.uniformIcons),
+            iconPack = prefs.getString("icon_pack", d.iconPack) ?: d.iconPack,
             iconStyle = prefs.getInt("icon_style", d.iconStyle),
             iconTint = prefs.getInt("icon_tint", d.iconTint),
             showDockGlass = prefs.getBoolean("dock_glass", d.showDockGlass),
@@ -208,7 +221,7 @@ class LauncherPrefsStore(context: Context) {
             // Under new names, so that both start out the iOS way after this update.
             badges = prefs.getBoolean("icon_badges", d.badges),
             showCopies = prefs.getBoolean("show_copies", d.showCopies),
-            siriButton = prefs.getBoolean("siri_button", d.siriButton),
+            siriButton = prefs.getBoolean("siri_orb", d.siriButton),
             siriSpeaks = prefs.getBoolean("siri_speaks", d.siriSpeaks),
             siriHush = prefs.getBoolean("siri_hush", d.siriHush),
             siriPull = prefs.getBoolean("siri_pull", d.siriPull),
@@ -230,8 +243,9 @@ class LauncherPrefsStore(context: Context) {
             siriHelper = prefs.getString("siri_helper", null) ?: d.siriHelper,
             homeTipDismissed = prefs.getBoolean("home_tip_dismissed", d.homeTipDismissed),
             matchTipDismissed = prefs.getBoolean("match_tip_dismissed", d.matchTipDismissed),
+            behindTipDismissed = prefs.getBoolean("behind_tip_dismissed", d.behindTipDismissed),
             compactClock = prefs.getBoolean("compact_clock", d.compactClock),
-            islandGlass = prefs.getBoolean("island_glass", d.islandGlass),
+            islandGlass = prefs.getBoolean("island_edge", d.islandGlass),
             islandEverywhere = prefs.getBoolean("island_everywhere", d.islandEverywhere),
             edgePanels = prefs.getBoolean("edge_panels", d.edgePanels),
             banners = prefs.getBoolean("banners", d.banners),
@@ -245,8 +259,12 @@ class LauncherPrefsStore(context: Context) {
             homePull = prefs.getInt("home_pull", d.homePull),
             doubleTap = prefs.getInt("double_tap", d.doubleTap),
             hiddenApps = prefs.getStringSet("hidden_apps", null)?.toSet() ?: d.hiddenApps,
+            bankMode = prefs.getInt("bank_mode", d.bankMode).coerceIn(Banks.STAY, Banks.OFF),
+            bankApps = prefs.getStringSet("bank_apps", null)?.toSet() ?: d.bankApps,
+            bankNot = prefs.getStringSet("bank_not", null)?.toSet() ?: d.bankNot,
             wallpaperBlur = prefs.getBoolean("wallpaper_blur", d.wallpaperBlur),
             haptics = prefs.getBoolean("haptics", d.haptics),
+            volumeKeys = prefs.getBoolean("volume_keys", d.volumeKeys),
             sounds = prefs.getBoolean("sounds", d.sounds),
             soundsAlone = prefs.getBoolean("sounds_alone", d.soundsAlone),
             islandTakesApps = prefs.getBoolean("island_takes_apps", d.islandTakesApps),
@@ -254,6 +272,7 @@ class LauncherPrefsStore(context: Context) {
             islandHides = prefs.getInt("island_hides", d.islandHides),
             islandQuiet = prefs.getInt("island_quiet", d.islandQuiet),
             budsCard = prefs.getBoolean("buds_card", d.budsCard),
+            budsArt = prefs.getInt("buds_art", d.budsArt),
             islandTapOpens = prefs.getBoolean("island_tap_opens", d.islandTapOpens),
             islandSeconds = prefs.getInt("island_seconds", d.islandSeconds),
             batteryPercent = prefs.getBoolean("battery_percent", d.batteryPercent),
@@ -286,6 +305,7 @@ class LauncherPrefsStore(context: Context) {
             .putFloat("wallpaper_dim", state.wallpaperDim)
             .putInt("icon_size", state.iconSize)
             .putBoolean("uniform_icons", state.uniformIcons)
+            .putString("icon_pack", state.iconPack)
             .putInt("icon_style", state.iconStyle)
             .putInt("icon_tint", state.iconTint)
             .putBoolean("dock_glass", state.showDockGlass)
@@ -302,7 +322,7 @@ class LauncherPrefsStore(context: Context) {
             .putBoolean("lock_previews", state.lockPreviews)
             .putBoolean("icon_badges", state.badges)
             .putBoolean("show_copies", state.showCopies)
-            .putBoolean("siri_button", state.siriButton)
+            .putBoolean("siri_orb", state.siriButton)
             .putBoolean("siri_speaks", state.siriSpeaks)
             .putBoolean("siri_hush", state.siriHush)
             .putBoolean("siri_pull", state.siriPull)
@@ -324,8 +344,9 @@ class LauncherPrefsStore(context: Context) {
             .putString("siri_helper", state.siriHelper)
             .putBoolean("home_tip_dismissed", state.homeTipDismissed)
             .putBoolean("match_tip_dismissed", state.matchTipDismissed)
+            .putBoolean("behind_tip_dismissed", state.behindTipDismissed)
             .putBoolean("compact_clock", state.compactClock)
-            .putBoolean("island_glass", state.islandGlass)
+            .putBoolean("island_edge", state.islandGlass)
             .putBoolean("island_everywhere", state.islandEverywhere)
             .putBoolean("edge_panels", state.edgePanels)
             .putBoolean("banners", state.banners)
@@ -339,8 +360,12 @@ class LauncherPrefsStore(context: Context) {
             .putInt("home_pull", state.homePull)
             .putInt("double_tap", state.doubleTap)
             .putStringSet("hidden_apps", state.hiddenApps)
+            .putInt("bank_mode", state.bankMode)
+            .putStringSet("bank_apps", state.bankApps)
+            .putStringSet("bank_not", state.bankNot)
             .putBoolean("wallpaper_blur", state.wallpaperBlur)
             .putBoolean("haptics", state.haptics)
+            .putBoolean("volume_keys", state.volumeKeys)
             .putBoolean("sounds", state.sounds)
             .putBoolean("sounds_alone", state.soundsAlone)
             .putBoolean("island_takes_apps", state.islandTakesApps)
@@ -348,6 +373,7 @@ class LauncherPrefsStore(context: Context) {
             .putInt("island_hides", state.islandHides)
             .putInt("island_quiet", state.islandQuiet)
             .putBoolean("buds_card", state.budsCard)
+            .putInt("buds_art", state.budsArt)
             .putBoolean("island_tap_opens", state.islandTapOpens)
             .putInt("island_seconds", state.islandSeconds)
             .putBoolean("battery_percent", state.batteryPercent)
@@ -517,6 +543,10 @@ object LauncherState {
     /** False while the phone's own wallpaper differs from the SKUI photo, which shows as a flash between them. */
     var phoneMatches by mutableStateOf(true)
         private set
+
+    /** The phone's wallpaper is SKUI's own, with Home on it. */
+    var homeBehind by mutableStateOf(false)
+        private set
     var layoutResets by mutableIntStateOf(0)
         private set
 
@@ -540,6 +570,7 @@ object LauncherState {
         LockDesigns.init(context)
         Arrivals.init(context)
         Trace.init(context)
+        BudsFilm.init(context)
     }
 
     fun update(next: LauncherPreferencesState) {
@@ -595,7 +626,8 @@ object LauncherState {
 
     fun checkPhoneWallpaper(context: Context) {
         val now = runCatching { WallpaperManager.getInstance(context).getWallpaperId(WallpaperManager.FLAG_SYSTEM) }.getOrDefault(-1)
-        phoneMatches = store.wallpaperPath == null || (now > 0 && now == store.matchedWallpaper)
+        homeBehind = HomeWallpaper.chosen(context)
+        phoneMatches = store.wallpaperPath == null || homeBehind || (now > 0 && now == store.matchedWallpaper)
     }
 
     fun resetLayout() {
@@ -605,6 +637,24 @@ object LauncherState {
     /** Goes up when the saved layout was replaced by a backup, and the Home Screen has to read it again. */
     var layoutLoads by mutableIntStateOf(0)
         private set
+
+    /** How the Home Screen was laid before [widgetsOnTop], for as long as SKUI runs. */
+    var layoutBefore by mutableStateOf<String?>(null)
+        private set
+
+    /** Lays the first page like that of a new iPhone, or puts back what was there before. */
+    fun widgetsOnTop() {
+        val before = layoutBefore
+        val now = store.layoutJson ?: return
+        if (before != null) {
+            store.layoutJson = before
+            layoutBefore = null
+        } else {
+            store.layoutJson = HomeLayout.fromJson(now)?.widgetsOnTop(prefs.siriCity)?.toJson() ?: return
+            layoutBefore = now
+        }
+        layoutLoads++
+    }
 
     fun restore(text: String): Boolean {
         if (!store.fromBackup(text)) return false
@@ -645,6 +695,8 @@ object LauncherState {
     fun applyToPhone(context: Context, onDone: (Boolean) -> Unit) {
         val app = context.applicationContext
         val path = store.wallpaperPath ?: return onDone(false)
+        // That one shows the photo already, and would be replaced by it.
+        if (HomeWallpaper.chosen(app)) return onDone(true)
         thread {
             val worked = runCatching {
                 val manager = WallpaperManager.getInstance(app)

@@ -66,3 +66,28 @@ No permission was added. Three things are new to know:
 - SKUI keeps a picture of its own Home Screen in memory, so that closing an app shows no gap. It is never saved.
 - Siri remembers the last request for two minutes, for follow-up questions. On the locked phone the same rule holds as before: anything personal needs it unlocked, also as one of several requests in a sentence.
 
+## Since 0.27
+
+No permission was added. SKUI has a wallpaper of its own, which its owner may choose in Android's dialog. It is declared as a service that only the system itself can bind to (`BIND_WALLPAPER`). It takes no touches. What it shows is the photo with the icons of Home, from the picture that is kept in memory anyway, and on a locked phone only the photo.
+
+## Bank apps (0.28)
+
+Many bank and payment apps refuse to open while any accessibility service is on. SKUI Panels and SKUI Quick Panel Buttons are such services. Settings, Fingerprint & Security, Bank Apps says what happens when one is opened from SKUI: nothing, SKUI's windows are hidden, or both services are switched off, which is how it begins.
+
+- They are really switched off, as their owner could do in Android's settings. SKUI hides nothing from a bank.
+- **Android lets no app switch its own services on again.** Home shows a button that leads there. Only with the protected-settings right, which its owner may give by hand (Settings, Permissions), does SKUI put back what it took away, once Home is back.
+- **While they are off, stores open without asking for the fingerprint**, and the island and the panels stay out of other apps.
+- Which apps count is guessed from their names and can be changed there. An app opened from Samsung's own list of open apps is not noticed.
+
+No permission was added in 0.28.
+
+## Volume buttons (0.28.1)
+
+With "Volume Buttons in Every App" SKUI Panels sees the volume buttons before the app does, so that SKUI's volume comes instead of Samsung's. The owner was asked for this and agreed.
+
+- The right to notice buttons is written into the service (`canRequestFilterKeyEvents`), but it is only used while the switch is on, and that is off at first. Until then Android reports no button.
+- Two buttons are taken: volume up and volume down. Every other one is passed on, and nothing is kept.
+- Calls, ringing, alarms, the camera, music that plays on another device and the locked phone keep them.
+- If Android does not let SKUI change the volume over other apps, it gives the buttons back to Samsung and says so in Settings.
+
+No other permission was added in 0.28.1. For the status bar SKUI keeps the names of the eighty apps used last, each with one colour, on the phone only.

@@ -26,8 +26,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -161,7 +159,7 @@ internal fun HeySiriSetup(onEnd: (Boolean) -> Unit) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
                 Spacer(Modifier.height(48.dp))
                 if (step >= phrases.size) Box(Modifier.size(64.dp).background(Color(0xFF30D158), CircleShape), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(40.dp))
+                    Icon(Signs.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(40.dp))
                 } else if (step < 0) SiriOrb(64.dp) else Spacer(Modifier.height(64.dp))
                 Spacer(Modifier.height(28.dp))
                 Text(

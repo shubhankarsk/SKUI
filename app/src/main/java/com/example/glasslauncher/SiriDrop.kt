@@ -130,18 +130,22 @@ half4 main(float2 p) {
     float3 rgb = behind.rgb * mix(mix(0.92, 0.84, bright), 1.0, spread) + float3(0.03) * (1.0 - spread);
     float a = behind.a;
 
-    // The island's black fills the drop down to its line and thins out below it. A card is solid black, which over
+    // The island's black fills the drop, jet black at the top and hardly lighter down to its line, and thins out below it. A card is solid black, which over
     // the last stretch dissolves into perfectly clear glass.
     float y = (p.y - line) / unit;
     float x = (p.x - middle.x) / (reach.x * 1.02);
-    float drop = y < 0.0 ? mix(0.45, 1.0, 1.0 - smoothstep(-22.0, 0.0, y)) : 0.45 * (1.0 - smoothstep(3.0, 44.0, y));
-    float rise = smoothstep(-38.0, 0.0, y);
+    float drop = y < 0.0 ? mix(0.66, 1.0, 1.0 - smoothstep(-11.0, 0.0, y)) : 0.66 * (1.0 - smoothstep(0.0, 40.0, y));
+    float rise = smoothstep(-15.0, 3.0, y);
     drop *= mix(0.12, 1.0, smoothstep(0.0, mix(3.5, 24.0, rise * rise), depth));
     drop = mix(1.0, drop, smoothstep(0.7, 1.0, grown));
     float height = (middle.y + reach.y - p.y) / unit;
-    float card = foot < 0.5 ? 1.0 : smoothstep(foot * 0.06, foot, height);
+    // The shorter foot of a field never gets quite clear.
+    float frank = smoothstep(29.0, 34.0, foot);
+    float card = foot < 0.5 ? 1.0 : mix(mix(0.42, 0.0, frank), 1.0, smoothstep(foot * 0.06, foot, height));
+    float quiet = mix(1.0, mix(0.45, 1.0, frank), smoothstep(0.0, 6.0, foot) * spread);
     float ink = mix(drop, card, spread);
-    rgb = mix(rgb, float3(0.052, 0.052, 0.058) * grown * (1.0 - spread), ink);
+    float night = smoothstep(-52.0, -4.0, y);
+    rgb = mix(rgb, mix(float3(0.004), float3(0.03, 0.03, 0.035), night) * grown * (1.0 - spread), ink);
     a = mix(a, 1.0, ink);
 
     // Some of the light gathers in the foot of the drop.
@@ -184,7 +188,7 @@ half4 main(float2 p) {
         float over = max(-above - y, 0.0);
         float beneath = max(y - below, 0.0);
         float upper = 1.0 - smoothstep(-1.5, 1.5, y);
-        float lit = (exp(-over / (3.0 + 6.0 * strands.w)) * 0.26 + exp(-over / (12.0 + 12.0 * strands.w)) * 0.2) * upper + exp(-beneath / (3.0 + 7.0 * strands.w)) * 0.24 * (1.0 - upper);
+        float lit = (exp(-over / (3.0 + 6.0 * strands.w)) * 0.24 + exp(-over / (8.0 + 9.0 * strands.w)) * 0.13) * upper + exp(-beneath / (3.0 + 7.0 * strands.w)) * 0.24 * (1.0 - upper);
         lit *= (0.4 + 0.6 * strands.w) * shown * smoothstep(0.02, 0.6, swell);
         float tinge = clamp(mix(-other, apart, upper) / 5.0, -1.0, 1.0) * 0.4;
         rgb += lit * (float3(1.0) + tinge * float3(-1.0, 0.1, 1.0));
@@ -227,10 +231,10 @@ half4 main(float2 p) {
     rgb = mix(rgb, float3(1.0), band);
     a = mix(a, 1.0, band);
     float hair = exp(-square(depth / 0.55));
-    rgb += float3(hair * mix(0.22 + 0.5 * under, 0.04 + 0.5 * under * under, spread) * grown);
+    rgb += float3(hair * mix(mix(0.13, 0.22, night) + 0.5 * under, 0.04 + 0.5 * under * under, spread) * grown * quiet);
     float facing = dot(normal, float2(-0.529, -0.849));
     float glint = exp(-square(depth / 1.1)) * (square(max(facing, 0.0)) + 0.45 * pow(max(-facing, 0.0), 3.0));
-    rgb += float3((glint * mix(0.42, 0.3, spread) + exp(-depth / 7.0) * 0.07 * glass) * grown);
+    rgb += float3((glint * mix(0.42, 0.3, spread) * quiet + exp(-depth / 7.0) * 0.07 * glass * mix(0.1, 1.0, night)) * grown);
     if (glow > 0.001) {
         // Pulled open, its lower edge lights up in all the colours of Siri.
         float3 rain = float3(0.5) + 0.5 * cos(6.2832 * (float3(0.42 * x + 0.06 * time) + float3(0.0, 0.67, 0.36)));
@@ -414,7 +418,7 @@ internal sealed interface Pose {
  * The drop begins at [top], everything flat at [rise], where the island is.
  */
 internal class DropMotion(private val top: Float, private val rise: Float, private val card: Float) {
-    val middle = Animatable(SEED_AT)
+    val middle = Animatable(rise + SEED_AT)
     val tall = Animatable(SEED_TALL)
     val wide = Animatable(SEED_WIDE)
     val spread = Animatable(0f)
@@ -490,7 +494,7 @@ internal class DropMotion(private val top: Float, private val rise: Float, priva
                 launch { spread.animateTo(0f, tween(250, 60)) }
                 launch { tall.animateTo(SEED_TALL, tween(time, easing = pull)) }
                 launch { wide.animateTo(SEED_WIDE, tween(time, easing = pull)) }
-                launch { middle.animateTo(SEED_AT, tween(time, easing = pull)) }
+                launch { middle.animateTo(rise + SEED_AT, tween(time, easing = pull)) }
                 launch {
                     delay(90L)
                     grown.animateTo(0f, tween(time - 90))
@@ -520,7 +524,8 @@ internal class DropMotion(private val top: Float, private val rise: Float, priva
         const val CAPSULE_TALL = 65f
         private const val SEED_WIDE = 16f
         private const val SEED_TALL = 12f
-        private const val SEED_AT = 20f
+        /** Inside the island, a little below its middle. */
+        private const val SEED_AT = 17.6f
         private const val LEAVES = 380
     }
 }

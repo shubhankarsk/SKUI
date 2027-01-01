@@ -20,12 +20,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Alarm
-import androidx.compose.material.icons.rounded.Brightness6
-import androidx.compose.material.icons.rounded.Call
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -78,7 +72,7 @@ internal val siriDim = Color.White.copy(alpha = 0.58f)
 
 /** The grey of a panel on the card. It is solid, because the foot of the card is clear glass. */
 private val block = Color(0xFF1D1D1F)
-private val evenDigits = TextStyle(fontFeatureSettings = "tnum")
+private val evenDigits = TextStyle(fontFamily = Inter, fontFeatureSettings = "tnum")
 private val clockTime = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
 
 /** What to say while nothing has been said yet. */
@@ -133,7 +127,7 @@ internal fun CardView(host: SiriFace, card: SiriCard) {
         is SiriCard.Countdown -> CountdownCard(card)
         is SiriCard.Alarm -> Panel {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Sign(Icons.Rounded.Alarm, Orange)
+                Sign(Signs.Alarm, Orange)
                 Spacer(Modifier.width(pt(13f)))
                 Column {
                     Text(card.time, color = Color.White, fontSize = ptText(32f), lineHeight = ptText(37f), fontWeight = FontWeight.Light, style = evenDigits)
@@ -163,7 +157,7 @@ internal fun CardView(host: SiriFace, card: SiriCard) {
                     Modifier.fillMaxWidth().clickable { host.search(card.question) }.padding(horizontal = pt(13f), vertical = pt(10f)),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Sign(Icons.Rounded.Search, Blue, 36f)
+                    Sign(Signs.Search, Blue, 36f)
                     Spacer(Modifier.width(pt(12f)))
                     Text("Search the Web", color = Color.White, fontSize = ptText(16f), fontWeight = FontWeight.Medium)
                 }
@@ -282,7 +276,7 @@ private fun CallingCard(host: SiriFace, card: SiriCard.Calling) {
                 Text(card.person.name, color = Color.White, fontSize = ptText(18f), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(listOf(card.person.kind, card.person.number).filter { it.isNotEmpty() }.distinct().joinToString(" · "), color = siriDim, fontSize = ptText(14f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Icon(Icons.Rounded.Call, null, Modifier.size(pt(25f)), Green)
+            Icon(Signs.Call, null, Modifier.size(pt(25f)), Green)
         }
     }
 }
@@ -303,7 +297,7 @@ private fun DraftCard(host: SiriFace, card: SiriCard.Draft) {
                         text = it
                         host.touch()
                     },
-                    textStyle = TextStyle(color = Color.White, fontSize = ptText(17f), lineHeight = ptText(22f)), cursorBrush = SolidColor(Color.White),
+                    textStyle = TextStyle(fontFamily = Inter, color = Color.White, fontSize = ptText(17f), lineHeight = ptText(22f)), cursorBrush = SolidColor(Color.White),
                     modifier = Modifier.fillMaxWidth().clip(ContinuousShape(pt(18f))).background(if (card.whatsapp) Color(0xFF1F7A4D) else Blue)
                         .padding(horizontal = pt(14f), vertical = pt(10f)).semantics { contentDescription = "Message" }
                 )
@@ -347,7 +341,7 @@ private fun LevelCard(card: SiriCard.Level) {
     LaunchedEffect(card) { level.animateTo(card.value.coerceIn(0f, 1f), iosFloat(0.5f, 0.9f)) }
     Panel {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(if (card.brightness) Icons.Rounded.Brightness6 else Icons.Rounded.VolumeUp, null, Modifier.size(pt(24f)), Color.White)
+            Icon(if (card.brightness) Signs.Brightness6 else Signs.VolumeUp, null, Modifier.size(pt(24f)), Color.White)
             Spacer(Modifier.width(pt(13f)))
             Canvas(Modifier.weight(1f).height(pt(7f))) {
                 val round = CornerRadius(size.height / 2f)

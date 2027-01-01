@@ -213,11 +213,10 @@ class SiriActivity : ComponentActivity() {
         place()
         enableEdgeToEdge()
         LauncherState.init(this)
-        window.attributes = window.attributes.apply { preferredRefreshRate = 120f }
+        window.swift()
         siri = SiriHost(this) { close() }
         setContent {
-            val inset = rememberTopInset()
-            SiriStage(siri, null, ((inset - 34.dp) / 2).coerceAtLeast(2.dp))
+            Lettered { SiriStage(siri, null, rememberIslandTop()) }
         }
         hideBar()
         siri.strange = !trusted(intent)

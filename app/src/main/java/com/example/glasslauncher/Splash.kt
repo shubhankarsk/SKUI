@@ -35,6 +35,9 @@ internal object Splash {
     /** What is known so far, or Android's own colours for an app that says nothing. */
     fun of(app: InstalledApp, dark: Boolean): Color = Color(known[name(app, dark)] ?: if (dark) 0xFF1A1A1A.toInt() else 0xFFF7F7F8.toInt())
 
+    /** The same as a number, and only if it is known. */
+    fun told(context: Context, app: InstalledApp): Int? = known[name(app, dark(context))]
+
     private val edges = HashMap<String, Color?>()
 
     /** The colour that the icon of [app] has along its edge, or null where it has none. Only for the main thread. */

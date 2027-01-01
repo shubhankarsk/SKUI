@@ -54,7 +54,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
@@ -203,7 +202,7 @@ private fun TimerRuler(place: Animatable<Float, AnimationVector1D>, held: Boolea
             }
         }
     }
-    val numbers = TextStyle(fontSize = ptText(15f), fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum")
+    val numbers = TextStyle(fontFamily = Inter, fontSize = ptText(15f), fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum")
     Canvas(
         modifier
             .semantics { contentDescription = if (bySeconds) "Timer length in seconds. Hold for minutes" else "Timer length in minutes. Hold for seconds" }
@@ -253,7 +252,7 @@ private fun TimerRuler(place: Animatable<Float, AnimationVector1D>, held: Boolea
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     }
                     hold(true)
-                    val tracker = VelocityTracker()
+                    val tracker = FingerSpeed()
                     var last = from.x
                     while (true) {
                         val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
@@ -338,7 +337,7 @@ internal fun RollingTime(
     time: String, size: Float, color: Color, modifier: Modifier = Modifier, rolling: Boolean = true, tone: (Int) -> Float = { 1f }
 ) {
     val style = TextStyle(
-        color = color, fontSize = ptText(size), lineHeight = ptText(size * 1.18f), fontWeight = FontWeight.Light, fontFeatureSettings = "tnum"
+        fontFamily = Inter, color = color, fontSize = ptText(size), lineHeight = ptText(size * 1.18f), fontWeight = FontWeight.Light, fontFeatureSettings = "tnum"
     )
     Row(modifier.semantics(mergeDescendants = true) { contentDescription = time }) {
         time.forEachIndexed { index, sign ->

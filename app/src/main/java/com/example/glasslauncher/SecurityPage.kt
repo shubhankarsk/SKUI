@@ -26,10 +26,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Error
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -177,7 +173,7 @@ internal fun ColumnScope.SecuritySettings(colors: Palette) {
         Group(colors) { ActionRow("Set a Screen Lock First", colors.danger) { context.open(Intent(Settings.ACTION_SECURITY_SETTINGS)) } }
         Footer(colors, "Without a PIN, pattern or password on the phone there is nothing to check a finger against, and nothing below has any effect.")
     }
-    GroupTitle(colors, "USE FINGERPRINT FOR")
+    GroupTitle(colors, "Use Fingerprint For")
     Group(colors) {
         Area.entries.forEachIndexed { index, area ->
             if (index > 0) Line(colors)
@@ -201,7 +197,7 @@ internal fun ColumnScope.SecuritySettings(colors: Palette) {
         "For the case that somebody has watched you type your PIN, like Stolen Device Protection on an iPhone. After too many wrong tries, lock the phone and open it with your PIN. Samsung has more of this: " +
             "Settings, Security and privacy, Lost device protection, Theft protection, Identity check."
     )
-    GroupTitle(colors, "ALLOW ACCESS WHEN LOCKED")
+    GroupTitle(colors, "Allow Access When Locked")
     Group(colors) {
         @Composable
         fun allow(label: String, on: Boolean, set: (LauncherPreferencesState, Boolean) -> LauncherPreferencesState) = SwitchRow(colors, label, on) { wanted ->
@@ -220,7 +216,7 @@ internal fun ColumnScope.SecuritySettings(colors: Palette) {
     }
     Footer(colors, "The flashlight and the camera always work, as on an iPhone. The camera shows no older pictures until the phone is unlocked.")
 
-    GroupTitle(colors, "SECURITY CHECK")
+    GroupTitle(colors, "Security Check")
     Group(colors) {
         val list = found
         if (list == null) Text("Looking…", color = colors.secondary, fontSize = 17.sp, modifier = Modifier.padding(16.dp)) else list.forEachIndexed { index, one ->
@@ -233,7 +229,7 @@ internal fun ColumnScope.SecuritySettings(colors: Palette) {
     }
     Footer(colors, "SKUI looks at these again while this page is open. Nothing of it leaves the phone.")
 
-    GroupTitle(colors, "WHAT SKUI USED IN THE LAST 7 DAYS")
+    GroupTitle(colors, "What SKUI Used in the Last 7 Days")
     var cleared by remember { mutableIntStateOf(0) }
     val uses = remember(cleared, round) { Trace.Kind.entries.map { it to Trace.of(it) } }
     Group(colors) {
@@ -264,9 +260,9 @@ private fun FindingRow(colors: Palette, one: Finding, onFix: () -> Unit) {
         Modifier.fillMaxWidth().then(if (one.fix != null) Modifier.clickable(onClick = onFix) else Modifier).padding(horizontal = 16.dp, vertical = 11.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         val (icon, tint, said) = when (one.health) {
-            Health.Good -> Triple(Icons.Rounded.CheckCircle, Color(0xFF30D158), "Good")
-            Health.Look -> Triple(Icons.Rounded.Warning, Color(0xFFFF9F0A), "Worth a look")
-            Health.Bad -> Triple(Icons.Rounded.Error, colors.danger, "Needs fixing")
+            Health.Good -> Triple(Signs.CheckCircle, Color(0xFF30D158), "Good")
+            Health.Look -> Triple(Signs.Warning, Color(0xFFFF9F0A), "Worth a look")
+            Health.Bad -> Triple(Signs.Error, colors.danger, "Needs fixing")
         }
         Icon(icon, said, Modifier.padding(top = 1.dp).size(20.dp), tint)
         Column(Modifier.weight(1f)) {
@@ -322,7 +318,7 @@ private fun Secret(colors: Palette, hint: String, value: String, modifier: Modif
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.page).padding(horizontal = 12.dp, vertical = 11.dp)) {
         if (value.isEmpty()) Text(hint, color = colors.secondary, fontSize = 16.sp)
         BasicTextField(
-            value, { if (it.length <= 128) onChange(it) }, modifier.fillMaxWidth().semantics { contentDescription = hint }, textStyle = TextStyle(color = colors.text, fontSize = 16.sp),
+            value, { if (it.length <= 128) onChange(it) }, modifier.fillMaxWidth().semantics { contentDescription = hint }, textStyle = TextStyle(fontFamily = Inter, color = colors.text, fontSize = 16.sp),
             singleLine = true, cursorBrush = SolidColor(colors.link), visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
         )

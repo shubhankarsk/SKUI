@@ -24,6 +24,28 @@ fun cutByOneUi(pixels: IntArray, size: Int): Boolean {
 }
 
 /**
+ * How thick a line of one colour runs all the way round the edge of an old icon, in parts of its size, or 0. A round icon with a white line around it would
+ * keep pieces of that line in the corners of its new square. [edge] gives the distance from the middle to the outline in a direction.
+ */
+private fun lineAround(pixels: IntArray, size: Int, midX: Float, midY: Float, edge: (Float, Float) -> Float): Float {
+    fun colour(x: Float, y: Float) = pixels[y.roundToInt().coerceIn(0, size - 1) * size + x.roundToInt().coerceIn(0, size - 1)]
+    fun off(a: Int, b: Int) = maxOf(abs((a shr 16 and 0xFF) - (b shr 16 and 0xFF)), abs((a shr 8 and 0xFF) - (b shr 8 and 0xFF)), abs((a and 0xFF) - (b and 0xFF)))
+    val ways = (0 until 72).map { val turn = it * Math.PI / 36; kotlin.math.cos(turn).toFloat() to kotlin.math.sin(turn).toFloat() }
+    val far = ways.map { (x, y) -> edge(x, y) }
+    // The colour of the line, a little inside the outline, where nothing of what lies outside is left in it.
+    val outer = ways.mapIndexed { i, (x, y) -> colour(midX + x * (far[i] - size * 0.0095f), midY + y * (far[i] - size * 0.0095f)) }
+    val usual = listOf(16, 8, 0).map { s -> outer.map { it shr s and 0xFF }.sorted()[36] }.let { (a, b, c) -> (a shl 16) or (b shl 8) or c }
+    if (outer.count { off(it, usual) < 40 } < 60) return 0f
+    val deep = ways.mapIndexed { i, (x, y) ->
+        var at = size * 0.0095f
+        while (at < size * 0.11f && off(colour(midX + x * (far[i] - at), midY + y * (far[i] - at)), usual) < 60) at += 0.5f
+        at / size
+    }.sorted()
+    // Where most of it is as deep as one may look, this is no line but the ground of the icon.
+    return if (deep[50] > 0.1f) 0f else (deep[60] + 0.014f).coerceAtMost(0.11f)
+}
+
+/**
  * Turns any artwork into a full square, ready for the one shared icon mask, so no icon shows a corner or
  * frame of its own. Artwork with a body (a circle, a squircle, a rounded square) is enlarged to the edges
  * and its rim colours are carried on into the corners. A bare logo is set on a white tile, as on iOS, or
@@ -79,7 +101,21 @@ fun squareOff(pixels: IntArray, size: Int, drawn: Boolean = false): IntArray {
     }
 
     val out = IntArray(size * size)
-    if (body && !drawn) {
+    val lined = if (!body || drawn) 0f else {
+        val mx = (left + right) / 2f
+        val my = (top + bottom) / 2f
+        lineAround(pixels, size, mx, my) { x, y ->
+            var far = maxOf(w, h) * 0.72f
+            while (far > 1f) {
+                val px = (mx + x * far).roundToInt()
+                val py = (my + y * far).roundToInt()
+                if (px in 0 until size && py in 0 until size && alpha(pixels[py * size + px]) >= 250) break
+                far -= 0.5f
+            }
+            far
+        }
+    }
+    if (body && !drawn && lined == 0f) {
         // Colours at its rim that differ from place to place cannot be carried on into the corners without being seen. Such a picture is enlarged a little instead.
         val filled = IntArray(size * size) { i -> blend(left + (i % size) * (w - 1f) / (size - 1f), top + (i / size) * (h - 1f) / (size - 1f)) }
         val rim = outline.map { (x, y) -> Triple(x * 0.9f, y * 0.9f, filled[((y * 0.9f + 0.5f) * (size - 1)).roundToInt() * size + ((x * 0.9f + 0.5f) * (size - 1)).roundToInt()]) }
@@ -88,7 +124,7 @@ fun squareOff(pixels: IntArray, size: Int, drawn: Boolean = false): IntArray {
     if (body) {
         // An icon that already reaches its edges is not resampled, so it stays sharp.
         val fills = left <= 1 && top <= 1 && right >= size - 2 && bottom >= size - 2
-        val rim = size * 0.03f
+        val rim = size * maxOf(0.03f, lined)
         val midX = (left + right) / 2f
         val midY = (top + bottom) / 2f
         for (y in 0 until size) for (x in 0 until size) {
@@ -101,7 +137,8 @@ fun squareOff(pixels: IntArray, size: Int, drawn: Boolean = false): IntArray {
             // Old outlines often carry a thin highlight or shadow, which would show as a ring: it goes too.
             val beyondX = (sx - dx * rim).roundToInt()
             val beyondY = (sy - dy * rim).roundToInt()
-            val nearRim = beyondX in 0 until size && beyondY in 0 until size && alpha(pixels[beyondY * size + beyondX]) < 250
+            // Where a line has to go, whatever lies beyond the picture counts as outside, too.
+            val nearRim = if (beyondX in 0 until size && beyondY in 0 until size) alpha(pixels[beyondY * size + beyondX]) < 250 else lined > 0f
             if (alpha(c) < 250 || nearRim) {
                 // Walks in to the outline and past that rim.
                 var step = 0f

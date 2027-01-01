@@ -16,13 +16,11 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -32,16 +30,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.EmojiEmotions
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -64,18 +52,15 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
@@ -169,7 +154,7 @@ internal fun LockEditor(
         val touch = Modifier.pointerInput(Unit) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
-                val speed = VelocityTracker()
+                val speed = FingerSpeed()
                 var way = 0
                 var apart = 0f
                 var middle = Offset.Zero
@@ -188,9 +173,9 @@ internal fun LockEditor(
                             val moved = centre - middle
                             // What lies between the fingers stays there while they spread.
                             val fix = centre - Offset(this.size.width / 2f, this.size.height / 2f)
-                            val times = (latest.zoom * far / apart).coerceIn(1f, 5f) / latest.zoom
+                            val times = (draft.zoom * far / apart).coerceIn(1f, 5f) / draft.zoom
                             draft = pinched(
-                                latest, times, moved.x + fix.x * (1f - times), moved.y + fix.y * (1f - times), this.size.width.toFloat(), this.size.height.toFloat(), photo.width, photo.height
+                                draft, times, moved.x + fix.x * (1f - times), moved.y + fix.y * (1f - times), this.size.width.toFloat(), this.size.height.toFloat(), photo.width, photo.height
                             )
                         }
                         apart = far
@@ -284,7 +269,7 @@ internal fun LockEditor(
                             Modifier.matchParentSize().clip(CircleShape).background(Color.Black.copy(alpha = 0.25f)).border(1.4.dp, Color.White.copy(alpha = 0.5f), CircleShape)
                                 .clickable { sheet = if (left) Sheet.Left else Sheet.Right }.semantics { contentDescription = "Add a button" },
                             contentAlignment = Alignment.Center
-                        ) { Icon(Icons.Rounded.Add, null, Modifier.size(pt(26f)), Color.White) }
+                        ) { Icon(Signs.Add, null, Modifier.size(pt(26f)), Color.White) }
                     }
                 }, onTap = { sheet = if (it == draft.left) Sheet.Left else Sheet.Right })
             }
@@ -295,18 +280,18 @@ internal fun LockEditor(
             Column(Modifier.align(Alignment.BottomCenter).padding(bottom = pt(26f)), horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(horizontalArrangement = Arrangement.spacedBy(pt(12f)), verticalAlignment = Alignment.CenterVertically) {
                     when {
-                        draft.scene.hasPhoto -> RoundSign(Icons.Rounded.PhotoLibrary, "Choose another photo", side = 40f) {
+                        draft.scene.hasPhoto -> RoundSign(Signs.PhotoLibrary, "Choose another photo", side = 40f) {
                             onPick(draft.scene == Scene.Shuffle) { names ->
-                                draft = latest.copy(scene = if (latest.scene == Scene.Shuffle) Scene.Shuffle else Scene.Photo, photos = names, zoom = 1f, panX = 0.5f, panY = 0.5f)
+                                draft = latest.copy(scene = if (latest.scene == Scene.Shuffle) Scene.Shuffle else Scene.Photo, photos = names, zoom = 1f, panX = 0.5f, panY = 0.5f, homeCrop = false)
                             }
                         }
-                        draft.scene == Scene.Emoji -> RoundSign(Icons.Rounded.EmojiEmotions, "Choose emoji", side = 40f) { sheet = Sheet.Emoji }
+                        draft.scene == Scene.Emoji -> RoundSign(Signs.EmojiEmotions, "Choose emoji", side = 40f) { sheet = Sheet.Emoji }
                         else -> Unit
                     }
-                    if (draft.scene == Scene.Tint || draft.scene == Scene.Emoji || (draft.scene.hasPhoto && draft.style > 1)) {
-                        RoundSign(Icons.Rounded.Palette, "Choose the color", side = 40f) { sheet = Sheet.Colors }
+                    if (draft.scene == Scene.Tint || draft.scene == Scene.Emoji || (draft.scene.hasPhoto && draft.style > 1) || (draft.scene == Scene.Own && draft.style == OwnWallpaper.COLOR)) {
+                        RoundSign(Signs.Palette, "Choose the color", side = 40f) { sheet = Sheet.Colors }
                     }
-                    if (draft.scene.hasPhoto) RoundSign(Icons.Rounded.MoreHoriz, "More", side = 40f) { sheet = Sheet.More }
+                    if (draft.scene.hasPhoto) RoundSign(Signs.MoreHoriz, "More", side = 40f) { sheet = Sheet.More }
                 }
                 if (styles.size > 1) {
                     Spacer(Modifier.height(pt(9f)))
@@ -335,8 +320,8 @@ internal fun LockEditor(
         if (sheet != Sheet.None) last = sheet
         // The sheets are glass over this very picture, and not over Home's.
         val behindSheet = remember(look) { GlassPhoto(look?.backdrop, look?.frosted, look?.light ?: 0.3f, soft = look?.soft) }
-        Rising(sheet != Sheet.None) {
-            Box(Modifier.align(Alignment.BottomCenter).imePadding().onSizeChanged { sheetHigh = it.height }) { CompositionLocalProvider(LocalGlassPhoto provides behindSheet) {
+        Sheet(sheet != Sheet.None, { sheet = Sheet.None }, dim = 0f) {
+            Box(Modifier.imePadding().onSizeChanged { sheetHigh = it.height }) { CompositionLocalProvider(LocalGlassPhoto provides behindSheet) {
                 when (last) {
                     Sheet.Clock -> ClockSheet(draft, look?.colors.orEmpty(), { draft = it }) { sheet = Sheet.None }
                     Sheet.Day -> DaySheet(draft, facts, { draft = it }) { sheet = Sheet.None }
@@ -345,7 +330,10 @@ internal fun LockEditor(
                         if (id != null) draft = if (last == Sheet.Left) draft.copy(left = id) else draft.copy(right = id)
                         sheet = Sheet.None
                     }
-                    Sheet.Colors -> SheetCard("Color", { sheet = Sheet.None }) { Swatches(sceneColors + look?.colors.orEmpty(), draft.hue) { draft = draft.copy(hue = it) } }
+                    Sheet.Colors -> SheetCard("Color", { sheet = Sheet.None }) {
+                        Swatches(sceneColors + look?.colors.orEmpty(), draft.hue) { draft = draft.copy(hue = it) }
+                        AnyColor(draft.hue) { draft = draft.copy(hue = it) }
+                    }
                     Sheet.Emoji -> EmojiSheet(draft, { draft = it }) { sheet = Sheet.None }
                     Sheet.More -> MoreSheet(draft, look, { draft = it }) { sheet = Sheet.None }
                     Sheet.Pair -> SheetCard("Set as Wallpaper Pair", { sheet = Sheet.None }) {
@@ -364,10 +352,10 @@ internal fun LockEditor(
 
 /** Where the two buttons at the top begin: below the island and whatever else belongs to the top edge. */
 @Composable
-private fun editorTop() = maxOf(rememberTopInset() + 3.dp, pt(38f))
+internal fun editorTop() = maxOf(rememberTopInset() + 3.dp, pt(38f))
 
 @Composable
-private fun TopButton(words: String, main: Boolean, onClick: () -> Unit) {
+internal fun TopButton(words: String, main: Boolean, onClick: () -> Unit) {
     Box(
         Modifier.height(pt(36f)).clip(CircleShape).background(if (main) Color.White else Color.Black.copy(alpha = 0.4f)).clickable(onClick = onClick).padding(horizontal = pt(16f)),
         contentAlignment = Alignment.Center
@@ -379,7 +367,7 @@ private fun TopButton(words: String, main: Boolean, onClick: () -> Unit) {
 private fun Badge(modifier: Modifier, label: String, onClick: () -> Unit) {
     Box(
         modifier.size(pt(24f)).clip(CircleShape).background(Color(0xFFD8D8DC)).clickable(onClick = onClick).semantics { contentDescription = label }, contentAlignment = Alignment.Center
-    ) { Icon(Icons.Rounded.Remove, null, Modifier.size(pt(17f)), Color.Black) }
+    ) { Icon(Signs.Remove, null, Modifier.size(pt(17f)), Color.Black) }
 }
 
 /** The clock in its frame. The first font has a handle in the lower right corner that pulls it taller. */
@@ -425,11 +413,11 @@ private fun Pieces(design: LockDesign, facts: LockFacts, chosen: Boolean, modifi
         Box(Modifier.height(pt(Ios.PIECE + 20f)), contentAlignment = Alignment.Center) {
             if (design.widgets.isEmpty()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Add, null, Modifier.size(pt(20f)), Color.White)
+                    Icon(Signs.Add, null, Modifier.size(pt(20f)), Color.White)
                     Text("Add Widgets", color = Color.White, fontSize = ptText(17f), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = pt(6f)))
                 }
             } else {
-                WidgetRow(design.widgets, facts, ink) { id ->
+                WidgetRow(design.widgets, facts, ink, whole = true) { id ->
                     if (chosen) Badge(Modifier.offset(-pt(6f), -pt(6f)), "Remove") {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onChange(design.copy(widgets = design.widgets - id))
@@ -437,23 +425,6 @@ private fun Pieces(design: LockDesign, facts: LockFacts, chosen: Boolean, modifi
                 }
             }
         }
-    }
-}
-
-/** A sheet of dark glass at the foot of the screen, with its name and a cross. */
-@Composable
-internal fun SheetCard(title: String, onClose: () -> Unit, most: Float = 460f, extra: @Composable () -> Unit = { }, content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        Modifier.padding(horizontal = pt(8f)).padding(bottom = pt(8f)).fillMaxWidth().glass(pt(38f), gel = false, haze = 24.dp, frost = true).background(Color(0xFF161618).copy(alpha = GlassMix.under(0.66f)))
-            .pointerInput(Unit) { detectTapGestures { } }
-            .padding(top = pt(16f), bottom = pt(22f))
-    ) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = pt(18f)), verticalAlignment = Alignment.CenterVertically) {
-            RoundSign(Icons.Rounded.Close, "Close", side = 34f, onClick = onClose)
-            Text(title, color = Color.White, fontSize = ptText(17f), lineHeight = ptText(22f), fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).padding(start = pt(12f)), maxLines = 1)
-            extra()
-        }
-        Column(Modifier.fillMaxWidth().heightIn(max = pt(most)).verticalScroll(rememberScrollState()).padding(horizontal = pt(20f)).padding(top = pt(16f)), content = content)
     }
 }
 
@@ -564,17 +535,29 @@ private fun Tile(on: Boolean, label: String, onClick: () -> Unit, content: @Comp
     ) { content() }
 }
 
+/** The one step that gives a widget something to show. */
+@Composable
+internal fun NeedButton(need: Need, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val step = need.step ?: return
+    Text(
+        step, color = Color.White, fontSize = ptText(14f), lineHeight = ptText(18f), fontWeight = FontWeight.SemiBold, maxLines = 1,
+        modifier = modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.18f)).clickable { need.meet(context) }.padding(horizontal = pt(14f), vertical = pt(7f))
+    )
+}
+
 /** One line that can be chosen, with a check mark where it is. */
 @Composable
-private fun PickRow(words: String, small: String?, on: Boolean, onClick: () -> Unit) {
+private fun PickRow(words: String, small: String?, on: Boolean, need: Need? = null, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(pt(14f))).clickable(onClick = onClick).padding(horizontal = pt(12f), vertical = pt(10f)), verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
             Text(words, color = Color.White, fontSize = ptText(17f), lineHeight = ptText(22f), maxLines = 1)
-            if (small != null) Text(small, color = Color.White.copy(alpha = 0.6f), fontSize = ptText(13.5f), lineHeight = ptText(17f), maxLines = 1)
+            if (small != null) Text(small, color = Color.White.copy(alpha = 0.6f), fontSize = ptText(13.5f), lineHeight = ptText(17f), maxLines = 2)
         }
-        if (on) Icon(Icons.Rounded.Check, "Chosen", Modifier.size(pt(22f)), Color(0xFF0A84FF))
+        if (need != null) NeedButton(need, Modifier.padding(start = pt(10f)))
+        if (on) Icon(Signs.Check, "Chosen", Modifier.size(pt(22f)), Color(0xFF0A84FF))
     }
 }
 
@@ -584,7 +567,9 @@ private fun DaySheet(design: LockDesign, facts: LockFacts, onChange: (LockDesign
     val all = rememberLockFacts(remember { dayLines.map { LockDesign(0L, line = it.first) } })
     SheetCard("Beside the Day", onClose) {
         dayLines.forEach { (id, title) ->
-            PickRow(title, if (id.isEmpty()) shortDate() else besideDay(id, all) ?: "Nothing to show right now", design.line == id) { onChange(design.copy(line = id)) }
+            val told = if (id.isEmpty()) shortDate() else besideDay(id, all)
+            val need = if (told == null) needOf(id, all) else null
+            PickRow(title, told ?: need?.words ?: if (id == "alarm") "No alarm is set." else "Nothing is planned.", design.line == id, need) { onChange(design.copy(line = id)) }
         }
     }
 }
@@ -599,6 +584,11 @@ private fun WidgetSheet(design: LockDesign, facts: LockFacts, onChange: (LockDes
         Choice(listOf("Under the Clock", "At the Bottom"), if (design.low) 1 else 0) { onChange(design.copy(low = it == 1)) }
         offered.groupBy { it.section }.forEach { (section, list) ->
             Text(section, color = Color.White.copy(alpha = 0.7f), fontSize = ptText(14f), lineHeight = ptText(18f), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = pt(16f), bottom = pt(8f)))
+            val lacks = list.firstNotNullOfOrNull { needOf(it.id, all) }?.takeIf { it.step != null }
+            if (lacks != null) Row(Modifier.fillMaxWidth().padding(bottom = pt(10f)), verticalAlignment = Alignment.CenterVertically) {
+                Text(lacks.words, color = Color.White, fontSize = ptText(14f), lineHeight = ptText(18f), modifier = Modifier.weight(1f))
+                NeedButton(lacks, Modifier.padding(start = pt(10f)))
+            }
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(pt(10f))) {
                 list.forEach { widget ->
                     val has = widget.id in design.widgets
@@ -616,11 +606,8 @@ private fun WidgetSheet(design: LockDesign, facts: LockFacts, onChange: (LockDes
                 }
             }
         }
-        if (prefs.siriCity.isBlank()) Text(
-            "For the weather, name your city in SKUI Settings, Siri.", color = Color.White.copy(alpha = 0.6f), fontSize = ptText(13f), lineHeight = ptText(17f), modifier = Modifier.padding(top = pt(10f))
-        )
         Text(
-            "Four round ones fit, or wide ones in place of two.", color = Color.White.copy(alpha = 0.6f), fontSize = ptText(13f), lineHeight = ptText(17f), modifier = Modifier.padding(top = pt(10f))
+            "Four round ones fit, or wide ones in place of two. One with nothing to tell stays away from the Lock Screen until it has.", color = Color.White.copy(alpha = 0.6f), fontSize = ptText(13f), lineHeight = ptText(17f), modifier = Modifier.padding(top = pt(10f))
         )
     }
 }
@@ -661,7 +648,7 @@ private fun EmojiSheet(design: LockDesign, onChange: (LockDesign) -> Unit, onClo
                 typed = it.take(60)
                 onChange(design.copy(emoji = emojiOf(typed).joinToString("")))
             },
-            singleLine = true, textStyle = TextStyle(color = Color.White, fontSize = ptText(30f)), cursorBrush = SolidColor(Color(0xFF0A84FF)),
+            singleLine = true, textStyle = TextStyle(fontFamily = Inter, color = Color.White, fontSize = ptText(30f)), cursorBrush = SolidColor(Color(0xFF0A84FF)),
             modifier = Modifier.fillMaxWidth().focusRequester(field).clip(RoundedCornerShape(pt(16f))).background(Color.White.copy(alpha = 0.1f)).padding(horizontal = pt(16f), vertical = pt(10f))
         )
         Text("Up to six, from your keyboard.", color = Color.White.copy(alpha = 0.6f), fontSize = ptText(13f), lineHeight = ptText(17f), modifier = Modifier.padding(top = pt(8f), bottom = pt(14f)))
@@ -691,78 +678,5 @@ private fun MoreSheet(design: LockDesign, look: LockLook?, onChange: (LockDesign
             Text("Next photo", color = Color.White.copy(alpha = 0.7f), fontSize = ptText(14f), lineHeight = ptText(18f), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = pt(12f), top = pt(12f)))
             listOf("On Tap", "On Lock", "Hourly", "Daily").forEachIndexed { index, words -> PickRow(words, null, design.every == index) { onChange(design.copy(every = index)) } }
         }
-    }
-}
-
-/** What goes behind the icons with a lock screen: the same picture, the same out of focus, a color, or a photo of its own. */
-@Composable
-internal fun HomeEditor(start: LockDesign, onPick: (Boolean, (List<String>) -> Unit) -> Unit, onCancel: () -> Unit, onDone: (LockDesign) -> Unit) {
-    var draft by remember { mutableStateOf(start) }
-    val latest by rememberUpdatedState(draft)
-    val rise = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { rise.animateTo(1f, iosFloat(0.34f, 1f)) }
-    BackHandler { onCancel() }
-    val picture = rememberHomePicture(draft, LockDesigns.wide)
-    fun pick() = onPick(false) { names -> draft = latest.copy(home = HomeSide.Photo, homePhoto = names.first()) }
-    Box(
-        Modifier.fillMaxSize().graphicsLayer {
-            alpha = rise.value
-            scaleX = 0.94f + 0.06f * rise.value
-            scaleY = scaleX
-        }.background(Color.Black).pointerInput(Unit) { detectTapGestures { } }
-    ) {
-        HomePreview(picture)
-        Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = pt(18f)).padding(top = editorTop()), horizontalArrangement = Arrangement.SpaceBetween) {
-            TopButton("Cancel", false, onCancel)
-            TopButton("Done", true) { onDone(draft) }
-        }
-        val soft by produceState<Bitmap?>(null, picture) {
-            value = picture?.let { all ->
-                withContext(Dispatchers.Default) {
-                    runCatching { blurred(Bitmap.createScaledBitmap(all.asAndroidBitmap(), SOFT_WIDE, (SOFT_WIDE * all.height / all.width).coerceAtLeast(1), true), softFor(LauncherState.prefs.glassBlur)) }.getOrNull()
-                }
-            }
-        }
-        Box(Modifier.align(Alignment.BottomCenter)) { CompositionLocalProvider(LocalGlassPhoto provides remember(soft) { GlassPhoto(soft, soft, 0.4f) }) {
-            SheetCard("Home Screen", onCancel) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    HomeSide.entries.forEach { side ->
-                        val on = draft.home == side
-                        Column(
-                            Modifier.width(pt(64f)).clickable { if (side == HomeSide.Photo && draft.homePhoto.isEmpty() || side == HomeSide.Photo && on) pick() else draft = draft.copy(home = side) }
-                                .semantics { contentDescription = side.title + if (on) ", chosen" else "" },
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            val fill = when (side) {
-                                HomeSide.Color -> SolidColor(Color(draft.homeHue))
-                                HomeSide.Gradient -> Brush.verticalGradient(listOf(Color(turned(draft.homeHue, 0.02f, 0.86f, 1.16f)), Color(turned(draft.homeHue, -0.03f, 1.08f, 0.6f))))
-                                else -> SolidColor(Color.White.copy(alpha = 0.16f))
-                            }
-                            Box(Modifier.size(pt(50f)).clip(CircleShape).background(fill).border(2.dp, if (on) Color.White else Color.Transparent, CircleShape), contentAlignment = Alignment.Center) {
-                                if (side == HomeSide.Photo) Icon(Icons.Rounded.PhotoLibrary, null, Modifier.size(pt(22f)), Color.White)
-                                if (side == HomeSide.Pair) Pairs(1f)
-                                if (side == HomeSide.Blur) Pairs(0.45f)
-                            }
-                            Text(side.title, color = Color.White, fontSize = ptText(12f), lineHeight = ptText(15f), fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, modifier = Modifier.padding(top = pt(6f)), maxLines = 1)
-                        }
-                    }
-                }
-                if (draft.home == HomeSide.Color || draft.home == HomeSide.Gradient) {
-                    Spacer(Modifier.height(pt(16f)))
-                    Swatches(sceneColors, draft.homeHue) { draft = draft.copy(homeHue = it) }
-                }
-            }
-        } }
-    }
-}
-
-/** Two small screens, one behind the other. */
-@Composable
-private fun Pairs(strength: Float) {
-    Canvas(Modifier.size(pt(26f))) {
-        val card = Size(this.size.width * 0.5f, this.size.height * 0.92f)
-        val round = androidx.compose.ui.geometry.CornerRadius(this.size.width * 0.12f)
-        drawRoundRect(Color.White.copy(alpha = 0.45f * strength), Offset(this.size.width * 0.48f, this.size.height * 0.04f), card, round)
-        drawRoundRect(Color.White.copy(alpha = strength), Offset(this.size.width * 0.02f, this.size.height * 0.04f), card, round)
     }
 }

@@ -79,6 +79,9 @@ interface SiriFace {
     val asked: String
     val reply: SiriReply?
     val typing: Boolean
+
+    /** The field has come, but the finger that pulled it out is still down. What it suggests, and the keyboard, wait for that. */
+    val held: Boolean get() = false
     val full: Boolean
     val turns: List<Turn>
     val loud: Float
@@ -182,6 +185,8 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
     /** Whether something is to be typed: into the field on the body, or into the one under the conversation. */
     override var typing by mutableStateOf(false)
         private set
+    override var held by mutableStateOf(false)
+        private set
     /** Whether the card has been pulled open into the whole conversation. */
     override var full by mutableStateOf(false)
         private set
@@ -224,7 +229,9 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
 
     // ---- Coming and going ----
 
-    fun begin(typed: Boolean = false) {
+    /** With [byPull] a finger is still down, which [let] tells the end of. */
+    fun begin(typed: Boolean = false, byPull: Boolean = false) {
+        held = byPull
         leave?.cancel()
         work?.cancel()
         reply = null
@@ -243,7 +250,12 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
         if (typed) phase = SiriPhase.Answer else listen()
     }
 
+    fun let() {
+        held = false
+    }
+
     override fun listen() {
+        held = false
         leave?.cancel()
         work?.cancel()
         voice.hush()
@@ -1120,7 +1132,9 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
             runCatching {
                 InstalledApp(
                     info.activityInfo.packageName, info.activityInfo.name, info.loadLabel(activity.packageManager).toString(),
-                    info.loadIcon(activity.packageManager).toIcon(LauncherState.prefs.uniformIcons).asImageBitmap()
+                    activity.iconsOf(info.activityInfo.packageName, info.activityInfo.name, LauncherState.prefs.uniformIcons, ICON_STYLE_DEFAULT) {
+                        info.loadIcon(activity.packageManager)
+                    }.day.asImageBitmap()
                 )
             }.getOrNull()
         }.sortedBy { it.label.lowercase() }

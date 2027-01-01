@@ -22,8 +22,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -59,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import kotlinx.coroutines.delay
 
 /**
@@ -218,7 +217,7 @@ internal fun TodayPage(
                         .padding(horizontal = pt(13f)),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.Search, null, Modifier.size(pt(20f)), Color.White.copy(alpha = 0.85f))
+                    Icon(Signs.Search, null, Modifier.size(pt(20f)), Color.White.copy(alpha = 0.85f))
                     Spacer(Modifier.width(pt(6f)))
                     Text("Search", color = Color.White.copy(alpha = 0.85f), fontSize = ptText(17f))
                 }
@@ -235,7 +234,7 @@ internal fun TodayPage(
                         key(widget.id) {
                             val width = wide * widget.w
                             val height = row * widget.h
-                            Box(Modifier.offset(x = wide * spot.x, y = row * spot.y).size(width, height)) {
+                            Box(Modifier.zIndex(if (Pulled.id == widget.id) 1f else 0f).offset(x = wide * spot.x, y = row * spot.y).size(width, height)) {
                                 WidgetSeat(
                                     widget, appsByKey[widget.key], width, height, editing, hidden = carried == widget.id, reflow = reflow, places = places, layers = layers,
                                     onOpen = { appsByKey[widget.key]?.let(onOpen) },

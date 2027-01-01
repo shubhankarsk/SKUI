@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,11 +28,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private val looks = listOf(ICON_STYLE_DEFAULT to "Default", ICON_STYLE_DARK to "Dark", ICON_STYLE_CLEAR to "Clear", ICON_STYLE_TINTED to "Tinted")
 
@@ -71,6 +76,14 @@ internal fun HomeStyleSheet(sample: InstalledApp?, onClose: () -> Unit, onMore: 
         Spacer(Modifier.height(pt(18f)))
         Choice(listOf("Small", "Large"), sizeChoice(prefs.iconSize, prefs.showAppLabels)) {
             LauncherState.update(prefs.copy(iconSize = if (it == 0) 60 else 66, showAppLabels = it == 0))
+        }
+        // Only when there is a choice.
+        val context = LocalContext.current
+        val packs by produceState(emptyList<Pair<String, String>>()) { value = withContext(Dispatchers.IO) { IconPacks.all(context) } }
+        val pack = packs.firstOrNull { it.first == prefs.iconPack } ?: packs.firstOrNull()
+        if (pack != null) {
+            Spacer(Modifier.height(pt(10f)))
+            Choice(listOf("Original", pack.second), if (prefs.iconPack == pack.first) 1 else 0) { LauncherState.update(prefs.copy(iconPack = if (it == 1) pack.first else "")) }
         }
         Spacer(Modifier.height(pt(14f)))
         Text(
