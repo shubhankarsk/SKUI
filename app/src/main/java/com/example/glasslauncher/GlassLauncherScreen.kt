@@ -645,11 +645,17 @@ fun IosExactLauncherScreen(
 
     /** Where the icon itself is, without its label, if it can be seen. */
     fun iconRect(id: String): Rect? {
-        val place = boundsOf(id) ?: return null
-        val side = latestIconPx
-        val left = place.center.x - side / 2f
-        val seen = place.center.x > 0f && place.center.x < rootSize.width
-        return if (seen && place.width > 0f) Rect(left, place.top, left + side, place.top + side) else null
+        val place = places[id]?.takeIf { it.isAttached && it.size.width > 0 } ?: return null
+        val half = latestIconPx / 2f
+        // The icon stands at the top of its cell. Asked this way the answer is right also while Home is drawn smaller.
+        val centre = place.localToRoot(Offset(place.size.width / 2f, half))
+        return if (centre.x > 0f && centre.x < rootSize.width) Rect(centre.x - half, centre.y - half, centre.x + half, centre.y + half) else null
+    }
+
+    /** Home is drawn back a little while an app covers it. This is where something that is seen at [spot] now will come to rest. */
+    fun atRest(spot: Offset): Offset {
+        val middle = Offset(rootSize.width / 2f, rootSize.height / 2f)
+        return middle + (spot - middle) * (1f / (1f - Motion.SINK * recede.value.coerceIn(0f, 1f)))
     }
 
     /** Where the island takes a window in: a little wider than it is empty, around the camera. */
@@ -690,11 +696,17 @@ fun IosExactLauncherScreen(
             comeBack()
             return
         }
-        // After the Home button there is no window to follow, so the icon sets off from the middle.
-        val target = out.homeId?.let { iconRect(it) }
+        // One UI does not always ask where to, and then says nothing of its window either. After a swipe there is one all the same, and it goes the same way. After the
+        // Home button there is none to follow, and the icon sets off from the middle.
+        val swiped = Settings.Secure.getInt(context.contentResolver, "navigation_mode", 0) == 2
+        val target = out.homeId?.let { id -> iconRect(id)?.let { it.translate(atRest(it.center) - it.center) } }
             ?: out.from.takeIf { out.homeId == null && elsewhere() }
         cover = null
-        if (target != null) Voyage.land(out.app, out.homeId, Landing(target, Size(rootSize.width.toFloat(), rootSize.height.toFloat()), led = false, LauncherState.prefs.animationSpeed))
+        if (target != null) Voyage.land(
+            out.app, out.homeId,
+            Landing(target, Size(rootSize.width.toFloat(), rootSize.height.toFloat()), led = swiped, LauncherState.prefs.animationSpeed, late = if (swiped) Landing.UNTOLD else 0f),
+            listed = out.homeId == null && Spots.chosen?.key == out.app.key
+        )
         comeBack()
         scope.launch { grow.snapTo(0f) }
     }
@@ -718,10 +730,8 @@ fun IosExactLauncherScreen(
             is Entry.Folder -> spot.keys.firstOrNull { mine(it) }?.let { appsByKey[it] }
             else -> null
         } ?: return null
-        // Home is drawn back a little while an app covers it. The window should land where the icon will come to rest.
-        val scale = 1f - Motion.SINK * recede.value.coerceIn(0f, 1f)
-        val middle = Offset(rootSize.width / 2f, rootSize.height / 2f)
-        val centre = middle + (seen.center - middle) * (1f / scale)
+        // The window should land where the icon will come to rest.
+        val centre = atRest(seen.center)
         // In a folder it is as small as the pictures there are.
         val half = latestIconPx / if (spot is Entry.Folder) 7f else 2f
         return Triple(app, spot.id.takeIf { spot is Entry.App }, Rect(centre.x - half, centre.y - half, centre.x + half, centre.y + half))
@@ -734,7 +744,10 @@ fun IosExactLauncherScreen(
             val inside = if (work) null else IslandGate.activityOf(app.packageName)
             val home = if (inside != null) null else latestHomeOf(app.packageName, work)
             val seat = if (inside != null) latestIslandSeat().also { IslandGate.take(inside) } else home?.let { (whose, id, place) ->
-                Voyage.land(whose, id, Landing(place, Size(rootSize.width.toFloat(), rootSize.height.toFloat()), led = true, LauncherState.prefs.animationSpeed))
+                Voyage.land(
+                    whose, id, Landing(place, Size(rootSize.width.toFloat(), rootSize.height.toFloat()), led = true, LauncherState.prefs.animationSpeed),
+                    listed = id == null && elsewhere() && Spots.chosen?.key == whose.key
+                )
                 place
             }
             // Its icon is on another page, or nowhere. The window has no place to go to then, and Home comes up over it at once, before the phone lets it through.
@@ -795,9 +808,9 @@ fun IosExactLauncherScreen(
         val onHome = !elsewhere() && !controls.open && !notices.open && openFolderId == null
         val seat = if (onHome && !underFinger && go == null) iconRect(app.key) else null
         val half = latestIconPx / 2f
-        // Opened from a list or a folder, it grows from under the finger.
+        // Opened from a list or a folder, it grows out of its icon there, or else from under the finger.
         val from = if (go != null) IslandRoom.bounds.takeIf { it.width > 0f } ?: islandSeat() else
-            seat ?: Rect(lastTouch[0].x - half, lastTouch[0].y - half, lastTouch[0].x + half, lastTouch[0].y + half)
+            seat ?: Spots.choose(app.key, lastTouch[0]) ?: Rect(lastTouch[0].x - half, lastTouch[0].y - half, lastTouch[0].x + half, lastTouch[0].y + half)
         keyboardOwner.clearFocus()
         openFolderId = null
         menuId = null
@@ -826,7 +839,8 @@ fun IosExactLauncherScreen(
                 Splash.told(context, app)?.let { EdgeService.running?.expect(it) }
                 if (go != null) go() else onLaunchApp(app, android.graphics.Rect(from.left.toInt(), from.top.toInt(), from.right.toInt(), from.bottom.toInt()))
             }
-            val soon = if (above != null) 0.48f else 0.62f
+            // Android takes a quarter of a second at least until the app is there. With the card above everything it may begin with that right away.
+            val soon = if (above != null) 0.1f else 0.62f
             grow.animateTo(1f, opening) { if (value > soon) start() }
             start()
             // Still on show after this long means a small window opened, or nothing did.
@@ -2470,7 +2484,8 @@ private fun Badge(entry: Entry, modifier: Modifier) {
     }
     val counts = PhoneFeed.counts
     val total = keys.map { ownerOf(it) }.distinct().sumOf { counts[it] ?: 0 }
-    if (total == 0) return
+    // A Focus may have them hidden.
+    if (total == 0 || Focuses.now?.badges == false) return
     Box(
         modifier.offset(x = pt(9.8f), y = -pt(9.8f)).height(pt(24.4f)).widthIn(min = pt(24.4f))
             .background(Color(0xFFFF383C), CircleShape).padding(horizontal = pt(4.9f)),
@@ -2847,7 +2862,7 @@ private fun AppIcon(app: InstalledApp, showLabel: Boolean, badge: Boolean, onHol
             .semantics { contentDescription = app.label }
     ) {
         Box {
-            AppArt(app, iconSide())
+            AppArt(app, iconSide(), Modifier.spot(app.key))
             if (badge) Badge(Entry.App(app.key), Modifier.align(Alignment.TopEnd))
         }
         if (showLabel) {
@@ -3317,7 +3332,7 @@ private fun CategoryCard(
                                             AppArt(
                                                 app,
                                                 big,
-                                                Modifier
+                                                Modifier.spot(app.key)
                                                     .combinedClickable(onLongClick = { onHold(app) }) { onLaunchApp(app) }
                                                     .semantics { contentDescription = app.label }
                                             )

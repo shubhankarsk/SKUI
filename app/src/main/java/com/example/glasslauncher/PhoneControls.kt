@@ -213,6 +213,7 @@ internal object PhoneControls {
             "location" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) context.getSystemService(LocationManager::class.java).isLocationEnabled else null
             "saver" -> context.getSystemService(PowerManager::class.java).isPowerSaveMode
             "hotspot" -> hotspotOn(context)
+            "focus" -> context.getSystemService(NotificationManager::class.java).currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL
             else -> null
         }
     }.getOrNull()
@@ -403,7 +404,7 @@ internal object PhoneControls {
                 EdgeService.running?.letSamsung()
                 service(context, AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS, 250L, leave)
             }
-            "focus" -> focus(context, !on)
+            "focus" -> if (on) Focuses.end(context) else Focuses.begin(Focuses.DND)
             "dark" -> dark(context, !on, leave)
             "mute" -> runCatching { audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, 0) }
             "output" -> context.chooseOutput()
@@ -435,18 +436,11 @@ internal object PhoneControls {
         main.postDelayed({ runCatching { panels.performGlobalAction(action) } }, wait)
     }
 
-    /** Android lets an app end only the quiet it began itself, so if nothing changes the phone's own page opens. */
-    private fun focus(context: Context, on: Boolean) {
-        val manager = context.getSystemService(NotificationManager::class.java)
-        val wanted = if (on) NotificationManager.INTERRUPTION_FILTER_PRIORITY else NotificationManager.INTERRUPTION_FILTER_ALL
-        val asked = runCatching {
-            val listener = PhoneFeed.service
-            if (manager.isNotificationPolicyAccessGranted) manager.setInterruptionFilter(wanted) else listener!!.requestInterruptionFilter(wanted)
-        }.isSuccess
-        main.postDelayed({
-            val now = manager.currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL
-            if (!asked || now != on) context.open(Intent("android.settings.ZEN_MODE_SETTINGS"))
-        }, 700L)
+    /** Android lets an app end only the quiet it began itself. Samsung's own button for it can end the rest. */
+    internal fun endQuiet(context: Context) {
+        val by = hands
+        if (by != null) pressed(context, "focus", listOf("Do not disturb", "DND"), by) { }
+        else note = Note("Samsung's own Do Not Disturb is on. SKUI can end it once SKUI Quick Panel Buttons is turned on.", "focus")
     }
 
     /** Light or dark for the whole phone, chosen on SKUI's own page. Where Samsung does not let it, its page for that opens. */

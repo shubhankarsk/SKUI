@@ -58,3 +58,30 @@ The owner called 0.29 a bit laggy. His recordings were measured picture by pictu
 - **A tap in Control Center** rebuilt every control. Now only the one that changed is drawn again.
 
 The counts are from the bench. That they are what the owner felt is a conclusion, and how fast it is on his phone only the phone can tell. The first use of each kind of glass after an update may still stop for a moment, because Android prepares it then.
+
+## The lock screen, and an app on its way home (0.29.2)
+
+The owner's recording of 1 January 2027 (S24+, One UI 9) was gone through picture by picture. In 13 seconds there are about 120 pictures a second while something moves, and hardly one is missing. What looked wrong was where things went.
+
+| Seen in the recording | Why | Now |
+|---|---|---|
+| After closing an app its icon stopped 9 dp to the right of its place and 17 dp below it, stood there for 0.3 s, and jumped | One UI does not always ask Home where a window should go. Then SKUI aimed at the place the icon has while Home is drawn 6.5 percent smaller | It aims at where the icon comes to rest. Both ways give the same place on the bench, to a tenth of a pixel |
+| In that case the icon set out from the middle of the screen, beside the shrinking window | It was the way meant for the Home button | After a swipe it comes out of the window, which is 55 ms later then |
+| In the App Library it came back to below its place | It went to where the finger had been | To the icon that was touched, in the App Library, its list and in folders. It opens out of it, too |
+| Nothing but the icon for a while as an app opens | Android needs about 275 ms until the app is there | SKUI asks for the app some 50 ms sooner. The rest is Android's |
+
+The lock screen cannot be recorded, so this was found by reading and timing:
+
+| When | What fell into the movement | Now |
+|---|---|---|
+| The screen lights up | The fade began with the first pictures, which take the phone longest | They are spent in the dark, then it fades |
+| | The time was that of when the phone was laid down, until Android told the new one | It is right in the first picture |
+| | Hey Siri opened the microphone | 0.4 s later |
+| The phone is opened | The lock screen's window was taken down about 0.4 s after the finger, while the icons were landing. Home then took up its work again at the same moment | After 0.78 s, when nothing moves |
+| | The window was made untouchable at the very start of the flight | After 0.34 s, when the icons turn round |
+| | All widgets were brought up to date | After 0.8 s. The same when one comes Home from an app |
+| | SKUI's wallpaper was painted anew, and again whenever Android asked | After 1.2 s, and only if something in it has changed |
+| | Jarvis's process was woken | After 1.5 s |
+| The swipe begins | Android was asked to open after 8 percent of the way | After 3 percent, so Home has more time to be ready |
+
+The times are from the real lock screen over the real Home on the test bench. How it feels on the phone has to be seen there.

@@ -17,7 +17,7 @@ What iOS 27 lets its owner change about the lock screen, and how SKUI does the s
 | Subject in front of the clock | Same. Not with widgets under the clock, and not where it would hide the time |
 | A widget beside the day, a row of four under the clock or at the bottom | Same places, with SKUI's own widgets: battery, earbuds, calendar, alarm, two cities, weather, rain, sun, UV, humidity. Widgets of other apps do not work there |
 | Change or remove the two buttons | Any control of SKUI's Control Center that fits a small button |
-| Tie one to a Focus | To Do Not Disturb |
+| Tie one to a Focus | Yes, one lock screen to each Focus |
 | Wallpaper pair, blur, color, gradient or another photo on Home | Same |
 
 ## Files

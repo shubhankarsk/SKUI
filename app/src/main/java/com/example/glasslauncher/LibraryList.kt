@@ -83,7 +83,7 @@ internal fun LibraryList(apps: List<InstalledApp>, top: Dp = 0.dp, onHold: (Inst
                 } else {
                     Column(Modifier.fillMaxWidth().combinedClickable(onLongClick = { onHold(app) }) { onLaunch(app) }) {
                         Row(Modifier.padding(vertical = pt(5f)), verticalAlignment = Alignment.CenterVertically) {
-                            AppArt(app, icon)
+                            AppArt(app, icon, Modifier.spot(app.key))
                             Spacer(Modifier.width(pt(13f)))
                             Text(app.label, color = Color.White, fontSize = ptText(17f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }

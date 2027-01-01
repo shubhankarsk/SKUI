@@ -1,6 +1,5 @@
 package com.example.glasslauncher
 
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -64,6 +63,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,6 +87,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -95,6 +96,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -103,6 +105,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
@@ -227,7 +230,9 @@ private class Live(val kind: LiveKind, val id: String, val notice: Notice? = nul
 
 /** A short announcement that widens the island and goes away by itself. [card] gives it a whole row, with [level] as a battery. */
 private class Pulse(
-    val icon: ImageVector, val color: Color, val words: String, val value: String, val card: Boolean = false, val level: Int = -1
+    val icon: ImageVector, val color: Color, val words: String, val value: String, val card: Boolean = false, val level: Int = -1,
+    /** The sign of a Focus, by its name, in place of [icon]. */
+    val focus: String? = null
 )
 
 /**
@@ -319,17 +324,6 @@ private fun rememberPulse(battery: Battery): Pulse? {
                 }
             }
         }
-        val manager = context.getSystemService(NotificationManager::class.java)
-        var quiet = manager.currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL
-        val focus = object : BroadcastReceiver() {
-            override fun onReceive(c: Context, intent: Intent) {
-                val on = manager.currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL
-                if (on == quiet) return
-                quiet = on
-                if (tells(4)) pulse = Pulse(Signs.DarkMode, Color(0xFF8E8CFF), "Focus", if (on) "On" else "Off")
-            }
-        }
-        context.registerReceiver(focus, IntentFilter(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED))
         val wearable = setOf(
             AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
             AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET
@@ -351,8 +345,17 @@ private fun rememberPulse(battery: Battery): Pulse? {
         audio.registerAudioDeviceCallback(devices, null)
         onDispose {
             context.unregisterReceiver(ringer)
-            context.unregisterReceiver(focus)
             audio.unregisterAudioDeviceCallback(devices)
+        }
+    }
+    LaunchedEffect(Unit) {
+        var before = Focuses.now
+        snapshotFlow { Focuses.now }.collect { now ->
+            val was = before
+            before = now
+            if (now?.id == was?.id || !tells(4)) return@collect
+            val told = now ?: was ?: return@collect
+            pulse = Pulse(Signs.DarkMode, lerp(Color(told.tint), Color.White, 0.3f), told.name, if (now != null) "On" else "Off", focus = told.sign)
         }
     }
     // The charge arriving late does not start the time again.
@@ -1186,13 +1189,14 @@ private fun PulseRow(pulse: Pulse) {
         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(pulse.icon, null, Modifier.size(16.dp), pulse.color)
+            if (pulse.focus != null) FocusMark(pulse.focus, 15.dp, pulse.color) else Icon(pulse.icon, null, Modifier.size(16.dp), pulse.color)
             Spacer(Modifier.width(5.dp))
-            // Long device names must not run under the camera.
-            Text(
-                pulse.words, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
-                overflow = TextOverflow.Ellipsis, modifier = Modifier.width(56.dp)
-            )
+            // A word must not run under the camera. Of a Focus whose name has no room there, the sign says it, as on the iPhone.
+            val style = TextStyle(color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = Inter)
+            val measurer = rememberTextMeasurer(4)
+            val room = with(LocalDensity.current) { 56.dp.roundToPx() }
+            val fits = pulse.focus == null || remember(pulse.words, style, room) { measurer.measure(pulse.words, style).size.width } <= room
+            if (fits) Text(pulse.words, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(56.dp))
         }
         Text(pulse.value, color = pulse.color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }

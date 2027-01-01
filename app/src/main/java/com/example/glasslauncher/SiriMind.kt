@@ -56,6 +56,9 @@ sealed interface Ask {
     /** One of the phone's own switches, by the name it has in Control Center. Without [on] it goes to whichever it is not. */
     data class Switch(val id: String, val on: Boolean?) : Ask
 
+    /** A Focus by its [name], on or off, and on for [minutes] where that was said. */
+    data class Rest(val name: String, val on: Boolean, val minutes: Int? = null) : Ask
+
     /** Several things from one sentence, in the order in which they are done. */
     data class Many(val asks: List<Ask>) : Ask
 
@@ -566,6 +569,7 @@ fun understand(said: String, apps: List<String>, now: LocalDateTime, slot: Slot?
     if (Regex("""\b(torch|flashlight|flash light)\b""").containsMatchIn(text)) return Ask.Torch(!Regex("""\b(off|stop|disable)\b""").containsMatchIn(text))
     if (Regex("""\b(volume|louder|quieter|softer|mute|unmute)\b""").containsMatchIn(text)) return Ask.Volume(level(text), step(text))
     if (Regex("""\b(brightness|brighter|dimmer|dim the screen|dim screen)\b""").containsMatchIn(text)) return Ask.Brightness(level(text), step(text))
+    rest(text)?.let { return it }
     switch(text)?.let { return it }
     device(text)?.let { return Ask.Device(it) }
 
@@ -757,6 +761,24 @@ private val switchNames = listOf(
     "wifi" to "wi-? ?fi", "bluetooth" to "bluetooth", "airplane" to "(?:airplane|aeroplane|flight) mode", "data" to "(?:mobile|cellular) data", "hotspot" to "(?:personal )?hotspot|tethering",
     "focus" to "do not disturb|dnd|focus(?: mode)?", "saver" to "battery saver|low power(?: mode)?|power saving(?: mode)?", "dark" to "dark (?:mode|theme)", "location" to "location(?: services)?|gps", "nfc" to "nfc"
 )
+
+private val lasting = Regex("""\bfor (?:(an?|\d{1,3}) (hours?|minutes?|mins?)|half an hour)\b""")
+
+/** "Turn on Work Focus", "sleep mode off", "do not disturb for an hour". Without a name or a time it is a switch like the others. */
+private fun rest(text: String): Ask? {
+    if (Regex("""\b(?:settings?|is|what|why|how|when|battery|power|airplane|flight|dark|saving)\b""").containsMatchIn(text)) return null
+    val off = Regex("""\b(?:off|disable|deactivate|stop|end)\b""").containsMatchIn(text)
+    val on = Regex("""\b(?:on|enable|activate|start|set)\b""").containsMatchIn(text)
+    val long = lasting.find(text)
+    val minutes = long?.let { if (it.groupValues[1].isEmpty()) 30 else (it.groupValues[1].toIntOrNull() ?: 1) * if (it.groupValues[2].startsWith("h")) 60 else 1 }
+    if (Regex("""\b(?:do not disturb|dnd)\b""").containsMatchIn(text)) return if (minutes != null && !off) Ask.Rest("do not disturb", true, minutes) else null
+    val bare = (if (long != null) text.removeRange(long.range) else text).replace(Regex("""\b(?:turn|switch|put|set|on|off|enable|disable|activate|deactivate|start|stop|end|my|the|to|please)\b"""), " ")
+        .replace(Regex(" +"), " ").trim()
+    val name = Regex("""^(.+) focus(?: mode)?$""").find(bare)?.groupValues?.get(1)
+        ?: Regex("""^(personal|work|sleep|driving|fitness|gaming|mindfulness|reading) mode$""").find(bare)?.groupValues?.get(1)
+    if (name == null) return if (bare == "focus" && minutes != null && !off) Ask.Rest("", true, minutes) else null
+    return if (off || on || minutes != null) Ask.Rest(name, !off, minutes) else null
+}
 
 /** "Turn on Wi-Fi", "Bluetooth off", "enable dark mode": a switch with a word that says where it is to go. */
 private fun switch(text: String): Ask? {

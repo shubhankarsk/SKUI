@@ -24,6 +24,8 @@ fun landing(seconds: Float, response: Float, damping: Float = 1f): Float {
 object Unlock {
     /** After this everything is in its place. */
     const val LENGTH = 1.15f
+    /** And after this nobody sees anything move any more. */
+    const val REST = 0.78f
     /** Until here nothing of Home can be seen yet, so a Home that is late may begin here. */
     const val UNSEEN = 0.085f
 

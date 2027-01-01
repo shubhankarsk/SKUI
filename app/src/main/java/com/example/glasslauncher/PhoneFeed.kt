@@ -450,16 +450,26 @@ class SkuiNotificationService : NotificationListenerService() {
     /** What has been there before, since Android pops some up only the first time. */
     private val here = HashSet<String>()
 
+    private fun Ranking.isSuspendedNow() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && isSuspended
+
     /** Shows it as a banner if Samsung would now let it pop up. */
     private fun pop(sbn: StatusBarNotification, order: RankingMap?) {
         val known = !here.add(sbn.key)
-        if (!LauncherState.prefs.banners || !Banners.ready || sbn.packageName == packageName) return
-        if (ownerName(sbn.packageName, sbn.user.takeIf { it != Process.myUserHandle() }) in LauncherState.prefs.hiddenApps.map { ownerOf(it) }) return
+        if (sbn.packageName == packageName) return
+        val owner = ownerName(sbn.packageName, sbn.user.takeIf { it != Process.myUserHandle() })
+        if (owner in LauncherState.prefs.hiddenApps.map { ownerOf(it) }) return
         val rank = Ranking()
         if (order?.getRanking(sbn.key, rank) != true) return
         val note = sbn.notification
+        // The Focus that is on silences it, but its owner lets this app be heard. Then SKUI is the one who says so.
+        val let = !rank.matchesInterruptionFilter() && Focuses.lets(owner)
+        if (let && rank.importance >= NotificationManager.IMPORTANCE_DEFAULT && !rank.isSuspendedNow() && popsUp(
+                NotificationManager.IMPORTANCE_HIGH, 0, true, note.flags, note.category, false, note.group != null, note.groupAlertBehavior, known, note.extras.containsKey(Notification.EXTRA_MEDIA_SESSION)
+            )
+        ) Focuses.ring(rank.channel?.sound)
+        if (!LauncherState.prefs.banners || !Banners.ready) return
         val pops = popsUp(
-            rank.importance, rank.suppressedVisualEffects, !rank.isAmbient && rank.matchesInterruptionFilter() && (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !rank.isSuspended),
+            rank.importance, if (let) 0 else rank.suppressedVisualEffects, !rank.isAmbient && (let || rank.matchesInterruptionFilter()) && !rank.isSuspendedNow(),
             note.flags, note.category, note.fullScreenIntent != null, note.group != null, note.groupAlertBehavior, known, note.extras.containsKey(Notification.EXTRA_MEDIA_SESSION)
         )
         if (!pops || getSystemService(KeyguardManager::class.java).isKeyguardLocked || !getSystemService(PowerManager::class.java).isInteractive) return

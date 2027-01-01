@@ -47,7 +47,7 @@ Android installs an update over SKUI only if it is signed with the same key. Tha
 
 The build file that goes with 0.24 locks the key with the repository secret `SIGNING_PASSWORD` (AES-256, a million rounds), puts it into `signing/skui.key`, and deletes the open copy. It stays the same key, so updates still install. Two further changes: the job that runs Gradle can change nothing in the repository, and every action is pinned to one exact version. The steps for the key ran on the bench: without a password, with one that is too short, with the wrong one and with the right one.
 
-The key may have been read before. There is no sign that it was, and no way to tell. A new key would close that too, but means removing SKUI and installing it anew.
+Whether the key was read before: a stranger could only have got at it through a pull request, and until 1 January 2027 there has never been one in this repository (`git ls-remote` lists them all, closed ones too). Whoever is given write access could read it as well. A new key would close that too, but means removing SKUI and installing it anew.
 
 ## Limits
 
@@ -100,3 +100,24 @@ No permission was added. Jarvis is off at first. Switched on, he thinks in an is
 - The one thing he can bring about is an alarm in the phone's clock app, after a touch on a button that says its time. SKUI had the right to set alarms before, for Siri.
 - **Use My Location** (off at first) lets the weather follow the phone. No permission was added: SKUI had asked for the location before, to name Wi-Fi networks. It asks for the approximate one only, takes what Android knows already, looks at most every 20 minutes and only while SKUI is on the screen, rounds it to a tenth of a degree (about ten kilometres) before it goes to Open-Meteo, and keeps just the last one. The name of the town comes from Android's own service. Each look is in the log of Security Check.
 - For "Hey Jarvis" SKUI Panels may press Android's Back once Bixby is in front, and on Home also the Home button. SKUI Quick Panel Buttons may say yes to Android's question whether Bluetooth is to be switched, right after its owner has touched that button and at no other time.
+
+## Checked again (0.29.2)
+
+The whole source, the manifest, the build and the repository were gone through on 1 January 2027.
+
+| What | Found |
+|---|---|
+| Is the repository what was delivered? | Yes, file for file the same as 0.29.1. Nobody else has committed anything, and there has never been a pull request |
+| Keys, passwords or private photos in it, also in older versions | None |
+| Permissions added since 0.24 | None |
+| Where SKUI connects | Open-Meteo, Wikipedia and Wikimedia, ExchangeRate-API. Only encrypted, no redirects, no certificates that somebody has added to the phone. No ads, no statistics, no crash reports |
+| Libraries | Google’s Jetpack and JetBrains’ Kotlin, from their official stores. Nothing else |
+| What other apps can open | Home, Settings (its first page), Siri (a call then needs a touch), and the wallpaper, which only the system can bind to |
+| Code loaded from elsewhere, web pages inside the app, words in the log | None |
+| The key of the build | **Still lies open in the build's cache**, until the build file that goes with 0.24 is in place. See "The key that signs SKUI". A cache that is not used for seven days is also deleted, and then no update would install over SKUI any more |
+
+New and closed before it was delivered: for an app that a Focus allows, SKUI plays the sound of its notification. The address of that sound comes from the other app, which could have named one on the internet and so have had SKUI fetch it. Only sounds on the phone are played.
+
+Focus needed no new permission. Do Not Disturb Access was in the list before, for the old switch.
+
+What this cannot say: the finished APK was not looked at, only what it is built from. And no check finds everything.

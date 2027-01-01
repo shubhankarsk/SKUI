@@ -288,7 +288,7 @@ internal val everySetting: List<Setting> by lazy {
     val general = setOf(
         PhonePage.About, PhonePage.Update, PhonePage.Storage, PhonePage.DateTime, PhonePage.Keyboards, PhonePage.Language, PhonePage.Vpn, PhonePage.Defaults, PhonePage.Everything
     )
-    SettingsPage.entries.filter { it != SettingsPage.Root }.map { Setting(it.title, it, it.also) } +
+    SettingsPage.entries.filter { it != SettingsPage.Root && it != SettingsPage.FocusOne }.map { Setting(it.title, it, it.also) } +
         PhonePage.entries.map { Setting(it.title, if (it in general) SettingsPage.General else SettingsPage.Root, it.also, it) } +
         on(SettingsPage.Appearance, "Light|bright white day theme", "Dark|night black theme mode") +
         on(SettingsPage.Glass, "Fine Tuning|tint frost refraction blur dark glass tilt highlights") +
@@ -306,6 +306,7 @@ internal val everySetting: List<Setting> by lazy {
             SettingsPage.Notices, "Notification Access|permission", "SKUI Lock Screen|cover", "Compact Clock|small", "Customize Lock Screens|font color", "Show Previews When Locked|privacy hide",
             "Keep Samsung’s Panel Closed", "SKUI Banners|pop-up", "Display As|stack list"
         ) +
+        on(SettingsPage.Focus, "Add Focus|new custom driving gaming reading", "Do Not Disturb|quiet silence", "Personal|focus", "Work|focus", "Sleep|focus bedtime") +
         on(SettingsPage.Siri, "Try Siri|assistant", "Choose Digital Assistant|side button", "Speak Answers|voice quiet", "Answers from the Web|internet", "Weather City|place", "Use My Location|weather gps where") +
         on(SettingsPage.Jarvis, "Battery Won’t Last|warning charge", "No Alarm for Tomorrow|wake clock", "At Most|how often", "Battery Warnings|early careful") +
         on(SettingsPage.Voice, "Speed|slow fast talk", "Online Voices", "Download More Voices") +

@@ -258,8 +258,11 @@ class ListenService : Service() {
 
     private val changes = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == Intent.ACTION_SCREEN_ON) litAt = SystemClock.elapsedRealtime()
-            review()
+            if (intent.action != Intent.ACTION_SCREEN_ON) return review()
+            litAt = SystemClock.elapsedRealtime()
+            // Opening the microphone takes a moment, and the lock screen is just coming up.
+            main.removeCallbacks(again)
+            main.postDelayed(again, 400L)
         }
     }
     /** When the screen last lit up, after which the phone is likely to be spoken to. */

@@ -45,6 +45,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -153,6 +154,24 @@ class LockScreenActivity : ComponentActivity() {
         }
     }
 
+    /** The sheet has gone, and this window only waits for Home's icons to stand still. */
+    private var gone = false
+    private val leaveNow = Runnable { leave() }
+
+    /**
+     * Taking this window down is work for the same thread that moves the icons of Home, and so is all that Home takes up again once it is alone. Right behind the
+     * sheet that fell into the middle of their flight. There is nothing left to be seen of this window, so it can just as well wait.
+     */
+    private fun leaveAtRest() {
+        gone = true
+        val wait = if (bare) Crossing.untilRest() else 0L
+        window.decorView.removeCallbacks(leaveNow)
+        if (wait == 0L) leave() else window.decorView.postDelayed(leaveNow, wait)
+    }
+
+    /** From here on the icons can be tapped. By now the sheet has passed nearly all of them, and they turn round at their smallest, where nobody sees a late picture. */
+    private val letThrough = Runnable { if (freed && bare) window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) }
+
     private fun waitForHome() {
         waitNoLonger.again = true
         window.decorView.removeCallbacks(waitNoLonger)
@@ -183,7 +202,7 @@ class LockScreenActivity : ComponentActivity() {
                     waitForHome()
                 },
                 onStayed = { Crossing.stayed() },
-                onGone = { leave() },
+                onGone = { leaveAtRest() },
                 onStudio = { studio() },
                 onCamera = {
                     val secure = guard.isKeyguardLocked
@@ -212,6 +231,8 @@ class LockScreenActivity : ComponentActivity() {
         super.onPause()
         window.decorView.removeCallbacks(watch)
         sight.paused(leaves = isFinishing || freed)
+        // An app has been opened meanwhile, or the phone laid down.
+        if (gone) leave()
     }
 
     private val sight = InSight(this)
@@ -287,7 +308,7 @@ class LockScreenActivity : ComponentActivity() {
     override fun onDestroy() {
         LockScreen.visible = false
         Front.set(this, false)
-        window.decorView.removeCallbacks(waitNoLonger)
+        for (one in listOf(waitNoLonger, leaveNow, letThrough)) window.decorView.removeCallbacks(one)
         if (freed && !isFinishing) Crossing.end()
         unregisterReceiver(unlocked)
         super.onDestroy()
@@ -363,8 +384,7 @@ class LockScreenActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         Crossing.begin {
             bare = true
-            // The sheet is still leaving, but the icons can be tapped already.
-            window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+            window.decorView.postDelayed(letThrough, 340L)
         }
         runCatching { setTranslucent(true) }
         waitForHome()
@@ -374,6 +394,9 @@ class LockScreenActivity : ComponentActivity() {
     private fun cover() {
         asked = false
         staying = false
+        gone = false
+        window.decorView.removeCallbacks(leaveNow)
+        window.decorView.removeCallbacks(letThrough)
         if (!freed) return
         freed = false
         bare = false
@@ -470,6 +493,8 @@ internal fun LockFace(
         if (dawns == 0) return@LaunchedEffect
         dawn.snapTo(0f)
         risen = dawns
+        // The first pictures after the dark take the phone longest, for everything in them is new to it. They are spent while nothing is to be seen yet.
+        repeat(2) { withFrameNanos { } }
         dawn.animateTo(1f, tween(240, easing = LinearEasing))
     }
     val light = { if (risen != dawns) 0f else dawn.value }
@@ -506,7 +531,10 @@ internal fun LockFace(
         else -> null
     }
 
+    // The list of Focuses is open.
+    var focusing by remember { mutableStateOf(false) }
     LaunchedEffect(wakes, dawns) {
+        focusing = false
         while (true) {
             LockDesigns.heed()
             delay(2000L)
@@ -545,7 +573,7 @@ internal fun LockFace(
                         val up = (-dy / tall).coerceIn(0f, 1f)
                         scope.launch { lift.snapTo(up) }
                         // Where Android needs no more proof it is asked before the finger lets go, so that Home is ready by then.
-                        if (up > 0.08f && latestKnown && !early) {
+                        if (up > 0.03f && latestKnown && !early) {
                             early = true
                             ask(null)
                         }
@@ -611,14 +639,19 @@ internal fun LockFace(
                 )
             }
             CornerButtons(Modifier.align(Alignment.BottomCenter), { ask(it) }, onCamera)
+            FocusChip(Modifier.align(Alignment.BottomCenter).graphicsLayer { alpha = look.value }) { if (LauncherState.prefs.lockControls) focusing = true else ask { focusing = true } }
             Column(Modifier.align(Alignment.BottomCenter), horizontalAlignment = Alignment.CenterHorizontally) {
-                val hint by animateFloatAsState(if (waited && (known || !secure)) 0.8f else 0f, tween(300), label = "hint")
-                Text("Swipe up to open", color = Color.White.copy(alpha = hint), fontSize = ptText(14f), modifier = Modifier.padding(bottom = pt(9f)))
+                val hint = animateFloatAsState(if (waited && (known || !secure)) 0.8f else 0f, tween(300), label = "hint")
+                Text("Swipe up to open", color = Color.White, fontSize = ptText(14f), modifier = Modifier.padding(bottom = pt(9f)).graphicsLayer { alpha = hint.value })
                 HomeBar()
             }
             IosStatusBar(
                 topInset, onNotifications = { }, onControls = { }, lead = if (away) StatusLead.Time else StatusLead.Network, grabber = true, wide = padlock != Padlock.None
             )
+        }
+        FocusSheet(focusing, { focusing = false }) { page ->
+            focusing = false
+            ask { page(context) }
         }
         if (LauncherState.prefs.showIsland) {
             DynamicIsland(

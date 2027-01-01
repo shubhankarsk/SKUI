@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
@@ -81,6 +82,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.Dispatchers
@@ -238,6 +241,14 @@ internal fun rememberConnected(everyMillis: Long, active: Boolean = true, closel
     }
     return known
 }
+
+/** The page about one Focus, or about all of them. */
+internal fun Context.openFocus(id: String?) {
+    FocusPages.about = id
+    openSkuiSettings(if (id == null) SettingsPage.Focus else SettingsPage.FocusOne)
+}
+
+internal fun Context.openFocusAccess() = open(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
 
 /** What stands to the left of the island. The lock screen has the time in large type, so the network goes there. */
 enum class StatusLead { Time, Network }
@@ -408,6 +419,11 @@ fun IosStatusBar(
                     if (now == StatusLead.Time) time else name, color = ink, fontSize = ptText(if (now == StatusLead.Time) 17f else 15f),
                     fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
+                // The Focus that is on stands beside the time, which stays where it is for that.
+                val focus = Focuses.now
+                if (focus != null && now == StatusLead.Time && IslandRoom.taken == 0) {
+                    FocusMark(focus.sign, 13.5.dp, ink, Modifier.offset(x = if (time.length > 4) 33.dp else 28.dp).semantics { contentDescription = "Focus, ${focus.name}" })
+                }
             }
         }
         Spacer(Modifier.weight(1f))
@@ -469,6 +485,8 @@ fun IosStatusBar(
 fun rememberMinute(): Long {
     val context = LocalContext.current
     var minute by remember { mutableLongStateOf(System.currentTimeMillis() / 60000L) }
+    // While the screen is dark nobody tells the time, and what Android says as it lights up comes after the first pictures. They would show the old one.
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { minute = System.currentTimeMillis() / 60000L }
     DisposableEffect(Unit) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context, intent: Intent) {

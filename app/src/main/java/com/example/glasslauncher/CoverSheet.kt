@@ -46,6 +46,12 @@ internal object Crossing {
     private var leftAt = NOT_YET
     private var through: (() -> Unit)? = null
     private var icons: ((Float) -> Unit)? = null
+    /** When the icons of Home stand still. */
+    private var restAt = 0L
+
+    /** How long that is from now, and 0 when they stand, or when it is not Home that lies there. */
+    fun untilRest(): Long = (restAt - SystemClock.uptimeMillis()).coerceAtLeast(0L)
+
     /** Home is on its way up, and needs a moment more. */
     var homeComes = false
         private set
@@ -91,6 +97,7 @@ internal object Crossing {
         leftAt = NOT_YET
         through = null
         icons = null
+        restAt = 0L
     }
 
     private fun join() {
@@ -107,7 +114,9 @@ internal object Crossing {
     private fun bring() {
         val come = icons ?: return
         icons = null
-        come(((SystemClock.uptimeMillis() - leftAt) / 1000f).coerceIn(0f, Unlock.UNSEEN))
+        val from = ((SystemClock.uptimeMillis() - leftAt) / 1000f).coerceIn(0f, Unlock.UNSEEN)
+        if (LauncherState.prefs.unlockAnimation) restAt = SystemClock.uptimeMillis() + ((Unlock.REST - from) / LauncherState.prefs.animationSpeed * 1000f).toLong()
+        come(from)
     }
 }
 

@@ -332,7 +332,7 @@ class EdgeService : AccessibilityService() {
             if (LauncherState.prefs.islandTakesApps && islandView?.visibility == View.VISIBLE && !Front.any) {
                 openMouth(1500L)
                 lastGlance()
-            }
+            } else if (!Front.any) openMouth(700L)
             // The window is about to shrink away under it. The panel goes first, so that only one thing is seen to move.
             leave()
             leaving = true
@@ -809,6 +809,8 @@ class EdgeService : AccessibilityService() {
         attending?.cancel()
         if (!Jarvis.awake) return
         attending = scope.launch {
+            // Home's icons are flying in just now.
+            delay(1500L)
             Jarvis.opened()
             delay(6000L)
             while (true) {

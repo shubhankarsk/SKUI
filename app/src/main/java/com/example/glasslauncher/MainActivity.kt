@@ -299,6 +299,7 @@ class MainActivity : ComponentActivity() {
     private val sight = InSight(this)
 
     private var catching: Job? = null
+    private var listening: Job? = null
 
     /** Everything that can wait until Home has come to rest. In the moment it comes back, each frame is needed for the way it moves. */
     private fun catchUp(after: Long) {
@@ -319,12 +320,18 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         SiriHost.beneath = siri
-        Widgets.listen(true)
+        // Android hands over everything the widgets have missed in one go. Home is on the move now, and what stands in them can stand a moment longer.
+        listening?.cancel()
+        listening = lifecycleScope.launch {
+            if (wasStopped) delay(900L)
+            Widgets.listen(true)
+        }
         if (Crossing.busy) standBehindSheet()
     }
 
     override fun onStop() {
         super.onStop()
+        listening?.cancel()
         Widgets.listen(false)
         if (SiriHost.beneath === siri) SiriHost.beneath = null
         siri.stop()

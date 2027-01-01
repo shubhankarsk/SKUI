@@ -355,6 +355,8 @@ fun ControlCenter(
     // The card on show, which stays for as long as it takes to fold away.
     var card by remember { mutableStateOf<Detail?>(null) }
     var cardFrom by remember { mutableStateOf<ControlSlot?>(null) }
+    // Whose ends are shown on the card of Focus.
+    var focusOpen by remember { mutableStateOf<String?>(null) }
     val spread = remember { Animatable(0f) }
     LaunchedEffect(detail) {
         val next = detail
@@ -366,6 +368,7 @@ fun ControlCenter(
         } else if (card != null) {
             spread.animateTo(0f, Motion.fold())
             card = null
+            focusOpen = null
         }
     }
     var dragId by remember { mutableStateOf<String?>(null) }
@@ -797,15 +800,17 @@ fun ControlCenter(
             val from = Rect(corner(slot), Size(slot.w * pitchPx - gapPx, slot.h * pitchPx - gapPx))
             // From one card to the next its edges move, too.
             // On a phone that lies on its side the whole card is made smaller, with everything in it.
-            val shrink = if (lying) ((maxHeight - 28.dp) / pt(shownCard.tall)).coerceAtMost(1f) else 1f
+            val high = if (shownCard == Detail.Focus) focusTall(Focuses.all.size, focusOpen != null, !rememberFocusAccess()) else shownCard.tall
+            val shrink = if (lying) ((maxHeight - 28.dp) / pt(high)).coerceAtMost(1f) else 1f
             val wide by animateFloatAsState(with(LocalDensity.current) { minOf(pt(shownCard.wide) * shrink, maxWidth - 32.dp).toPx() }, iosFloat(0.36f, 0.9f), label = "wide")
             val tall by animateFloatAsState(
-                with(LocalDensity.current) { (if (lying) pt(shownCard.tall) * shrink else minOf(pt(shownCard.tall), maxHeight - topInset - 90.dp)).toPx() }, iosFloat(0.36f, 0.9f), label = "tall"
+                with(LocalDensity.current) { (if (lying) pt(high) * shrink else minOf(pt(high), maxHeight - topInset - 90.dp)).toPx() }, iosFloat(0.36f, 0.9f), label = "tall"
             )
             val to = Rect(Offset((width - wide) / 2f, (height - tall) / 2f), Size(wide, tall))
             Box(Modifier.fillMaxSize().zIndex(2f).pointerInput(Unit) { detectTapGestures { detail = null } }) {
                 DetailCard(spread, from, to, cornerOf(slot.w, slot.h, cell), shrink, small = {
                     if (slot.id == "connectivity") ConnectivityTile(controls, cell, gap) { }
+                    if (slot.id == "focus" && slot.w > 1 && slot.h == 1) FocusTile(cell, { }) { }
                 }) { AnimatedContent(
                     shownCard, label = "card", modifier = Modifier.fillMaxSize(), transitionSpec = { fadeIn(tween(200, 80)) togetherWith fadeOut(tween(120)) }
                 ) { which ->
@@ -819,6 +824,15 @@ fun ControlCenter(
                         Detail.Brightness -> BrightnessDetail(controls)
                         Detail.Volume -> VolumeDetail(controls)
                         Detail.TextSize -> TextSizeDetail(controls)
+                        Detail.Focus -> FocusList(
+                            focusOpen, { focusOpen = it }, onSettings = {
+                                latestClose()
+                                context.openFocus(it)
+                            }, onAccess = {
+                                latestClose()
+                                context.openFocusAccess()
+                            }, modifier = Modifier.fillMaxSize()
+                        )
                     }
                 } }
             }
@@ -965,14 +979,17 @@ private fun Tile(
             slot.id == "volume" ->
                 Slider(cell, PanelSigns.sound(controls.volume), "Volume", controls.volume, VOLUME_BLUE, controls.setVolume, onHold)
 
-            slot.id == "focus" && slot.w > 1 && slot.h == 1 && !controls.isOn("focus") -> RestfulFocus(cell, onHold) { controls.act("focus") }
+            slot.id == "focus" && slot.w > 1 && slot.h == 1 -> FocusTile(cell, { controls.act("focus") }, onHold)
 
             kind != null -> {
                 val on = controls.isOn(slot.id)
                 val own = PanelSigns.of(slot.id, on)
-                Launchable(slot, cell, kind.label, on, tintOf(slot.id), said = controls.tells(slot.id), ring = slot.id == "focus", onHold = onHold, onClick = { controls.act(slot.id) }) { size ->
+                Launchable(slot, cell, if (slot.id == "focus") Focuses.now?.name ?: kind.label else kind.label, on, tintOf(slot.id), said = controls.tells(slot.id), ring = slot.id == "focus", onHold = onHold, onClick = { controls.act(slot.id) }) { size ->
                     if (slot.id == "assistant") {
                         SiriOrb(size * 0.6f)
+                    } else if (slot.id == "focus") {
+                        val one = Focuses.now
+                        FocusSign(one?.sign ?: "moon", if (slot.w == 1) size * 1.25f else size, if (one != null) Color(one.tint) else Color.White)
                     } else {
                         // Switched on, a control turns white and its symbol takes the colour. Those drawn for it are measured by the whole round of the glass.
                         Icon(own ?: kind.icon, null, if (own != null) Modifier.requiredSize(size * 1.25f) else Modifier.size(size * 0.6f), if (on) tintOf(slot.id) else Color.White)
@@ -981,6 +998,13 @@ private fun Tile(
             }
         }
     }
+}
+
+/** With a Focus on, its sign and name, and else what there is to choose from. */
+@Composable
+private fun FocusTile(cell: Dp, onEnd: () -> Unit, onMore: () -> Unit) {
+    val now = Focuses.now
+    if (now != null) ActiveFocus(now, cell, onEnd, onMore) else RestfulFocus(cell, onMore, onMore)
 }
 
 /** Focus while none is on: what the phone could rest for, in three white rounds, its name, and the sign that there is a choice. Measured by the height of the glass. */
@@ -1440,7 +1464,7 @@ internal fun rememberControls(visible: Boolean, onClose: () -> Unit, onDetail: (
             "bluetooth" -> connection.bluetooth
             "data" -> connection.dataOn && !connection.airplane
             "hotspot" -> connection.hotspot == true
-            "focus" -> connection.focus
+            "focus" -> Focuses.now != null
             "torch" -> light.on
             "rotation" -> rotationLocked
             "ringer" -> vibrating
@@ -1514,6 +1538,7 @@ internal fun rememberControls(visible: Boolean, onClose: () -> Unit, onDetail: (
                 "mixer" -> latestDetail(Detail.Volume)
                 "textsize" -> latestDetail(Detail.TextSize)
                 "skui" -> context.openSkuiSettings()
+                "focus" -> Focuses.toggle(context)
                 // As on iOS 27, a timer is set in the island, not in the clock app.
                 "timer" -> if (IslandTimer.fits()) {
                     // On the Home Screen the island stands over Control Center, which stays as it is.
@@ -1533,7 +1558,6 @@ internal fun rememberControls(visible: Boolean, onClose: () -> Unit, onDetail: (
                 }
                 else -> {
                     val on = when (id) {
-                        "focus" -> connection.focus
                         "saver" -> saving
                         "location" -> located
                         else -> id in others
@@ -1545,6 +1569,7 @@ internal fun rememberControls(visible: Boolean, onClose: () -> Unit, onDetail: (
         touched = { last?.takeIf { SystemClock.uptimeMillis() - it.second < 6000L }?.first },
         said = { id ->
             PhoneControls.pending[id]?.takeIf { id !in PhoneControls.sure }?.let { if (it) "Turning On…" else "Turning Off…" } ?: when (id) {
+                "focus" -> if (Focuses.now == null) null else Focuses.words(context)
                 "timeout" -> staysOn
                 "record" -> if (ScreenRecorder.on) "Recording" else "Off"
                 "wifi" -> if (connection.wifiOn) connection.wifiName.ifEmpty { if (connection.wifi) "Connected" else "Not Connected" } else "Off"

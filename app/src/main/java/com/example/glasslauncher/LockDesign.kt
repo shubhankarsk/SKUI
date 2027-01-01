@@ -79,7 +79,7 @@ data class LockDesign(
     val left: String = "torch",
     val right: String = "camera",
     /** Comes up by itself while the phone is on Do Not Disturb. */
-    val focus: Boolean = false,
+    val focus: String = "",
     val home: HomeSide = HomeSide.Pair,
     val homeHue: Int = 0xFF1F3A5F.toInt(),
     val homePhoto: String = "",
@@ -141,7 +141,7 @@ data class LockDesign(
                 depth = yes("depth", d.depth), font = whole("font", 0).coerceIn(0, CLOCK_FONTS - 1), weight = share("weight", d.weight),
                 figures = Figures.entries.firstOrNull { it.name == parts["figures"] } ?: d.figures, color = whole("color", WHITE), strength = share("strength", 1f),
                 glass = share("glass", if (yes("solid", false)) 0f else CLOCK_GLASS), stretch = share("stretch", d.stretch), tiny = yes("tiny", false), tinyFont = whole("tinyFont", -1).coerceIn(-1, CLOCK_FONTS - 1), line = parts["line"].orEmpty(),
-                widgets = fitting(list("widgets")), low = yes("low", false), left = parts["left"] ?: d.left, right = parts["right"] ?: d.right, focus = yes("focus", false),
+                widgets = fitting(list("widgets")), low = yes("low", false), left = parts["left"] ?: d.left, right = parts["right"] ?: d.right, focus = parts["focus"].orEmpty().let { if (it == "true") Focuses.DND else if (it == "false") "" else it },
                 home = HomeSide.entries.firstOrNull { it.name == parts["home"] } ?: d.home, homeHue = whole("homeHue", d.homeHue), homePhoto = parts["homePhoto"].orEmpty(),
                 homeCrop = yes("homeCrop", false), homeZoom = share("homeZoom", 1f, 1f, 5f), homeX = share("homeX", 0.5f), homeY = share("homeY", 0.5f), homeSoft = share("homeSoft", d.homeSoft)
             )

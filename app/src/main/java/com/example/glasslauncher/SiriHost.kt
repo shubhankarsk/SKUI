@@ -599,6 +599,7 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
         is Ask.Notices -> notices(ask.from)
         is Ask.Device -> device(ask.what)
         is Ask.Switch -> switch(ask.id, ask.on)
+        is Ask.Rest -> rest(ask)
         is Ask.Many -> many(ask.asks)
         is Ask.Need -> SiriReply(ask.question, slot = ask.slot)
         is Ask.Say -> if (ask.words.startsWith("Try:")) SiriReply("Here are some things you can ask.", SiriCard.Examples) else SiriReply(ask.words)
@@ -640,6 +641,21 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
         presses.add(id to on)
         val to = on ?: now?.not()
         return SiriReply(if (to == null) "Switching $name." else "Turning ${if (to) "on" else "off"} $name.", stay = 700L)
+    }
+
+    private fun rest(ask: Ask.Rest): SiriReply {
+        val one = if (ask.name.isEmpty()) Focuses.now ?: Focuses.of(Focuses.DND) else Focuses.all.firstOrNull { it.name.equals(ask.name, true) }
+            ?: Focuses.all.firstOrNull { it.name.startsWith(ask.name, true) }
+        if (one == null) return SiriReply("You have no Focus called ${ask.name}. There are " + Focuses.all.joinToString(", ") { it.name } + ".")
+        val on = Focuses.now?.id == one.id
+        if (!ask.on) {
+            if (!on) return SiriReply("${one.name} is already off.", stay = 1500L)
+            Focuses.end(activity.applicationContext)
+            return SiriReply("${one.name} is off.", stay = 1200L)
+        }
+        if (on && ask.minutes == null) return SiriReply("${one.name} is already on.", stay = 1500L)
+        Focuses.begin(one.id, ask.minutes?.let { System.currentTimeMillis() + it * 60_000L } ?: 0L)
+        return SiriReply("${one.name} is on" + if (ask.minutes == null) "." else ", ${Focuses.words(activity).replaceFirstChar { it.lowercase() }}.", stay = 1500L)
     }
 
     private fun care(): SiriReply {

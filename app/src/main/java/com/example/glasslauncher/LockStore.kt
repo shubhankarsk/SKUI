@@ -1,6 +1,5 @@
 package com.example.glasslauncher
 
-import android.app.NotificationManager
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Bitmap
@@ -53,14 +52,12 @@ object LockDesigns {
     var all by mutableStateOf(listOf(LockDesign(1L)))
         private set
     private var chosen by mutableLongStateOf(1L)
-    /** Do Not Disturb is on, and may have a lock screen of its own. */
-    private var quiet by mutableStateOf(false)
     /** Which photo of a shuffled lock screen is up. */
     private var turn by mutableIntStateOf(0)
     private var turnedAt = 0L
 
-    /** The one that is on. */
-    val now: LockDesign get() = (if (quiet) all.firstOrNull { it.focus } else null) ?: all.firstOrNull { it.id == chosen } ?: all.first()
+    /** The one that is on. A Focus may have one of its own. */
+    val now: LockDesign get() = Focuses.now?.let { on -> all.firstOrNull { it.focus == on.id } } ?: all.firstOrNull { it.id == chosen } ?: all.first()
 
     /** The picture of [now], or nothing while it is made and where the phone's own wallpaper shows. */
     var look by mutableStateOf<LockLook?>(null)
@@ -90,7 +87,6 @@ object LockDesigns {
         chosen = prefs.getLong("chosen", all.first().id)
         turn = prefs.getInt("turn", 0)
         turnedAt = prefs.getLong("turned", 0L)
-        quiet = isQuiet()
         onHome = prefs.getString("home", "").orEmpty()
         lastSky = prefs.getString("sky", null) ?: lastSky
         refresh()
@@ -129,14 +125,9 @@ object LockDesigns {
 
     private fun save() = prefs.edit().putString("all", all.joinToString("\n") { it.text() }).putLong("chosen", chosen).apply()
 
-    private fun isQuiet() = runCatching {
-        app.getSystemService(NotificationManager::class.java).currentInterruptionFilter !in
-            listOf(NotificationManager.INTERRUPTION_FILTER_ALL, NotificationManager.INTERRUPTION_FILTER_UNKNOWN)
-    }.getOrDefault(false)
-
-    /** Looks whether Do Not Disturb asks for another lock screen, or the weather for another picture. */
+    /** Looks whether a Focus asks for another lock screen, or the weather for another picture. */
     fun heed() {
-        quiet = isQuiet()
+        if (!::prefs.isInitialized) return
         toHome()
         refresh()
     }
@@ -175,8 +166,8 @@ object LockDesigns {
 
     fun put(design: LockDesign, on: Boolean) {
         val next = if (all.any { it.id == design.id }) all.map { if (it.id == design.id) design else it } else all + design
-        // Only one can belong to Do Not Disturb.
-        all = if (design.focus) next.map { if (it.id == design.id) it else it.copy(focus = false) } else next
+        // Only one can belong to a Focus.
+        all = if (design.focus.isNotEmpty()) next.map { if (it.id != design.id && it.focus == design.focus) it.copy(focus = "") else it } else next
         if (on) chosen = design.id
         save()
         toHome()

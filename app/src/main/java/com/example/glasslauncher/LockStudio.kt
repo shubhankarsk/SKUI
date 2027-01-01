@@ -500,8 +500,8 @@ internal fun LockStudio(fromLock: Boolean, place: String, busy: Boolean, onPick:
             }
             Box(chrome.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = pt(26f)).padding(bottom = pt(38f))) {
                 RoundSign(
-                    Signs.DarkMode, if (shown.focus) "Comes with Do Not Disturb, on" else "Comes with Do Not Disturb", Modifier.align(Alignment.CenterStart),
-                    fill = if (shown.focus) Color(0xFF5E5CE6) else Color.White.copy(alpha = 0.18f)
+                    Signs.DarkMode, Focuses.of(shown.focus)?.let { "Comes with ${it.name}" } ?: "Link to a Focus", Modifier.align(Alignment.CenterStart),
+                    fill = Focuses.of(shown.focus)?.let { Color(it.tint) } ?: Color.White.copy(alpha = 0.18f)
                 ) { focusing = true }
                 PillButton("Customize", Modifier.align(Alignment.Center)) {
                     scope.launch { rise.animateTo(0f, iosFloat(0.3f, 0.9f)) }
@@ -552,19 +552,27 @@ internal fun LockStudio(fromLock: Boolean, place: String, busy: Boolean, onPick:
 /** The corner of an iPhone's screen, which its cards keep. */
 private val pt55 = 53.dp
 
-/** Ties a lock screen to Do Not Disturb, as iOS ties one to a Focus. */
+/** Ties a lock screen to a Focus. Each has one at most. */
 @Composable
 private fun FocusCard(design: LockDesign, onClose: () -> Unit) {
-    SheetCard("Focus", onClose) {
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(pt(22f))).background(Color.White.copy(alpha = 0.09f)).padding(pt(14f)), verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(Signs.DarkMode, null, Modifier.size(pt(26f)), Color(0xFF8E8CFF))
-            Text("Do Not Disturb", color = Color.White, fontSize = ptText(17f), modifier = Modifier.padding(start = pt(12f)).weight(1f))
-            IosSwitch(design.focus, "Comes with Do Not Disturb") { on -> LockDesigns.put(design.copy(focus = on), on = false) }
+    SheetCard("Link to Focus", onClose) {
+        Column(Modifier.fillMaxWidth().clip(cut(pt(22f))).background(Color.White.copy(alpha = 0.09f))) {
+            Focuses.all.forEachIndexed { index, focus ->
+                if (index > 0) Box(Modifier.fillMaxWidth().padding(start = pt(54f)).height(pt(0.5f)).background(Color.White.copy(alpha = 0.14f)))
+                val mine = design.focus == focus.id
+                Row(
+                    Modifier.fillMaxWidth().clickable { LockDesigns.put(design.copy(focus = if (mine) "" else focus.id), on = false) }
+                        .semantics { contentDescription = focus.name + if (mine) ", linked" else "" }.padding(horizontal = pt(14f), vertical = pt(10f)),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(Modifier.size(pt(30f)).background(Color(focus.tint), CircleShape)) { FocusSign(focus.sign, pt(30f), Color.White) }
+                    Text(focus.name, color = Color.White, fontSize = ptText(17f), modifier = Modifier.padding(start = pt(12f)).weight(1f))
+                    if (mine) Icon(Signs.Check, null, Modifier.size(pt(20f)), Color(0xFF0A84FF))
+                }
+            }
         }
         Text(
-            "This Lock Screen and its Home Screen come up by themselves while Do Not Disturb is on.", color = Color.White.copy(alpha = 0.6f), fontSize = ptText(13.5f),
+            "This Lock Screen and its Home Screen come up by themselves while that Focus is on.", color = Color.White.copy(alpha = 0.6f), fontSize = ptText(13.5f),
             lineHeight = ptText(18f), modifier = Modifier.padding(start = pt(6f), top = pt(10f))
         )
     }

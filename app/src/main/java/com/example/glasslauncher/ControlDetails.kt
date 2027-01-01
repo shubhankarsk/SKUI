@@ -77,7 +77,8 @@ internal enum class Detail(val slot: String, val wide: Float, val tall: Float) {
     Bluetooth("bluetooth", 330f, 470f),
     Brightness("brightness", 300f, 500f),
     Volume("volume", 330f, 420f),
-    TextSize("textsize", 330f, 250f)
+    TextSize("textsize", 330f, 250f),
+    Focus("focus", 316f, 342f)
 }
 
 /** The detail behind a control, for those that have one. */

@@ -275,6 +275,11 @@
             android:isolatedProcess="true"
             android:process=":jarvis" />
 
+        <!-- Wakes SKUI when a Focus begins or ends by the clock. Nothing outside SKUI can reach it. -->
+        <receiver
+            android:name=".FocusAlarm"
+            android:exported="false" />
+
         <!-- SKUI's own listening for "Hey Siri". Off until it is switched on in SKUI Settings. -->
         <service
             android:name=".ListenService"

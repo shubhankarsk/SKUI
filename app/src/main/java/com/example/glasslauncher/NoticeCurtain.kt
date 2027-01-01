@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,6 +36,7 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -104,6 +106,10 @@ internal fun NoticeCurtain(
     var room by remember { mutableStateOf(IntSize(1, 2)) }
     val lying = room.width > room.height
     val shelf = remember { Shelf() }
+    val context = LocalContext.current
+    // The list of Focuses is open.
+    var focusing by remember { mutableStateOf(false) }
+    LaunchedEffect(showing) { if (!showing) focusing = false }
     val pane = rememberGraphicsLayer()
     val lens = remember { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) runCatching { PaneLens() }.getOrNull() else null }
     val lock = LockDesigns.look
@@ -172,6 +178,11 @@ internal fun NoticeCurtain(
                     }
                     CornerButtons(if (lying) Modifier.align(Alignment.BottomStart).fillMaxWidth(0.46f) else Modifier.align(Alignment.BottomCenter), onCamera = onCamera)
                     if (!lying) HomeBar(Modifier.align(Alignment.BottomCenter))
+                    if (!lying) FocusChip(Modifier.align(Alignment.BottomCenter)) { focusing = true }
+                    FocusSheet(focusing, { focusing = false }) { page ->
+                        focusing = false
+                        page(context)
+                    }
                 }
             }
         }

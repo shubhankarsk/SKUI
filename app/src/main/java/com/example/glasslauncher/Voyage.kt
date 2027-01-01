@@ -49,9 +49,11 @@ internal class Perch(val centre: Offset, val wide: Float, val high: Float, val s
  *
  * [led] says that there is such a window. Without one, as after the Home button, the icon comes from the middle of the screen.
  */
-internal class Landing(val seat: Rect, private val screen: Size, private val led: Boolean, private val speed: Float = 1f) {
+internal class Landing(val seat: Rect, private val screen: Size, private val led: Boolean, private val speed: Float = 1f, private val late: Float = 0f) {
 
-    fun at(ms: Float): Perch {
+    fun at(since: Float): Perch {
+        // Until the window is that small there is nothing to be seen of it.
+        val ms = (since - late).coerceAtLeast(0f)
         val wideNow = along(WIDE, ms) * screen.width
         val highNow = along(HIGH, ms) * screen.height
         val leaves = if (led) LEAVES else 0f
@@ -95,11 +97,14 @@ internal class Landing(val seat: Rect, private val screen: Size, private val led
     }
 
     /** When it has come to rest. */
-    val done: Float get() = (if (led) LEAVES else 0f) + 620f / speed
+    val done: Float get() = late + (if (led) LEAVES else 0f) + 620f / speed
 
     companion object {
         /** From here on, in milliseconds after the phone has told Home of its coming, the icon is on its own. */
         const val LEAVES = 31f
+
+        /** Home may also just be there again, without having been asked for a place. Then the window is this much behind, as measured on the same phone. */
+        const val UNTOLD = 55f
 
         // One UI's window from that moment, measured on a Galaxy S24+: its width in parts of the screen's, its height and its middle in parts of the screen's height.
         private val TIMES = floatArrayOf(0f, 14f, 27f, 40f, 58f, 78f, 95f)
@@ -129,9 +134,9 @@ internal class Landing(val seat: Rect, private val screen: Size, private val led
 internal object Voyage {
     /**
      * An app that is landing. [id] is the icon on Home that stays hidden until then, or null if it goes into a folder. One that has no icon on the page in view
-     * has no [landing] either, and simply dissolves into Home. [shot] is Home as it was, where there is such a picture.
+     * has no [landing] either, and simply dissolves into Home. [shot] is Home as it was, where there is such a picture. [listed] is one whose icon stands in the App Library.
      */
-    class Home(val app: InstalledApp?, val id: String?, val landing: Landing?, val above: Boolean, val shot: HomePicture.Shot?) {
+    class Home(val app: InstalledApp?, val id: String?, val landing: Landing?, val above: Boolean, val shot: HomePicture.Shot?, val listed: Boolean = false) {
         val born = SystemClock.uptimeMillis()
         val done: Float get() = landing?.done ?: DISSOLVES
     }
@@ -186,14 +191,14 @@ internal object Voyage {
     private const val WARY = 420f
     private const val DISSOLVES = 520f
 
-    fun land(app: InstalledApp?, id: String?, landing: Landing?) {
+    fun land(app: InstalledApp?, id: String?, landing: Landing?, listed: Boolean = false) {
         out = null
         val stage = EdgeService.running?.takeIf { it.stageReady }
         val shot = HomePicture.shot?.takeIf { it.fits }
         // Without a picture of Home, or a window to show it in, there is nothing to dissolve into.
         if (landing == null && (stage == null || shot == null)) return
-        home = Home(app, id, landing, above = stage != null, shot = shot)
-        away = id
+        home = Home(app, id, landing, above = stage != null, shot = shot, listed = listed)
+        away = id ?: if (listed) LISTED else null
         stage?.stage(true)
     }
 
@@ -234,6 +239,9 @@ internal object Voyage {
     }
 
     const val LONGEST = PATIENT + CLEARS
+
+    /** Stands in [away] for an icon that is none of Home's grid, see [Spots]. */
+    const val LISTED = "listed"
 }
 
 /** Draws an app that is landing, on Home itself or above it. */
@@ -258,7 +266,7 @@ internal fun LandingArt(trip: Voyage.Home) {
     Canvas(Modifier.fillMaxSize()) {
         val now = landing.at(ms)
         // Into a folder it goes for good.
-        val stays = if (trip.id == null) ((landing.done * 0.55f - ms) / 110f).coerceIn(0f, 1f) else 1f
+        val stays = if (trip.id == null && !trip.listed) ((landing.done * 0.55f - ms) / 110f).coerceIn(0f, 1f) else 1f
         icon(trip.app, now.centre, now.wide, now.high, now.seen * stays, filter)
     }
 }

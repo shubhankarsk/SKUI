@@ -46,7 +46,7 @@ internal enum class PhonePage(val title: String, val sign: ImageVector, val tint
 
     Accessibility("Accessibility", Signs.Accessibility, Blue, Settings.ACTION_ACCESSIBILITY_SETTINGS, also = "vision hearing"),
     Display("Display & Brightness", Signs.WbSunny, Blue, Settings.ACTION_DISPLAY_SETTINGS, also = "screen timeout refresh rate text size"),
-    Focus("Focus", Signs.Bedtime, Color(0xFF5856D6), "android.settings.ZEN_MODE_SETTINGS", also = "do not disturb modes sleep"),
+    Quiet("Samsung’s Do Not Disturb", Signs.Bedtime, Color(0xFF5856D6), "android.settings.ZEN_MODE_SETTINGS", also = "modes alarms"),
     Privacy("Privacy & Security", Signs.PanTool, Blue, Settings.ACTION_PRIVACY_SETTINGS, Settings.ACTION_SECURITY_SETTINGS, also = "permissions camera microphone"),
     Location("Location", Signs.LocationOn, Blue, Settings.ACTION_LOCATION_SOURCE_SETTINGS, also = "gps"),
     Apps("Apps", Signs.Apps, Color(0xFF5E5CE6), Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS, Settings.ACTION_APPLICATION_SETTINGS, also = "uninstall force stop"),

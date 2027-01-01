@@ -13,6 +13,8 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.service.wallpaper.WallpaperService
 import android.view.SurfaceHolder
 import androidx.annotation.RequiresApi
@@ -46,11 +48,18 @@ class HomeWallpaper : WallpaperService() {
         private var there = false
         private var dark = false
 
+        private val later = Handler(Looper.getMainLooper())
+        private val redraw = Runnable { draw() }
+        /** What was drawn last. As long as it is the same there is nothing to do, and Android asks often, also in the middle of a movement. */
+        private var drawn: List<Any?>? = null
+
         private val screen = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 // What lies on Home is nobody's business before the phone is unlocked.
                 dark = intent.action == Intent.ACTION_SCREEN_OFF
-                draw()
+                later.removeCallbacks(redraw)
+                // Just after the phone was opened Home lies over this, and every moment is needed for its icons.
+                if (dark) draw() else later.postDelayed(redraw, 1200L)
             }
         }
 
@@ -71,11 +80,13 @@ class HomeWallpaper : WallpaperService() {
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
             super.onSurfaceChanged(holder, format, width, height)
             there = true
+            drawn = null
             draw()
         }
 
         override fun onSurfaceRedrawNeeded(holder: SurfaceHolder) {
             there = true
+            drawn = null
             draw()
         }
 
@@ -85,11 +96,13 @@ class HomeWallpaper : WallpaperService() {
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
             there = false
+            drawn = null
             super.onSurfaceDestroyed(holder)
         }
 
         override fun onDestroy() {
             scope.cancel()
+            later.removeCallbacks(redraw)
             runCatching { unregisterReceiver(screen) }
             super.onDestroy()
         }
@@ -107,14 +120,20 @@ class HomeWallpaper : WallpaperService() {
 
         private fun draw() {
             if (!there) return
+            val shows = listOf(photo(), LauncherState.prefs.wallpaperDim, shotToShow(), HomePicture.empty)
+            if (shows == drawn) return
             val holder = surfaceHolder
             val canvas = runCatching { holder.surface.lockHardwareCanvas() }.getOrNull() ?: return
             try {
                 lay(canvas)
+                drawn = shows
             } finally {
                 runCatching { holder.surface.unlockCanvasAndPost(canvas) }
             }
         }
+
+        private fun shotToShow() =
+            if (dark || getSystemService(KeyguardManager::class.java).isKeyguardLocked || !isDefaultHome()) null else HomePicture.shot?.takeIf { it.fits }
 
         private fun lay(canvas: Canvas) {
             val wide = canvas.width.toFloat()
@@ -125,8 +144,8 @@ class HomeWallpaper : WallpaperService() {
             val dim = LauncherState.prefs.wallpaperDim.coerceIn(0f, 0.9f)
             if (dim > 0f) canvas.drawColor((dim * 255f).toInt() shl 24)
             // An app may be left on its side, where Home does not stand.
-            if (dark || high < wide || getSystemService(KeyguardManager::class.java).isKeyguardLocked || !isDefaultHome()) return
-            val shot = HomePicture.shot?.takeIf { it.fits } ?: return
+            if (high < wide) return
+            val shot = shotToShow() ?: return
             val icons = shot.icons.asAndroidBitmap().takeUnless { it.isRecycled } ?: return
             // As small as Home is when it is let through, so that it only has to come forward.
             val back = 1f - Motion.SINK * RECEDED

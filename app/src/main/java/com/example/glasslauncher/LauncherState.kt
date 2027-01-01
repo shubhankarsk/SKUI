@@ -419,7 +419,7 @@ class LauncherPrefsStore(context: Context) {
         }
 
     /** What is kept as text of its own beside the settings. */
-    private val texts = setOf("layout_v1", "controls_v2", "panel_tiles")
+    private val texts = setOf("layout_v1", "controls_v2", "panel_tiles", "focuses")
 
     /** Everything that is worth keeping when the phone is reset or changed, as text. */
     fun toBackup(): String {
@@ -495,6 +495,11 @@ class LauncherPrefsStore(context: Context) {
     var controlsJson: String?
         get() = prefs.getString("controls_v2", null)
         set(value) = prefs.edit().putString("controls_v2", value).apply()
+
+    /** What each Focus is called, looks like and lets through. */
+    var focusJson: String?
+        get() = prefs.getString("focuses", null)
+        set(value) = prefs.edit().putString("focuses", value).apply()
 
     /** What the buttons of Samsung's panel are called, as last read there. */
     var tiles: List<String>
@@ -584,6 +589,8 @@ object LauncherState {
         recent = store.recent
         tiles = store.tiles
         store.wallpaperPath?.let { path -> thread { showWallpaper(path) } }
+        // Which lock screen is up may depend on the Focus.
+        Focuses.init(context)
         LockDesigns.init(context)
         Arrivals.init(context)
         Trace.init(context)
@@ -679,6 +686,7 @@ object LauncherState {
         update(store.load())
         controls = store.controlsJson?.let { controlsFromJson(it) } ?: defaultControls
         tiles = store.tiles
+        Focuses.reload()
         layoutLoads++
         return true
     }

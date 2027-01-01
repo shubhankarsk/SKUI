@@ -60,11 +60,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
@@ -72,7 +74,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
@@ -111,6 +115,8 @@ internal enum class SettingsPage(val title: String, val sign: ImageVector, val t
     Jarvis("Jarvis", Signs.Jarvis, Color(0xFF1D2A44), "assistant ai learn battery alarm"),
     HeySiri("Hey Siri", Signs.GraphicEq, Color(0xFF5E5CE6), "wake bixby listen"),
     Voice("Siri Voice", Signs.RecordVoiceOver, Color(0xFFFF2D55), "speech english"),
+    Focus("Focus", Signs.Bedtime, Color(0xFF5856D6), "do not disturb dnd modes sleep work personal schedule quiet"),
+    FocusOne("", Signs.Bedtime, Color(0xFF5856D6)),
     Motion("Motion & Touch", Signs.TouchApp, Color(0xFF34C759), "animation speed haptics"),
     Sounds("Sounds", Signs.VolumeUp, Color(0xFFFF2D55), "noise ringtone tones"),
     Access("Permissions", Signs.Security, Color(0xFF0A84FF), "allow accessibility"),
@@ -130,6 +136,7 @@ internal enum class SettingsPage(val title: String, val sign: ImageVector, val t
     val up: SettingsPage get() = when (this) {
         Hidden -> Home
         HeySiri, Voice -> Siri
+        FocusOne -> Focus
         Banks -> Security
         Glass, Icons, Wallpaper -> Appearance
         else -> Root
@@ -382,6 +389,9 @@ internal class Palette(dark: Boolean) {
     val link = if (dark) Color(0xFF0A84FF) else Color(0xFF007AFF)
     val danger = Color(0xFFFF453A)
 
+    /** A menu over the page. */
+    val menu = if (dark) Color(0xFF2C2C2E) else Color(0xFFFCFCFE)
+
     /** What glass over these pages is darkened or brightened with, so that words on it can be read. */
     val veil = if (dark) Color(0xFF2C2C2E).copy(alpha = 0.55f) else Color.White.copy(alpha = 0.62f)
 }
@@ -430,7 +440,7 @@ internal fun SettingsScreen(
     val dark = isSystemInDarkTheme()
     Pages(page, dark, onBack = { page = page.up }) { shown ->
         SettingsFrame(
-            colors, shown.title, large = shown == SettingsPage.Root, onBack = if (shown == SettingsPage.Root) null else ({ page = page.up }), foot = if (shown == SettingsPage.Root) 92.dp else 40.dp,
+            colors, if (shown == SettingsPage.FocusOne) FocusPages.title else shown.title, large = shown == SettingsPage.Root, onBack = if (shown == SettingsPage.Root) null else ({ page = page.up }), foot = if (shown == SettingsPage.Root) 92.dp else 40.dp,
             over = { live ->
                 if (shown == SettingsPage.Root) SettingsSearch(colors, live, seeking, { seeking = it }) { one ->
                     seeking = false
@@ -485,7 +495,7 @@ internal fun SettingsScreen(
                         SettingsPage.General, PhonePage.Accessibility, SettingsPage.Appearance, SettingsPage.Controls, PhonePage.Display, SettingsPage.Aod, SettingsPage.Island,
                         SettingsPage.Home, SettingsPage.Jarvis, SettingsPage.Siri, SettingsPage.StatusBar, SettingsPage.Wallpaper
                     )
-                    ways(SettingsPage.Notices, SettingsPage.Sounds, PhonePage.Focus, SettingsPage.Motion)
+                    ways(SettingsPage.Notices, SettingsPage.Sounds, SettingsPage.Focus, SettingsPage.Motion)
                     ways(SettingsPage.Security, PhonePage.Privacy, PhonePage.Location)
                     ways(PhonePage.Apps, SettingsPage.Access, SettingsPage.Backup)
                 }
@@ -1398,6 +1408,10 @@ internal fun SettingsScreen(
 
                 SettingsPage.Aod -> AodPage(colors)
 
+                SettingsPage.Focus -> FocusSettings(colors) { go(SettingsPage.FocusOne) }
+
+                SettingsPage.FocusOne -> OneFocus(colors) { page = page.up }
+
                 SettingsPage.Jarvis -> JarvisPage(colors)
 
                 SettingsPage.Backup -> {
@@ -1417,6 +1431,7 @@ internal fun SettingsScreen(
         }
     }
     BackHandler(enabled = seeking) { seeking = false }
+    ChoiceMenu(colors)
 }
 
 /** How tall a row is at least. */
@@ -1551,7 +1566,7 @@ internal fun SwitchRow(colors: Palette, label: String, checked: Boolean, onChang
 
 /** A name on the left and a field to write in on the right. */
 @Composable
-private fun FieldRow(colors: Palette, label: String, value: String, hint: String, onChange: (String) -> Unit) {
+internal fun FieldRow(colors: Palette, label: String, value: String, hint: String, onChange: (String) -> Unit) {
     var text by remember { mutableStateOf(value) }
     val keyboard = LocalFocusManager.current
     Row(
@@ -1653,8 +1668,11 @@ private fun FilmRows(colors: Palette) {
 @Composable
 internal fun StepRow(colors: Palette, label: String, choices: List<String>, chosen: Int, onChange: (Int) -> Unit) {
     val now = chosen.coerceIn(choices.indices)
+    val latest by rememberUpdatedState(onChange)
+    val spot = remember { arrayOf(Rect.Zero) }
     Row(
-        modifier = Modifier.fillMaxWidth().sought(label, colors).clickable { onChange((now + 1) % choices.size) }.heightIn(min = ROW).padding(horizontal = 16.dp, vertical = 10.dp),
+        modifier = Modifier.fillMaxWidth().sought(label, colors).onGloballyPositioned { spot[0] = it.boundsInRoot() }
+            .clickable { Choices.open = Choice(choices, now, spot[0]) { latest(it) } }.heightIn(min = ROW).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(label, color = colors.text, fontSize = 17.sp, modifier = Modifier.weight(1f))
