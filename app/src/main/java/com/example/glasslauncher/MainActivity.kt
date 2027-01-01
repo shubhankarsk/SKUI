@@ -287,6 +287,7 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         resumed = false
+        hideKeyboard()
         SiriHost.atHome = null
         Front.touches = null
         sight.paused(leaves = SystemClock.uptimeMillis() - sentAt < 2500L)
@@ -311,11 +312,13 @@ class MainActivity : ComponentActivity() {
             Downloads.watch(this@MainActivity)
             // The first moment after a restart, and the only place from which Android lets listening begin.
             HeySiri.sync(this@MainActivity)
+            Whereabouts.look(this@MainActivity)
         }
     }
 
     override fun onStart() {
         super.onStart()
+        SiriHost.beneath = siri
         Widgets.listen(true)
         if (Crossing.busy) standBehindSheet()
     }
@@ -323,6 +326,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         Widgets.listen(false)
+        if (SiriHost.beneath === siri) SiriHost.beneath = null
         siri.stop()
         wasStopped = true
         sight.gone()
@@ -371,11 +375,13 @@ class MainActivity : ComponentActivity() {
         if (!hasFocus) return
         applyStatusBar()
         EdgeService.running?.atHome()
+        dropStrayKeyboard()
         playUnlock()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (Takeover.pressesHome) return
         Homecoming.answer(intent)
         // Coming back from an app keeps the page; pressing Home on the Home Screen goes to page one.
         if (intent.hasCategory(Intent.CATEGORY_HOME) && !wasStopped) {

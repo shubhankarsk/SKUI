@@ -75,6 +75,17 @@ object SiriState {
         return new
     }
 
+    /** The same where SKUI's Siri answers in its place, and the island has nothing to show for Bixby. */
+    fun calls(): Boolean {
+        if (on || SystemClock.elapsedRealtime() - ended <= 1500L) return false
+        passed()
+        return true
+    }
+
+    fun passed() {
+        ended = SystemClock.elapsedRealtime()
+    }
+
     fun end() {
         main.removeCallbacksAndMessages(null)
         if (on) ended = SystemClock.elapsedRealtime()

@@ -38,7 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /** The places whose glass can be looked at here. */
-internal val glassPlaces = listOf("Page", "Home", "App Library", "Quick Panel")
+internal val glassPlaces = listOf("Page", "Home", "Widgets", "Library", "Panel")
 
 /** A piece of one of [glassPlaces] with its glass on it, so that whoever moves a slider sees at once what it does there. */
 @Composable
@@ -54,7 +54,8 @@ internal fun GlassPreview(place: Int = 0) {
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = state.prefs.wallpaperDim.coerceIn(0f, 0.9f))))
         when (place) {
             1 -> CompositionLocalProvider(LocalGlassPhoto provides photo) { HomeGlass() }
-            2 -> {
+            2 -> CompositionLocalProvider(LocalGlassPhoto provides photo) { WidgetGlass() }
+            3 -> {
                 val soft = remember(state.frosted) { state.frosted?.asImageBitmap() }
                 if (soft != null) Image(soft, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (soft == null) 0.45f else frostDim())))
@@ -111,7 +112,7 @@ private fun HomeGlass() {
             Spacer(Modifier.width(11.dp))
             Column {
                 Text("Liquid Glass", color = Color.White, fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                Text("Notifications, menus and widgets", color = Color.White, fontSize = 15.sp, lineHeight = 19.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("Notifications and menus", color = Color.White, fontSize = 15.sp, lineHeight = 19.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         Row(Modifier.glass(17.dp).padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -123,6 +124,14 @@ private fun HomeGlass() {
             Round(Signs.FlashlightOn)
             Round(Signs.PhotoCamera)
         }
+    }
+}
+
+/** Two of SKUI's own widgets, as they are on Home. */
+@Composable
+private fun WidgetGlass() {
+    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+        listOf(OwnWidget.Weather, OwnWidget.Battery).forEach { Box(Modifier.size(158.dp)) { OwnCard(it.entry(2 to 2), enabled = false) } }
     }
 }
 

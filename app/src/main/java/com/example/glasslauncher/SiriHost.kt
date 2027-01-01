@@ -229,8 +229,11 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
 
     // ---- Coming and going ----
 
-    /** With [byPull] a finger is still down, which [let] tells the end of. */
-    fun begin(typed: Boolean = false, byPull: Boolean = false) {
+    /** Whether keys, and Android's Back among them, come to the screen Siri is on. */
+    val focused: Boolean get() = activity.hasWindowFocus()
+
+    /** With [byPull] a finger is still down, which [let] tells the end of. Siri is seen at once, but listens only when [after] has returned. */
+    fun begin(typed: Boolean = false, byPull: Boolean = false, after: (suspend () -> Unit)? = null) {
         held = byPull
         leave?.cancel()
         work?.cancel()
@@ -247,14 +250,16 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
         typing = typed
         byHand = typed
         voice.prepare()
-        if (typed) phase = SiriPhase.Answer else listen()
+        if (typed) phase = SiriPhase.Answer else hear(after)
     }
 
     fun let() {
         held = false
     }
 
-    override fun listen() {
+    override fun listen() = hear(null)
+
+    private fun hear(after: (suspend () -> Unit)?) {
         held = false
         leave?.cancel()
         work?.cancel()
@@ -275,9 +280,10 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
                     )
                 )
             }
-            // Bixby, or whatever else called Siri up, may still have the microphone.
+            after?.invoke()
+            // Bixby, or whatever else called Siri up, may still have the microphone. A screen that is being recorded with sound has it all the time.
             val breath = HeySiri.takeBreath()
-            if (breath == null) withTimeoutOrNull(900L) { while (taken()) delay(40L) }
+            if (breath == null) withTimeoutOrNull(if (after == null) 900L else 300L) { while (taken()) delay(40L) }
             ear.start(names(), breath)
         }
     }
@@ -322,6 +328,8 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
 
     override fun end() {
         if (phase == SiriPhase.Off) return
+        // While the field still has it. Once the window has lost the focus, Android keeps in mind that the keyboard is wanted, and brings it back with Home.
+        if (typing) activity.hideKeyboard()
         leave?.cancel()
         work?.cancel()
         asking = null
@@ -1146,6 +1154,9 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
 
         /** The Home Screen's own Siri, while the Home Screen is in front. */
         var atHome: SiriHost? = null
+
+        /** The same as long as the Home Screen can be seen, perhaps under something that lets it through, as Bixby does. */
+        var beneath: SiriHost? = null
     }
 }
 

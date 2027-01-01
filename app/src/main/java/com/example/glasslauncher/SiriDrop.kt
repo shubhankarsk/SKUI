@@ -121,7 +121,9 @@ half4 main(float2 p) {
     float rim = mix(21.0, 16.0, spread);
     float edge = clamp(1.0 - depth / rim, 0.0, 1.0);
     float curve = 1.0 - sqrt(max(1.0 - edge * edge, 0.0));
-    float2 shift = normal * curve * rim * mix(2.7, 1.5, spread) * unit * smoothstep(0.2, 1.0, grown);
+    // In the low foot of a field or a card there is no room for that: the edge of a widget behind it came out twice, as a thin ring, and words upside down.
+    float low_ = smoothstep(0.0, 6.0, foot) * spread;
+    float2 shift = normal * curve * rim * mix(mix(2.7, 1.5, spread), 0.35, low_) * unit * smoothstep(0.2, 1.0, grown);
     float4 behind = float4(backdrop.eval(p - shift));
     if (curve > 0.02) {
         behind.r = float(backdrop.eval(p - shift * 0.985).r);
@@ -139,9 +141,9 @@ half4 main(float2 p) {
     drop *= mix(0.12, 1.0, smoothstep(0.0, mix(3.5, 24.0, rise * rise), depth));
     drop = mix(1.0, drop, smoothstep(0.7, 1.0, grown));
     float height = (middle.y + reach.y - p.y) / unit;
-    // The shorter foot of a field never gets quite clear.
+    // Smoked glass: clear enough to see that something is behind it, dark enough not to read it.
     float frank = smoothstep(29.0, 34.0, foot);
-    float card = foot < 0.5 ? 1.0 : mix(mix(0.42, 0.0, frank), 1.0, smoothstep(foot * 0.06, foot, height));
+    float card = foot < 0.5 ? 1.0 : mix(mix(0.5, 0.42, frank), 1.0, smoothstep(foot * 0.06, foot, height));
     float quiet = mix(1.0, mix(0.45, 1.0, frank), smoothstep(0.0, 6.0, foot) * spread);
     float ink = mix(drop, card, spread);
     float night = smoothstep(-52.0, -4.0, y);

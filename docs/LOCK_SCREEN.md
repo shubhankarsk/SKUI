@@ -87,3 +87,7 @@ The small network that looks for what a photo is of finds nothing in a skyline. 
 
 What is in front may cover some of the upper half of the clock, or keep to its lower half. The Home wallpaper on the Lock Screen has this effect now, too. It is worked out on the phone. Tried on five photos, one of them rebuilt from
 the owner's picture of the Empire State Building.
+
+## Depth with widgets (0.29)
+
+An iPhone ends the depth effect as soon as widgets stand under the clock, and until 0.28.1 SKUI did the same. Its owner wants both. What the photo shows now stands in front of the clock with widgets as well. The widgets themselves are drawn over it, so they can always be read.

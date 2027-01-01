@@ -344,7 +344,7 @@ internal object Arrivals {
 /** Keeps note of what of the phone's SKUI has used and when, for its owner to look at. It never leaves the phone. */
 internal object Trace {
     enum class Kind(val title: String) {
-        Microphone("Microphone"), Screen("Pictures of the Screen"), Panel("Samsung’s Buttons"), Contacts("Contacts"), Calendar("Calendar"), Internet("Internet")
+        Microphone("Microphone"), Screen("Pictures of the Screen"), Panel("Samsung’s Buttons"), Place("Location"), Contacts("Contacts"), Calendar("Calendar"), Internet("Internet")
     }
 
     class Use(val times: Int, val last: Long, val with: List<String>)

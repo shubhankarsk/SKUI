@@ -30,3 +30,7 @@ None of this has been measured on a phone. The counts are from the test bench, a
 - What was known was forgotten with each restart. It is now kept for the eighty apps used last.
 
 **"SKUI, Clear"** needs no colour at all. Samsung's QuickStar can hide every sign in Samsung's bar, and then SKUI's stand right on the app. SKUI only finds out whether they have to be black or white.
+
+## Storage (0.29)
+
+What SKUI keeps are photos for the lock screens and Home (made smaller to ten million points, a few megabytes each), a clip of a few seconds for the earbuds, and small things: settings, icons' colours, 4,800 numbers of the owner's voice and 35 KB for Jarvis. Photos that no lock screen shows any more are deleted at the next start. At 300 MB SKUI takes in no further photo or film until something has been removed (`Stored.kt`). Settings, Permissions says how much it is now. Screen recordings go to the phone's gallery and do not count.

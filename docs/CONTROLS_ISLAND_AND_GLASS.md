@@ -197,3 +197,12 @@ The upper half of the drop is jet black at the top and stays dark down to the ba
 - A car for rides and a scooter with a box for deliveries drive along the bar in the island (`Rides.kt`). Both are drawn for SKUI in shapes, so they are sharp at every size. An app for rides that says "bike" gets the scooter.
 - The volume over other apps grows out of the island. On a phone that lies on its side it comes down from the edge.
 - Banners begin 45 dp below the edge, or as high as Samsung's own if that turns out to begin higher.
+
+## Switches that hung, and a keyboard over Home (0.29)
+
+From the owner's recording of 1 January 2027: Bluetooth stood at "Turning Off…" for half a minute, the screen stood still for 4 to 6 seconds at a time, and the keyboard was open over Home.
+
+- **The second way never began.** While the first way was still tidying up, the next one was turned away as if somebody had tapped twice. Now each way says that it is over only when it is, also if its time has run out, and no way may take longer than 4.6 seconds (joining a network 6.5).
+- **Bluetooth has a shorter way.** Any app that may see nearby devices can ask Android to switch it. Android puts a question to the owner, and SKUI answers it, as its owner has just touched the button. Samsung's panel and the settings page are the second and third way.
+- **A second switch touched meanwhile** waits for its turn instead of being ignored.
+- **The keyboard.** Android remembers that a window has had its keyboard out and brings it back with the window. Search now puts it away while it still has the field, and a keyboard that nothing is written with is sent away whenever Home comes to the front (`Keyboard.kt`).

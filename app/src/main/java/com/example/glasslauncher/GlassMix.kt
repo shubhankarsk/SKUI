@@ -2,6 +2,7 @@ package com.example.glasslauncher
 
 import androidx.compose.ui.graphics.Color
 import kotlin.math.exp
+import kotlin.math.sqrt
 
 /**
  * What the sliders of Liquid Glass mean for each kind of glass. Everything in SKUI that is made of it asks here, the Dock as well as the cards of the App
@@ -43,6 +44,15 @@ internal object GlassMix {
 
     /** Glass over live icons is a little denser, so that words on it can be read. */
     fun live(): Color = base.copy(alpha = (prefs.glassTint * 1.5f + 0.1f).coerceAtMost(0.8f))
+
+    /**
+     * How much of its own colour a widget lays over its glass, where [usual] is what an iPhone's does. At the clear end hardly any is left and the widget is glass, and at the
+     * tinted end nothing is seen through it.
+     */
+    fun coat(usual: Float): Float = (usual * (0.16f + 0.9f * sqrt(density()))).coerceIn(0f, 1f)
+
+    /** How much is seen through a widget with a [coat] like this, from 0 to 1. */
+    fun seen(coat: Float): Float = ((0.95f - coat) / 0.8f).coerceIn(0f, 1f)
 
     /** The dark under white words in Search, in menus and in sheets, where [usual] is what it is at the first settings. */
     fun under(usual: Float): Float = (if (density() < 0.12f) usual * (0.3f + 0.7f * density() / 0.12f) else usual + (density() - 0.12f) * 0.42f).coerceIn(0f, 0.95f)

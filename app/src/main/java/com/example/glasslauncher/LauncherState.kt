@@ -83,6 +83,8 @@ data class LauncherPreferencesState(
     val siriWeb: Boolean = true,
     /** Where the weather is asked about when no place is named. */
     val siriCity: String = "",
+    /** The city for the weather is where the phone is. Off until its owner switches it on and Android has asked. */
+    val skyHere: Boolean = false,
     /** Who hears and answers what is said to Siri: 0 SKUI, 1 Bixby, out of sight. */
     val siriBrain: Int = 0,
     /** Opens in place of Bixby when Bixby is woken by voice or by its key. */
@@ -142,6 +144,11 @@ data class LauncherPreferencesState(
     val haptics: Boolean = true,
     /** The volume buttons go to SKUI Panels first in every app. Off until its owner wants that. */
     val volumeKeys: Boolean = false,
+    /** Jarvis, off until the owner switches him on; what he may speak about, one bit for each; whether up to three times a day instead of once; and how early he warns. */
+    val jarvis: Boolean = false,
+    val jarvisTopics: Int = 3,
+    val jarvisMost: Int = 0,
+    val jarvisEarly: Boolean = true,
     /** SKUI's own sounds as the phone locks, charges, or knows a finger. */
     val sounds: Boolean = true,
     /** Its owner says that Samsung's are off, on a phone that does not tell. */
@@ -229,6 +236,7 @@ class LauncherPrefsStore(context: Context) {
             searchMore = prefs.getBoolean("search_more", d.searchMore),
             siriWeb = prefs.getBoolean("siri_web", d.siriWeb),
             siriCity = prefs.getString("siri_city", null) ?: d.siriCity,
+            skyHere = prefs.getBoolean("sky_here", d.skyHere),
             siriBrain = prefs.getInt("siri_brain", d.siriBrain),
             siriTakesOver = prefs.getBoolean("siri_takes_over", d.siriTakesOver),
             siriEngine = prefs.getString("siri_engine", null) ?: d.siriEngine,
@@ -265,6 +273,10 @@ class LauncherPrefsStore(context: Context) {
             wallpaperBlur = prefs.getBoolean("wallpaper_blur", d.wallpaperBlur),
             haptics = prefs.getBoolean("haptics", d.haptics),
             volumeKeys = prefs.getBoolean("volume_keys", d.volumeKeys),
+            jarvis = prefs.getBoolean("jarvis", d.jarvis),
+            jarvisTopics = prefs.getInt("jarvis_topics", d.jarvisTopics),
+            jarvisMost = prefs.getInt("jarvis_most", d.jarvisMost),
+            jarvisEarly = prefs.getBoolean("jarvis_early", d.jarvisEarly),
             sounds = prefs.getBoolean("sounds", d.sounds),
             soundsAlone = prefs.getBoolean("sounds_alone", d.soundsAlone),
             islandTakesApps = prefs.getBoolean("island_takes_apps", d.islandTakesApps),
@@ -330,6 +342,7 @@ class LauncherPrefsStore(context: Context) {
             .putBoolean("search_more", state.searchMore)
             .putBoolean("siri_web", state.siriWeb)
             .putString("siri_city", state.siriCity)
+            .putBoolean("sky_here", state.skyHere)
             .putInt("siri_brain", state.siriBrain)
             .putBoolean("siri_takes_over", state.siriTakesOver)
             .putString("siri_engine", state.siriEngine)
@@ -366,6 +379,10 @@ class LauncherPrefsStore(context: Context) {
             .putBoolean("wallpaper_blur", state.wallpaperBlur)
             .putBoolean("haptics", state.haptics)
             .putBoolean("volume_keys", state.volumeKeys)
+            .putBoolean("jarvis", state.jarvis)
+            .putInt("jarvis_topics", state.jarvisTopics)
+            .putInt("jarvis_most", state.jarvisMost)
+            .putBoolean("jarvis_early", state.jarvisEarly)
             .putBoolean("sounds", state.sounds)
             .putBoolean("sounds_alone", state.soundsAlone)
             .putBoolean("island_takes_apps", state.islandTakesApps)
@@ -571,6 +588,7 @@ object LauncherState {
         Arrivals.init(context)
         Trace.init(context)
         BudsFilm.init(context)
+        Whereabouts.init(context)
     }
 
     fun update(next: LauncherPreferencesState) {

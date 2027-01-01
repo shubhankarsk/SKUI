@@ -357,7 +357,11 @@ class SkuiNotificationService : NotificationListenerService() {
     override fun onListenerConnected() {
         PhoneFeed.service = this
         PhoneFeed.connected = true
-        runCatching { here.addAll(activeNotifications.orEmpty().map { it.key }) }
+        runCatching {
+            val now = activeNotifications.orEmpty()
+            here.addAll(now.map { it.key })
+            now.firstOrNull { ofBuds(it.packageName) }?.let { hearBuds(it) }
+        }
         refresh()
         val manager = getSystemService(MediaSessionManager::class.java)
         val self = ComponentName(this, SkuiNotificationService::class.java)
@@ -373,7 +377,10 @@ class SkuiNotificationService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) = refresh()
 
     override fun onNotificationPosted(sbn: StatusBarNotification?, order: RankingMap?) {
-        if (sbn != null) runCatching { pop(sbn, order) }
+        if (sbn != null) runCatching {
+            if (ofBuds(sbn.packageName)) hearBuds(sbn)
+            pop(sbn, order)
+        }
         refresh()
     }
 
@@ -381,8 +388,18 @@ class SkuiNotificationService : NotificationListenerService() {
         if (sbn != null) {
             here.remove(sbn.key)
             Banners.gone(sbn.key)
+            if (ofBuds(sbn.packageName)) Earbuds.hear("")
         }
         refresh()
+    }
+
+    /** Samsung's own app for earbuds writes how full they are, for those that do not tell Android. */
+    private fun hearBuds(sbn: StatusBarNotification) {
+        val said = sbn.notification.extras
+        Earbuds.hear(
+            listOf(Notification.EXTRA_TITLE, Notification.EXTRA_TEXT, Notification.EXTRA_BIG_TEXT, Notification.EXTRA_SUB_TEXT).mapNotNull { said.getCharSequence(it) }.joinToString(" ") + " " +
+                said.getCharSequenceArray(Notification.EXTRA_TEXT_LINES).orEmpty().joinToString(" ")
+        )
     }
 
     /** What has been there before, since Android pops some up only the first time. */

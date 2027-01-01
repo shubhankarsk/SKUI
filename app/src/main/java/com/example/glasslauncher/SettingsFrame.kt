@@ -306,7 +306,8 @@ internal val everySetting: List<Setting> by lazy {
             SettingsPage.Notices, "Notification Access|permission", "SKUI Lock Screen|cover", "Compact Clock|small", "Customize Lock Screens|font color", "Show Previews When Locked|privacy hide",
             "Keep Samsung’s Panel Closed", "SKUI Banners|pop-up", "Display As|stack list"
         ) +
-        on(SettingsPage.Siri, "Try Siri|assistant", "Choose Digital Assistant|side button", "Speak Answers|voice quiet", "Answers from the Web|internet", "Weather City|place") +
+        on(SettingsPage.Siri, "Try Siri|assistant", "Choose Digital Assistant|side button", "Speak Answers|voice quiet", "Answers from the Web|internet", "Weather City|place", "Use My Location|weather gps where") +
+        on(SettingsPage.Jarvis, "Battery Won’t Last|warning charge", "No Alarm for Tomorrow|wake clock", "At Most|how often", "Battery Warnings|early careful") +
         on(SettingsPage.Voice, "Speed|slow fast talk", "Online Voices", "Download More Voices") +
         on(SettingsPage.HeySiri, "Open Bixby Settings|samsung wake", "Listen for “Hey Siri”|microphone wake") +
         on(SettingsPage.Motion, "Unlock Animation|motion", "Haptics|vibration", "Home Behind Apps|wallpaper flash") +

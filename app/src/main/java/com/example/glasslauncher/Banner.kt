@@ -45,13 +45,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.example.glasslauncher.jarvis.Reply
+import com.example.glasslauncher.jarvis.Word
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** A notification that has just come. [turn] tells two of the same apart. */
-internal class Banner(val notice: Notice, val turn: Int)
+/** A notification that has just come, or [jarvis] with something to say. [turn] tells two of the same apart. */
+internal class Banner(val notice: Notice, val turn: Int, val jarvis: Word? = null)
 
 /** The notification that is shown over whatever is on the screen, until it goes by itself, is sent away or is opened. */
 internal object Banners {
@@ -63,12 +65,25 @@ internal object Banners {
     val ready: Boolean get() = EdgeService.running != null && PanelHands.running != null && LauncherState.prefs.edgePanels
 
     fun show(notice: Notice) {
+        unanswered()
         // As with Android's, more of the same conversation changes the words and does not come in anew.
         now = Banner(notice, if (now?.notice?.key == notice.key) turns else ++turns)
     }
 
+    /** Jarvis goes without having been answered, pushed away or not. Whoever does that may only be busy. If he was answered before, that is what counts. */
+    private fun unanswered() = now?.jarvis?.let { Jarvis.replied(it, Reply.Silence) }
+
+    /** Jarvis says something. He waits for nobody: if a notification is there already, he says nothing. */
+    fun say(word: Word, text: String): Boolean {
+        if (now != null) return false
+        now = Banner(Notice("jarvis", "", "Jarvis", null, "Jarvis", text, System.currentTimeMillis(), null, null, emptyList(), true, false, false), ++turns, word)
+        return true
+    }
+
     fun gone(key: String? = null) {
-        if (key == null || now?.notice?.key == key) now = null
+        if (key != null && now?.notice?.key != key) return
+        unanswered()
+        now = null
     }
 }
 
@@ -101,6 +116,9 @@ internal object HomeFace {
 
 private const val STAYS = 5200L
 
+/** He asks something, and that takes longer to read and to answer. */
+private const val JARVIS_STAYS = 12_000L
+
 /**
  * The banner of iOS 27: it slides in from the left, waits a few seconds and goes up again. Pushed up or to the right it goes at once, and pulled down it opens
  * up for an answer. [least] is how high it has to be to cover Samsung's, and [covering] whether that one is still there. [screen] is the size of the whole screen.
@@ -112,6 +130,8 @@ internal fun BannerStage(
     val scope = rememberCoroutineScope()
     var shown by remember { mutableStateOf<Banner?>(null) }
     val large = remember { mutableStateOf(false) }
+    // Jarvis has had his answer.
+    var heard by remember { mutableStateOf(false) }
     var held by remember { mutableStateOf(false) }
     // In widths of the screen, and in pixels.
     val across = remember { Animatable(-1.1f) }
@@ -130,6 +150,7 @@ internal fun BannerStage(
             return@LaunchedEffect
         }
         large.value = false
+        heard = false
         // On a phone that lies on its side its window is no wider than the banner, so it comes from above there.
         val lying = screen.width > screen.height
         across.snapTo(if (lying) 0f else -1.1f)
@@ -139,12 +160,13 @@ internal fun BannerStage(
     }
     LaunchedEffect(banner) { if (banner != null && shown?.turn == banner.turn) shown = banner }
     LaunchedEffect(large.value) { onLarge(large.value) }
-    LaunchedEffect(shown?.turn, held, large.value) {
-        if (shown == null || held || large.value) return@LaunchedEffect
-        delay(STAYS)
+    LaunchedEffect(shown?.turn, held, large.value, heard) {
+        if (shown == null || held || large.value || heard) return@LaunchedEffect
+        val jarvis = shown?.jarvis
+        delay(if (jarvis != null) JARVIS_STAYS else STAYS)
         // Samsung's may stay longer than usual, and must not come to light.
         var more = 0
-        while (latestCovering() && more++ < 28) delay(150L)
+        while (jarvis == null && latestCovering() && more++ < 28) delay(150L)
         up()
         latestGone(false)
     }
@@ -171,7 +193,7 @@ internal fun BannerStage(
                         onTall(it.height)
                     }
                     .offset { IntOffset((across.value * screen.width + pulled.value.x).roundToInt(), pulled.value.y.roundToInt()) }
-                    .semantics { contentDescription = "Notification from ${one.notice.appName}" }
+                    .semantics { contentDescription = if (one.jarvis != null) "Jarvis" else "Notification from ${one.notice.appName}" }
                     .pointerInput(Unit) {
                         val speeds = FingerSpeed()
                         var gone = Offset.Zero
@@ -201,7 +223,7 @@ internal fun BannerStage(
                                         latestGone(true)
                                     }
                                     else -> {
-                                        if (far.y > 24.dp.toPx() && far.y > abs(far.x)) large.value = true
+                                        if (far.y > 24.dp.toPx() && far.y > abs(far.x) && shown?.jarvis == null) large.value = true
                                         back()
                                     }
                                 }
@@ -217,12 +239,25 @@ internal fun BannerStage(
                         }
                     }
             ) {
-                NoticeCard(
+                val solid = if (overHome && LauncherState.backdrop != null) null else Color(0xFF2C2C2F)
+                if (one.jarvis != null) JarvisCard(
+                    one.jarvis, one.notice.text, solid,
+                    onReply = {
+                        heard = true
+                        Jarvis.replied(one.jarvis, it)
+                    },
+                    onDone = {
+                        scope.launch {
+                            up()
+                            latestGone(false)
+                        }
+                    }
+                ) else NoticeCard(
                     one.notice, System.currentTimeMillis(), previews = true, count = 1, actions = true, onTap = { onOpen(one.notice) }, onAction = { act ->
                         act()
                         onGone(true)
                     }, opened = large, least = least,
-                    solid = if (overHome && LauncherState.backdrop != null) null else Color(0xFF2C2C2F)
+                    solid = solid
                 )
             }
         }

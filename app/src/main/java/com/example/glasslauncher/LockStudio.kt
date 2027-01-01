@@ -7,6 +7,7 @@ import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -143,8 +144,10 @@ class StudioActivity : ComponentActivity() {
         busy = true
         thread {
             val names = uris.mapNotNull { LockDesigns.takeIn(it) }
+            val full = names.size < uris.size && Stored.full(this)
             runOnUiThread {
                 busy = false
+                if (full) Toast.makeText(this, "SKUI keeps at most ${Stored.words(Stored.MOST)}. Delete a Lock Screen with photos first.", Toast.LENGTH_LONG).show()
                 if (names.isNotEmpty()) told(names)
             }
         }
@@ -229,7 +232,7 @@ internal fun LockPreview(
         CompositionLocalProvider(LocalGlassPhoto provides photo) {
             val under = !design.low && (design.widgets.isNotEmpty() || low != null)
             LockHead(
-                design, facts, null, { 1f }, if (cut && design.depth && (design.widgets.isEmpty() || design.low)) look?.cut else null,
+                design, facts, null, { 1f }, if (cut && design.depth) look?.cut else null,
                 Modifier.padding(start = pt(Ios.CARD_SIDE), end = pt(Ios.CARD_SIDE), top = maxOf(pt(Ios.CLOCK_TOP - 13f), rememberTopInset() + 10.dp)), under, part
             )
             if (design.low) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = pt(Ios.WIDGETS_LOW))) {

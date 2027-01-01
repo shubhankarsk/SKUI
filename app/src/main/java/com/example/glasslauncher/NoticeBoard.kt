@@ -221,7 +221,8 @@ internal fun NoticeBoard(
 
     val head: @Composable (Modifier) -> Unit = { modifier ->
         val under = design.widgets.isNotEmpty() && !low
-        val cut = if (under || plain || lying) null else LockDesigns.look?.cut
+        // The figure stands in front of the clock alone. Widgets under it stay on top of both, unlike on an iPhone, where they end the effect.
+        val cut = if (plain || lying) null else LockDesigns.look?.cut
         LockHead(
             design, facts, line, { if (two) shelf.clock(state) else 0f }, cut,
             modifier.padding(bottom = pt(if (under) 6f else 12f)).graphicsLayer { alpha = clock() }, under

@@ -71,3 +71,9 @@ events" are answers and stay.
 ## Folders (0.28)
 
 A folder grows out of its icon and goes back into it (`FolderStage.kt`). Pulled up or down it follows the finger, a flick closes it, and it can be turned round halfway. It holds nine apps a page.
+
+## Widgets and Liquid Glass (0.29)
+
+SKUI's widgets were glass in name only: a fixed colour covered 88 to 93% of it, so the slider in Settings changed nothing one could see. How much colour a widget lays over its glass now follows the slider (`GlassMix.coat`): about a sixth of it at Clear, just under half at the first setting, all of it at Tinted. As the colour goes a dark film comes, stronger over a bright photo, so that white words stay readable. Widgets of other apps still draw themselves and do not follow. Settings, Liquid Glass has a preview with two widgets.
+
+The Batteries widget shows earbuds as soon as they are connected. If SKUI may not ask them for their level yet, it says so and a touch asks for that right (Nearby devices). The level is looked for by the name of the sound output, then among connected devices with a similar name, and last in the notification of Samsung's own app.

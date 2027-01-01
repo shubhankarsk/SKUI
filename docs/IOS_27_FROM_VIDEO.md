@@ -73,3 +73,5 @@ From two more recordings, one of them sharp and from straight above.
 | Suggestions | Nearly clear with one row of apps, dark with more; temperature as plain words | The same |
 
 **Wallpaper.** Since iOS 27.3 it is about 6% larger behind an app and draws back over 0.9 s while Home returns. SKUI does the same.
+
+**Since 0.29** the suggestions begin jet black at their top, like the island and the field above them, and clear into glass towards their foot. This follows its owner's word on iOS 27, not a measurement. The thin ring under the field is gone: the lens of the glass drew the field's own dark edge a second time there.

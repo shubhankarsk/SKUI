@@ -231,7 +231,7 @@ object LockDesigns {
     }
 
     /** Takes a photo in, upright and no larger than needed, and says its name. Not for the main thread. */
-    fun takeIn(uri: Uri): String? = runCatching {
+    fun takeIn(uri: Uri): String? = if (Stored.full(app)) null else runCatching {
         // Enough to be made half as large again on this screen, but never more than ten million points.
         fun shrink(w: Int, h: Int): Double =
             minOf(max(1.5 * wide / w, 1.5 * wide * tall / h), kotlin.math.sqrt(1.0e7 / (w.toDouble() * h)), 1.0)

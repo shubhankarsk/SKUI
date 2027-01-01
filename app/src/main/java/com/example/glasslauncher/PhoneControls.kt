@@ -18,6 +18,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.AlarmClock
 import android.provider.MediaStore
 import android.provider.Settings
@@ -197,24 +198,46 @@ internal object PhoneControls {
 
     /** Presses Samsung's button for [id], or its switch in Android's Internet window or on its settings page, all of it unseen. */
     private fun pressed(context: Context, id: String, tiles: List<String>, by: PanelHands, leave: () -> Unit) {
+        val now = SystemClock.uptimeMillis()
+        // Should SKUI Quick Panel Buttons be switched off in the middle of it, nobody would say that it is over.
+        if (now - chainAt > 20_000L) chain = null
+        if (chain == id) return
+        if (chain != null) {
+            // Its turn comes once the one before it is done. The button shows already what is wanted.
+            if (queue.none { it.first == id }) {
+                real(context, id)?.let { wish(id, !it) }
+                queue.add(id to { pressed(context, id, tiles, by, leave) })
+            }
+            return
+        }
         if (by.busy) return
+        chain = id
+        chainAt = now
         val before = real(context, id)
         if (before != null) wish(id, !before)
         val ways = ArrayList<((Boolean) -> Unit) -> Unit>()
         ways += { done -> by.press(id, tiles, leave, done) }
         if (id == "wifi" || id == "data") ways += { done -> by.net(id == "wifi", null, leave, done) }
         mains[id]?.let { page -> ways += { done -> by.main(id, tiles, Intent(page), leave, done) } }
-        // Android's own window comes first for these two: it is the same on every phone, and no pages have to be leafed through.
-        val first = LauncherState.store.wayTo(id).takeIf { it >= 0 } ?: if (id == "wifi" || id == "data") 1 else 0
+        val asks = id == "bluetooth" && before != null && Earbuds.allowed(context)
+        if (asks) ways += { done -> by.bluetooth(!before!!, { real(context, id) != before }, leave, done) }
+        // The way that has worked is remembered. For Bluetooth it is asked for anew since there is a faster one.
+        val known = if (id == "bluetooth") "bluetooth_2" else id
+        // Android's own windows come first for these three: they are the same on every phone, and no pages have to be leafed through.
+        val first = LauncherState.store.wayTo(known).takeIf { it >= 0 } ?: if (id == "wifi" || id == "data") 1 else if (asks) ways.lastIndex else 0
         val order = ways.indices.sortedBy { if (it == first) -1 else it }
         fun next(at: Int) {
-            val way = order.getOrNull(at) ?: return missing(id)
+            val way = order.getOrNull(at) ?: run {
+                missing(id)
+                return over()
+            }
             ways[way] { worked ->
                 // One way has to be over before the next begins. A button may also have been there and done nothing, which only the phone can tell.
                 if (!worked) main.postDelayed({ next(at + 1) }, 60L) else happened(context, id, before, 0) { yes ->
                     if (yes) {
-                        LauncherState.store.setWayTo(id, way)
+                        LauncherState.store.setWayTo(known, way)
                         pending.remove(id)
+                        over()
                     } else {
                         next(at + 1)
                     }
@@ -223,6 +246,16 @@ internal object PhoneControls {
         }
         PanelHands.seen = ""
         next(0)
+    }
+
+    /** The control that is being switched, since when, and those that wait for it. */
+    private var chain: String? = null
+    private var chainAt = -100_000L
+    private val queue = ArrayDeque<Pair<String, () -> Unit>>()
+
+    private fun over() {
+        chain = null
+        queue.removeFirstOrNull()?.second?.invoke()
     }
 
     /** Waits up to three seconds for the phone to say that [id] is no longer as it was [before]. */

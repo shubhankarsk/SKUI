@@ -101,8 +101,9 @@ object SiriWeb {
 
     /** The weather in [city], or null when there is no such place or no connection. */
     fun sky(city: String): Sky? = runCatching {
-        val found = json("https://geocoding-api.open-meteo.com/v1/search?name=${safe(city)}&count=1&language=en&format=json")
-            ?.optJSONArray("results")?.optJSONObject(0) ?: return null
+        val here = Whereabouts.at(city)
+        val found = if (here != null) JSONObject().put("name", here.name).put("latitude", here.lat).put("longitude", here.lon)
+        else json("https://geocoding-api.open-meteo.com/v1/search?name=${safe(city)}&count=1&language=en&format=json")?.optJSONArray("results")?.optJSONObject(0) ?: return null
         val told = json(
             "https://api.open-meteo.com/v1/forecast?latitude=${found.getDouble("latitude")}&longitude=${found.getDouble("longitude")}" +
                 "&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day" +

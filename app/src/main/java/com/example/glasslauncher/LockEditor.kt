@@ -666,7 +666,6 @@ private fun MoreSheet(design: LockDesign, look: LockLook?, onChange: (LockDesign
                     when {
                         !design.depth -> "Off"
                         look == null -> "Looking at the photo…"
-                        design.widgets.isNotEmpty() && !design.low -> "Not together with widgets under the clock"
                         look.cut == null -> "Nothing in this photo reaches into the clock"
                         else -> "What the photo shows stands in front of the clock"
                     }, color = Color.White.copy(alpha = 0.6f), fontSize = ptText(13.5f), lineHeight = ptText(17f)

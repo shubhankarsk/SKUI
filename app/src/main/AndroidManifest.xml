@@ -268,6 +268,13 @@
             android:taskAffinity="com.example.glasslauncher.record"
             android:theme="@style/Clear" />
 
+        <!-- Where Jarvis thinks. Isolated means that Android gives this process no permission, no files and no internet. -->
+        <service
+            android:name=".JarvisProcess"
+            android:exported="false"
+            android:isolatedProcess="true"
+            android:process=":jarvis" />
+
         <!-- SKUI's own listening for "Hey Siri". Off until it is switched on in SKUI Settings. -->
         <service
             android:name=".ListenService"

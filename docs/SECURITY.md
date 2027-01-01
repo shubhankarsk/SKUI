@@ -91,3 +91,12 @@ With "Volume Buttons in Every App" SKUI Panels sees the volume buttons before th
 - If Android does not let SKUI change the volume over other apps, it gives the buttons back to Samsung and says so in Settings.
 
 No other permission was added in 0.28.1. For the status bar SKUI keeps the names of the eighty apps used last, each with one colour, on the phone only.
+
+## Jarvis (0.29)
+
+No permission was added. Jarvis is off at first. Switched on, he thinks in an isolated process that Android keeps without SKUI's permissions, files and internet, and everything he says passes a fence he has no part in. One breach stops him until the owner's fingerprint. What he is told, what he keeps and what counts as a breach stands in `JARVIS.md`.
+
+- SKUI notes for him when the phone is opened and laid down, the battery level at these moments and the time of the next alarm. It stays in SKUI's private folder and is left out of backups.
+- The one thing he can bring about is an alarm in the phone's clock app, after a touch on a button that says its time. SKUI had the right to set alarms before, for Siri.
+- **Use My Location** (off at first) lets the weather follow the phone. No permission was added: SKUI had asked for the location before, to name Wi-Fi networks. It asks for the approximate one only, takes what Android knows already, looks at most every 20 minutes and only while SKUI is on the screen, rounds it to a tenth of a degree (about ten kilometres) before it goes to Open-Meteo, and keeps just the last one. The name of the town comes from Android's own service. Each look is in the log of Security Check.
+- For "Hey Jarvis" SKUI Panels may press Android's Back once Bixby is in front, and on Home also the Home button. SKUI Quick Panel Buttons may say yes to Android's question whether Bluetooth is to be switched, right after its owner has touched that button and at no other time.

@@ -108,6 +108,7 @@ internal enum class SettingsPage(val title: String, val sign: ImageVector, val t
     StatusBar("Status Bar", Signs.SignalCellularAlt, Color(0xFF30B0C7), "clock battery"),
     Notices("Notifications", Signs.Notifications, Color(0xFFFF3B30), "lock screen banners"),
     Siri("Siri", Signs.Mic, Color(0xFFBF5AF2), "assistant ask"),
+    Jarvis("Jarvis", Signs.Jarvis, Color(0xFF1D2A44), "assistant ai learn battery alarm"),
     HeySiri("Hey Siri", Signs.GraphicEq, Color(0xFF5E5CE6), "wake bixby listen"),
     Voice("Siri Voice", Signs.RecordVoiceOver, Color(0xFFFF2D55), "speech english"),
     Motion("Motion & Touch", Signs.TouchApp, Color(0xFF34C759), "animation speed haptics"),
@@ -173,6 +174,16 @@ class SettingsActivity : ComponentActivity() {
 
     private val networksRequest = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { given ->
         if (given.values.none { it } && !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)) openAppInfo()
+    }
+
+    private val placeRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) { given ->
+        if (given) useLocation(true) else if (!shouldShowRequestPermissionRationale(Whereabouts.PERMISSION)) openAppInfo()
+    }
+
+    private fun useLocation(on: Boolean) {
+        if (on && !Whereabouts.allowed(this)) return placeRequest.launch(Whereabouts.PERMISSION)
+        LauncherState.update(LauncherState.prefs.copy(skyHere = on))
+        if (on) lifecycleScope.launch { Whereabouts.look(this@SettingsActivity, now = true) } else Whereabouts.forget(this)
     }
 
     private fun teach() {
@@ -309,6 +320,7 @@ class SettingsActivity : ComponentActivity() {
                 SettingsScreen(
                 onTeach = { teach() },
                 onNearby = { nearbyRequest.launch(Earbuds.PERMISSION) },
+                onPlace = { useLocation(it) },
                 onNetworks = { networksRequest.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) },
                 onPickWallpaper = { wallpaperPicker.launch("image/*") },
                 onSetDefault = { requestHomeRole() },
@@ -353,7 +365,7 @@ class SettingsActivity : ComponentActivity() {
 /** What Android currently allows SKUI to do. */
 private data class Access(
     val home: Boolean = false, val notices: Boolean = false, val overlay: Boolean = false, val edge: Boolean = false, val nearby: Boolean = false,
-    val networks: Boolean = false, val hands: Boolean = false, val change: Boolean = false, val quiet: Boolean = false, val trusted: Boolean = false, /** Android has been asked. */ val read: Boolean = false
+    val networks: Boolean = false, val hands: Boolean = false, val change: Boolean = false, val quiet: Boolean = false, val trusted: Boolean = false, val place: Boolean = false, /** Android has been asked. */ val read: Boolean = false
 )
 
 fun Context.isDefaultHome(): Boolean = packageManager.resolveActivity(
@@ -376,7 +388,7 @@ internal class Palette(dark: Boolean) {
 
 @Composable
 internal fun SettingsScreen(
-    onTeach: () -> Unit, onNearby: () -> Unit, onNetworks: () -> Unit, onPickWallpaper: () -> Unit, onSetDefault: () -> Unit, onBackup: () -> Unit, onRestore: () -> Unit, onReplay: () -> Unit
+    onTeach: () -> Unit, onNearby: () -> Unit, onNetworks: () -> Unit, onPickWallpaper: () -> Unit, onSetDefault: () -> Unit, onBackup: () -> Unit, onRestore: () -> Unit, onReplay: () -> Unit, onPlace: (Boolean) -> Unit = { }
 ) {
     val colors = Palette(isSystemInDarkTheme())
     val prefs = LauncherState.prefs
@@ -408,7 +420,7 @@ internal fun SettingsScreen(
             value = Access(
                 context.isDefaultHome(), PhoneFeed.connected, Settings.canDrawOverlays(context), EdgeService.running != null, Earbuds.allowed(context),
                 mayNameNetworks(context), PanelHands.running != null, Settings.System.canWrite(context),
-                context.getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted, PhoneControls.trusted(context), read = true
+                context.getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted, PhoneControls.trusted(context), Whereabouts.allowed(context), read = true
             )
             delay(700L)
         }
@@ -471,7 +483,7 @@ internal fun SettingsScreen(
                     ways(PhonePage.Airplane, PhonePage.Wifi, PhonePage.Bluetooth, PhonePage.Cellular, PhonePage.Hotspot, PhonePage.Battery)
                     ways(
                         SettingsPage.General, PhonePage.Accessibility, SettingsPage.Appearance, SettingsPage.Controls, PhonePage.Display, SettingsPage.Aod, SettingsPage.Island,
-                        SettingsPage.Home, SettingsPage.Siri, SettingsPage.StatusBar, SettingsPage.Wallpaper
+                        SettingsPage.Home, SettingsPage.Jarvis, SettingsPage.Siri, SettingsPage.StatusBar, SettingsPage.Wallpaper
                     )
                     ways(SettingsPage.Notices, SettingsPage.Sounds, PhonePage.Focus, SettingsPage.Motion)
                     ways(SettingsPage.Security, PhonePage.Privacy, PhonePage.Location)
@@ -1040,13 +1052,18 @@ internal fun SettingsScreen(
                         SwitchRow(colors, "Answers from the Web", prefs.siriWeb) { LauncherState.update(prefs.copy(siriWeb = it)) }
                         if (prefs.siriWeb) {
                             Line(colors)
-                            FieldRow(colors, "Weather City", prefs.siriCity, "Asked once") { LauncherState.update(prefs.copy(siriCity = it)) }
+                            SwitchRow(colors, "Use My Location", prefs.skyHere && access.place, onPlace)
+                            if (!(prefs.skyHere && access.place)) {
+                                Line(colors)
+                                FieldRow(colors, "Weather City", prefs.siriCity, "Asked once") { LauncherState.update(prefs.copy(siriCity = it)) }
+                            }
                         }
                     }
                     Footer(
                         colors,
                         "Weather comes from Open-Meteo, facts from Wikipedia and exchange rates from ExchangeRate-API. They receive only the place, " +
-                            "topic or currency you ask about, with no account and no location. SKUI uses the internet for nothing else."
+                            "topic or currency you ask about, with no account and no location. With Use My Location, Open-Meteo gets your area, about ten kilometres wide, instead of a city. " +
+                            "SKUI looks for it only while it is on the screen. It uses the internet for nothing else."
                     )
                     Group(colors) {
                         NavRow(colors, SettingsPage.HeySiri, if (prefs.siriBrain == 1 || prefs.siriTakesOver) "Bixby" else if (prefs.heySiri && voice) "SKUI" else "Off") { page = SettingsPage.HeySiri }
@@ -1122,7 +1139,7 @@ internal fun SettingsScreen(
 
                 SettingsPage.HeySiri -> {
                     val on = prefs.heySiri && voice
-                    GroupTitle(colors, "With Samsung’s Listening Chip")
+                    GroupTitle(colors, "“Hey Jarvis”, With Samsung’s Chip")
                     Group(colors) {
                         ActionRow("Open Bixby Settings", colors.link) { context.openBixbySettings() }
                     }
@@ -1130,7 +1147,7 @@ internal fun SettingsScreen(
                         colors,
                         "The way that needs almost no battery and no green dot. The chip in a Galaxy answers only to Bixby, so Bixby has to learn the phrase. In Bixby’s settings:\n" +
                             "1. Labs: turn on Create wake-up phrase, if it is there. Bixby’s language may have to be English (United States).\n" +
-                            "2. Voice registration: create Hey Siri and record it. If it is seldom heard, delete the recording and make a new one in a quiet room, at the distance you usually speak from.\n" +
+                            "2. Voice registration: create a phrase, say “Hey Jarvis” and record it. Samsung refuses every phrase with Siri, Google or Alexa in it. If it is seldom heard, delete the recording and make a new one in a quiet room, at the distance you usually speak from.\n" +
                             "3. Wake-up sensitivity: High.\n" +
                             "4. Wake up when media is playing: on. It is off on some phones, and then music makes Bixby deaf.\n" +
                             "SKUI cannot train the chip or change these itself. Nothing of SKUI comes in front of Bixby for five minutes after you tap the button."
@@ -1152,6 +1169,12 @@ internal fun SettingsScreen(
                     } else if (prefs.siriBrain == 0 && prefs.siriTakesOver && !access.edge) {
                         Group(colors) { ActionRow("Turn On SKUI Panels", colors.danger) { context.open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } }
                         Footer(colors, "Needed for this, because it tells SKUI when Bixby wakes up.")
+                    } else if (prefs.siriBrain == 0 && prefs.siriTakesOver) {
+                        Footer(
+                            colors,
+                            "Say “Hey Jarvis”, wait for the island to open, and then ask. Bixby is sent away at once and SKUI’s Siri listens. What you say before the island opens is lost, because " +
+                                "until then Bixby has the microphone." + if (access.hands) "" else " In other apps Bixby goes at once only with SKUI Quick Panel Buttons on, because only they can tell that its window is in front."
+                        )
                     } else {
                         Footer(
                             colors,
@@ -1171,7 +1194,7 @@ internal fun SettingsScreen(
                         }
                         Footer(colors, "Last time: ${Bixby.result} Samsung describes Bixby’s window nowhere, so SKUI may take the wrong words for the answer. The copy shows why. It is kept only until SKUI restarts and goes nowhere by itself.")
                     }
-                    GroupTitle(colors, "With SKUI’s Own Ear")
+                    GroupTitle(colors, "“Hey Siri”, With SKUI’s Own Ear")
                     Group(colors) {
                         SwitchRow(colors, "Listen for “Hey Siri”", on) {
                             if (it && !voice) onTeach() else {
@@ -1350,11 +1373,7 @@ internal fun SettingsScreen(
                     Group(colors) {
                         ChoiceRow(colors, if (access.trusted) "Given" else "Not Given", access.trusted) { }
                         Line(colors)
-                        ActionRow("Copy the Command", colors.link) {
-                            val board = context.getSystemService(ClipboardManager::class.java)
-                            board.setPrimaryClip(ClipData.newPlainText("SKUI", "pm grant ${context.packageName} android.permission.WRITE_SECURE_SETTINGS"))
-                            Toast.makeText(context, "Command copied", Toast.LENGTH_SHORT).show()
-                        }
+                        ActionRow("Copy the Command", colors.link) { context.copyGrant() }
                     }
                     Footer(
                         colors,
@@ -1363,6 +1382,8 @@ internal fun SettingsScreen(
                             "protected settings of the phone, so give it only if you trust SKUI. Uninstalling SKUI takes it back."
                     )
                     Group(colors) { ActionRow("App Info", colors.link) { context.openAppInfo() } }
+                    val kept by produceState<Long?>(null) { value = withContext(Dispatchers.IO) { Stored.now(context) } }
+                    kept?.let { Footer(colors, "SKUI keeps ${Stored.words(it)} of photos and settings on this phone, and never more than about ${Stored.words(Stored.MOST)}.") }
                 }
 
                 SettingsPage.Security -> {
@@ -1376,6 +1397,8 @@ internal fun SettingsScreen(
                 SettingsPage.General -> GeneralPages(colors)
 
                 SettingsPage.Aod -> AodPage(colors)
+
+                SettingsPage.Jarvis -> JarvisPage(colors)
 
                 SettingsPage.Backup -> {
                     Group(colors) {
@@ -1628,7 +1651,7 @@ private fun FilmRows(colors: Palette) {
 
 /** A setting with a few choices: a tap goes to the next one. */
 @Composable
-private fun StepRow(colors: Palette, label: String, choices: List<String>, chosen: Int, onChange: (Int) -> Unit) {
+internal fun StepRow(colors: Palette, label: String, choices: List<String>, chosen: Int, onChange: (Int) -> Unit) {
     val now = chosen.coerceIn(choices.indices)
     Row(
         modifier = Modifier.fillMaxWidth().sought(label, colors).clickable { onChange((now + 1) % choices.size) }.heightIn(min = ROW).padding(horizontal = 16.dp, vertical = 10.dp),

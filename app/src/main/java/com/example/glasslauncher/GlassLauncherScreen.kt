@@ -501,6 +501,9 @@ fun IosExactLauncherScreen(
     val reflow = remember { Reflow(scope) }
     val pullTravel = with(LocalDensity.current) { 300.dp.toPx() }
 
+    // The same for a panel of SKUI Panels, which is no part of this.
+    LaunchedEffect(HomeFace.covered) { if (HomeFace.covered) keyboardOwner.clearFocus() }
+
     /** [velocity] is in panel lengths per second, so a flick carries straight into the spring. */
     fun show(panel: Panel, open: Boolean, velocity: Float = 0f) {
         // A page that is swiped to makes no sign.
@@ -1661,17 +1664,25 @@ fun IosExactLauncherScreen(
             .align(Alignment.BottomCenter)
             .padding(start = 18.dp, end = 18.dp, bottom = dockGap + pt(Ios.HOME_BOTTOM))
         val isHome = remember(returnSignal) { context.isDefaultHome() }
-        var steppedBack by remember(returnSignal) { mutableStateOf(Banks.pausedFor(context)) }
-        val bank = steppedBack
+        // With the right to it, SKUI has just turned them on again itself, and only says something if that came to nothing.
+        var patient by remember(returnSignal) { mutableStateOf(PhoneControls.trusted(context)) }
+        LaunchedEffect(returnSignal) {
+            if (patient) delay(5000L)
+            patient = false
+        }
+        var putAway by remember(returnSignal) { mutableStateOf(false) }
+        // Looked at again as each of the two comes back, and then there is nothing more to say.
+        val bank = if (patient || putAway) null else remember(returnSignal, EdgeService.running, PanelHands.running) { Banks.pausedFor(context) }
         if (tipFits && layout != null && bank != null) {
             TipCard(
-                "SKUI Panels Is Off",
-                "It stepped back for $bank. Turn it on again when you are done, and with it the island and the panels in every app.",
+                "Turn SKUI On Again",
+                "It stepped back for $bank. Swipe up with two fingers from the bottom edge and turn these on, one by one:\n" +
+                    Banks.parts(context).joinToString("\n") { (name, on) -> "$name: " + if (on) "on" else "off" },
                 "Turn On",
                 onChoose = { context.openAccess() },
                 onDismiss = {
                     Banks.forget(context)
-                    steppedBack = null
+                    putAway = true
                 },
                 modifier = tipPlace
             )

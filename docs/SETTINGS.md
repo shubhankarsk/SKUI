@@ -1,4 +1,4 @@
-# SKUI Settings (0.28.1)
+# SKUI Settings (0.29)
 
 Laid out like Settings in iOS 27, after the owner's recordings of a real iPhone: a large title that shrinks as the page scrolls, groups with corners of 26, rows 52 high, a round glass button to go back, and Search in a glass pill at the bottom.
 
@@ -19,3 +19,11 @@ clock and its wallpaper. How that page is reached differs between versions of On
 - **Status Bar, In Other Apps: SKUI, Clear.** SKUI's clock and signs stand on the app itself. For that, Samsung's have to be hidden once: Open QuickStar on the same page, switch QuickStar on, switch off everything under Visibility of indicator icons, and hide the clock.
 - **Sounds, Volume Buttons in Every App.** Off at first. See `SECURITY.md` for what it lets SKUI Panels notice.
 - **Dynamic Island, Earbuds Picture.** Film, 3D Model or Your Photo, and Use a Video on the Card.
+
+## New in 0.29
+
+- **Jarvis.** Off at first. What he may speak about, how often, how early he warns, what he has learned, and Forget Everything. See `JARVIS.md`.
+- **Hey Siri.** The page told people to record "Hey Siri" in Bixby, which Samsung refuses. It now says "Hey Jarvis" for Bixby, and keeps "Hey Siri" for SKUI's own listening.
+- **Liquid Glass** has a preview of widgets.
+- **Bank Apps** says how SKUI can be allowed to switch its panels on again by itself, without a computer. Without that, Home asks after a bank app to swipe up with two fingers, which is Android's own gesture for accessibility services, and to turn them on one by one. The card says which of them are on and goes when all are.
+- **Siri, Use My Location.** Off at first. The weather is then that of the place where the phone is.

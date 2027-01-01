@@ -3,8 +3,6 @@ package com.example.glasslauncher
 import android.app.AlarmManager
 import android.app.KeyguardManager
 import android.content.Context
-import android.media.AudioDeviceInfo
-import android.media.AudioManager
 import android.text.format.DateFormat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -132,11 +130,7 @@ internal fun needOf(id: String, facts: LockFacts): Need? = when (kindOfWidget(id
 
 private fun Context.nextAlarm(): Long = runCatching { getSystemService(AlarmManager::class.java).nextAlarmClock?.triggerTime }.getOrNull() ?: 0L
 
-private fun Context.budsBattery(): Int = runCatching {
-    val name = getSystemService(AudioManager::class.java).getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-        .firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }?.productName?.toString() ?: return -1
-    Earbuds.battery(this, name)
-}.getOrDefault(-1)
+private fun Context.budsBattery(): Int = Earbuds.worn(this)?.level ?: -1
 
 private fun LockFacts.hour(at: LocalTime, short: Boolean = false): String =
     at.format(DateTimeFormatter.ofPattern(if (hours24) "H:mm" else if (short) "h:mm" else "h:mm a", Locale.ENGLISH))

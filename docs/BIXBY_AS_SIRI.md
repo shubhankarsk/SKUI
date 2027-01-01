@@ -4,7 +4,7 @@ Why: a Galaxy has a small chip that listens for a phrase at almost no cost. Andr
 
 ## How it works
 
-1. The owner sets "Hey Siri" as Bixby's own phrase, in Bixby's settings under Labs. The chip then listens for that, also with the screen off.
+1. The owner sets "Hey Jarvis" as Bixby's own phrase, in Bixby's settings under Labs. The chip then listens for that, also with the screen off. Until 0.28.1 SKUI said to use "Hey Siri" here. Samsung refuses that, as the owner's picture of 1 January 2027 shows ("That phrase can't be used to wake up Bixby") and as [Android Authority](https://www.androidauthority.com/bixby-custom-wake-word-3523642/) had written: no phrase with Google, Alexa or Siri.
 2. Bixby opens. SKUI's accessibility service hears of that window and lays Siri over it: a still picture of the app that was there, and Siri in the island.
 3. SKUI reads the words in Bixby's window about nine times a second, tells the question from the answer (`BixbyReader.kt`), and shows them as Siri's.
 4. When Bixby closes, so does Siri. Pulling Siri's card down shows Bixby itself.
@@ -18,3 +18,16 @@ SKUI opens Bixby the same way from the side button and the Home Screen when "The
 - Bixby speaks with its own voice.
 - If no words can be read for nine seconds, SKUI steps aside.
 - SKUI cannot make the chip hear better. Bixby's own settings can: sensitivity High, and wake-up while media is playing.
+
+## Then SKUI's Siri answers (0.29)
+
+The owner recorded it on 1 January 2027: Bixby hears its phrase, SKUI's Siri hears the question and answers it, but for 4.7 seconds only Bixby's bar was seen, and with it the message that it had been interrupted. Siri's window had been there from the first moment. Android held it back, because it opened under a window that stays above it, and 5 seconds is how long Android waits for such a thing.
+
+`Takeover.kt` does it the other way round:
+
+1. On Home Siri comes up at once in Home itself and needs no window.
+2. Bixby is sent away with Android's Back. SKUI presses it only while it is certain that Bixby hears it: on Home because Home has lost the focus, and in other apps because SKUI Quick Panel Buttons sees Bixby's window in front. Otherwise nobody presses anything, and it stays as it was.
+3. A picture of what was there before lies over Bixby's bar until it has gone.
+4. Only then does Siri open the microphone, so Bixby has nothing to complain of. What is said before that is lost.
+
+On the bench Siri is there in the first frame and listens 0.2 seconds after Bixby has closed. **How fast Bixby closes on Back, and whether it does, has not been tried on a phone.** If it stays after three presses, Siri listens all the same.

@@ -4,11 +4,14 @@ import android.app.AlarmManager
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.BatteryManager
 import android.os.Build
 import android.provider.AlarmClock
 import android.provider.CalendarContract
+import android.provider.Settings
 import android.text.format.DateFormat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
@@ -47,6 +50,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -68,6 +72,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -124,12 +129,12 @@ private val Blue = Color(0xFF64D2FF)
 
 private fun c(hex: Long) = Color(hex)
 
-/** An accent. With tinted icons it is the chosen colour, and with clear ones there is none, as on iOS. */
+/** An accent. With tinted icons it is the chosen colour, and with clear ones there is none, as on iOS. On clear glass over a bright photo it is paler, or red is lost on grey. */
 @Composable
 private fun hue(color: Color): Color = when (LauncherState.prefs.iconStyle) {
     ICON_STYLE_TINTED -> Color(LauncherState.prefs.iconTint)
     ICON_STYLE_CLEAR -> Color.White
-    else -> color
+    else -> lerp(color, Color.White, 0.75f * GlassMix.seen(GlassMix.coat(0.93f)) * glassLight())
 }
 
 /** The colours of a widget's glass, from its head to its foot. */
@@ -175,13 +180,17 @@ private fun BoxScope.Skin(tones: Tones, scene: (DrawScope.() -> Unit)? = null) {
         else -> Triple(tones.head, tones.foot, tones.body)
     }
     val own = prefs.iconStyle == ICON_STYLE_DEFAULT || prefs.iconStyle == ICON_STYLE_DARK
+    // The less colour there is, the more it takes the film that cards have, or white words would be lost over a bright photo.
+    val coat = GlassMix.coat(body)
+    val bare = GlassMix.seen(coat) * (0.08f + 0.56f * glassLight())
     Box(
         Modifier.matchParentSize().then(if (face == null) Modifier else Modifier.layout { measurable, room ->
             val now = face()
             val placed = measurable.measure(Constraints.fixed(now.width, now.height))
             layout(room.maxWidth, room.maxHeight) { placed.place(0, 0) }
         }).clip(shape).drawBehind {
-            drawRect(Brush.verticalGradient(listOf(head.copy(alpha = body), foot.copy(alpha = body))))
+            drawRect(Color.Black.copy(alpha = bare))
+            drawRect(Brush.verticalGradient(listOf(head.copy(alpha = coat), foot.copy(alpha = coat))))
             if (own && scene != null) scene()
             // A soft light from above and a little from the left, and the shade at the foot.
             drawRect(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.2f), Color.Transparent), Offset(size.width * 0.22f, -size.height * 0.12f), size.width * 0.75f))
@@ -631,12 +640,26 @@ internal fun whenWords(event: DayEvent, today: LocalDate, zone: ZoneId, whole: B
 private fun BoxScope.Batteries(wide: Boolean) {
     val context = LocalContext.current
     val battery = rememberBattery()
-    val earbuds by produceState<Pair<String, Int>?>(null) {
+    // Android says when something for the ears comes or goes.
+    var turns by remember { mutableIntStateOf(0) }
+    DisposableEffect(context) {
+        val audio = context.getSystemService(AudioManager::class.java)
+        val heard = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) { turns++ }
+            override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) { turns++ }
+        }
+        audio.registerAudioDeviceCallback(heard, null)
+        onDispose { audio.unregisterAudioDeviceCallback(heard) }
+    }
+    val earbuds by produceState<Earbuds.Worn?>(null, Need.looks, turns) {
         while (true) {
-            value = withContext(Dispatchers.IO) { context.wornBattery() }
-            delay(30_000L)
+            val now = withContext(Dispatchers.IO) { Earbuds.worn(context) }
+            value = now
+            // They tell their charge a moment after they have connected.
+            delay(if (now != null && now.level < 0 && !now.barred) 4000L else 60_000L)
         }
     }
+    val live = LocalLive.current
     val full by produceState(0L, battery) {
         while (battery.charging) {
             value = context.fullIn()
@@ -650,11 +673,11 @@ private fun BoxScope.Batteries(wide: Boolean) {
         Column(Modifier.fillMaxSize().padding(pt(15f))) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(pt(12f))) {
                 Ring(battery.level, battery.charging, Signs.Smartphone, pt(58f))
-                earbuds?.let { Ring(it.second, false, Signs.Headphones, pt(58f)) }
+                earbuds?.let { Box(Modifier.clip(CircleShape).clickable(enabled = live && it.barred) { Need.Devices.meet(context) }) { Ring(it.level, false, if (areBuds(it.name)) Signs.Earbuds else Signs.Headphones, pt(58f)) } }
             }
             Spacer(Modifier.weight(1f))
             Percent(battery.level, 36f)
-            Words(state, 12.5f, color = LocalInk.current.quiet)
+            Words(if (earbuds?.barred == true) "Tap to add earbuds" else state, 12.5f, color = LocalInk.current.quiet)
         }
         return
     }
@@ -662,16 +685,19 @@ private fun BoxScope.Batteries(wide: Boolean) {
         Ring(battery.level, battery.charging, Signs.Smartphone, pt(118f))
         Spacer(Modifier.width(pt(20f)))
         Column(Modifier.weight(1f)) {
-            Words(Build.MODEL.orEmpty(), 13.5f, weight = FontWeight.SemiBold, color = LocalInk.current.quiet)
+            Words(remember { context.phoneName() }, 13.5f, weight = FontWeight.SemiBold, color = LocalInk.current.quiet)
             Percent(battery.level, 46f)
             Words(state, 13.5f, weight = FontWeight.Medium, color = if (battery.charging) hue(Green) else if (battery.level <= 20) hue(Red) else LocalInk.current.quiet)
-            earbuds?.let { (name, level) ->
+            earbuds?.let { worn ->
                 Spacer(Modifier.height(pt(9f)))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(pt(9f))) {
-                    Ring(level, false, Signs.Headphones, pt(30f))
+                Row(
+                    Modifier.clickable(enabled = live && worn.barred) { Need.Devices.meet(context) }, verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(pt(9f))
+                ) {
+                    Ring(worn.level, false, if (areBuds(worn.name)) Signs.Earbuds else Signs.Headphones, pt(30f))
                     Column {
-                        Words(name, 12.5f, weight = FontWeight.SemiBold)
-                        Words("$level%", 11.5f, color = LocalInk.current.quiet)
+                        Words(worn.name, 12.5f, weight = FontWeight.SemiBold)
+                        Words(if (worn.barred) "Tap to allow" else if (worn.level < 0) "Doesn’t tell its level" else "${worn.level}%", 11.5f, color = LocalInk.current.quiet)
                     }
                 }
             }
@@ -696,21 +722,15 @@ internal fun spanWords(millis: Long): String {
     return if (minutes < 60) "$minutes min" else "${minutes / 60} h" + if (minutes % 60 == 0) "" else " ${minutes % 60} min"
 }
 
-/** Earbuds or a headset in use now, with their charge if they tell it. */
-private fun Context.wornBattery(): Pair<String, Int>? {
-    val out = getSystemService(AudioManager::class.java).getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-        .firstOrNull { it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || it.type == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET } ?: return null
-    val name = out.productName?.toString().orEmpty()
-    val level = Earbuds.battery(this, name)
-    return if (level < 0) null else name to level
-}
+/** What its owner calls this phone, rather than the number on its box. */
+private fun Context.phoneName(): String = runCatching { Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME) }.getOrNull()?.takeIf { it.isNotBlank() } ?: Build.MODEL.orEmpty()
 
 /** Apple's ring. While it charges, a bolt stands in a gap at its top. */
 @Composable
 private fun Ring(level: Int, charging: Boolean, icon: ImageVector, side: Dp) {
     val color = hue(if (charging || level > 20) Green else Red)
     val ink = LocalInk.current
-    Box(Modifier.size(side).semantics { contentDescription = "$level percent" }, contentAlignment = Alignment.Center) {
+    Box(Modifier.size(side).semantics { contentDescription = if (level < 0) "Level not known" else "$level percent" }, contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val line = size.minDimension * 0.1f
             val box = Size(size.width - line, size.height - line)

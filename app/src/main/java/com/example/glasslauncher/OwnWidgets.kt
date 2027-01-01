@@ -57,7 +57,7 @@ const val MOST_CLOCKS = 4
 enum class OwnWidget(val title: String, val words: String, val editable: Boolean) {
     Clock("Clock", "One to four cities, with hands or in figures.", true),
     Calendar("Calendar", "Today, and what is next in your calendar.", false),
-    Battery("Batteries", "This phone, and earbuds that tell how full they are.", false),
+    Battery("Batteries", "This phone, and the earbuds that are connected.", false),
     Music("Now Playing", "What is playing, with its buttons.", false),
     Weather("Weather", "The weather in a city of your choice, from Open-Meteo.", true),
     Apps("Suggestions", "The apps you are most likely to want next.", false),
@@ -145,6 +145,11 @@ internal object Skies {
     }
 
     fun last(city: String): Sky? = told[city]?.second
+
+    /** The same name, but another place. */
+    fun forget(city: String) {
+        told.remove(city)
+    }
 
     suspend fun ask(city: String): Sky? {
         val before = told[city]

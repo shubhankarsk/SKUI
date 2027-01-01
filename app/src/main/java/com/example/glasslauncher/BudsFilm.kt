@@ -178,6 +178,7 @@ internal object BudsFilm {
 
     /** Cuts [LONG] milliseconds out of [from], beginning at [start]. False if that kind of film cannot be read. */
     suspend fun take(context: Context, from: Uri, start: Long): Boolean = withContext(Dispatchers.IO) {
+        if (Stored.full(context)) return@withContext false
         val part = File(context.filesDir, "buds/part.mp4").apply { parentFile?.mkdirs() }
         val skip = runCatching { copy(context, from, start, part) }.getOrElse {
             part.delete()

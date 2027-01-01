@@ -237,12 +237,20 @@ internal fun AskLine(host: SiriFace, asking: Asking) {
     }
 }
 
-/** What darkens the glass under the suggestions. With only a row of apps it is nearly clear, below more than above, and the taller it gets the denser it is. */
+/**
+ * What darkens the glass under the suggestions. It is made like the field above it and the card of an answer: jet black at the top, whatever Liquid Glass is set to, and
+ * clearing into glass toward its foot. The taller it gets the less it clears, because there are words down there as well.
+ */
 private fun DrawScope.smoke() {
     val dense = ((size.height / size.width.coerceAtLeast(1f) - 0.32f) / 0.3f).coerceIn(0f, 1f)
-    val high = GlassMix.under(0.5f + 0.18f * dense)
-    val low = GlassMix.under(0.24f + 0.42f * dense)
-    drawRect(Brush.verticalGradient(listOf(Color.Black.copy(alpha = high), Color.Black.copy(alpha = low))))
+    val low = GlassMix.under(0.30f + 0.28f * dense)
+    // Eased at both ends, or the eye finds the line where it begins.
+    val steps = Array(9) { at ->
+        val t = at / 8f
+        val fall = ((t - 0.2f) / 0.8f).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
+        t to Color.Black.copy(alpha = 1f + (low - 1f) * fall)
+    }
+    drawRect(Brush.verticalGradient(*steps))
 }
 
 /** The stroke of light that stands before the words, white with a breath of orange above and blue below. */

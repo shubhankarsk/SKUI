@@ -4,7 +4,7 @@ State: 30 December 2026, version 0.21. The detector was measured on a computer. 
 
 ## In short
 
-1. **Apple's hardware route is closed to apps on Android.** Samsung's listening chip answers only to Samsung's own assistant. The one way to it is Bixby, which can learn a phrase of its owner's choosing.
+1. **Apple's hardware route is closed to apps on Android.** Samsung's listening chip answers only to Samsung's own assistant. The one way to it is Bixby, which can learn a phrase of its owner's choosing, but none with Siri in it. "Hey Jarvis" goes there instead.
 2. **SKUI therefore offers both.** Bixby hears the phrase at almost no cost and SKUI's Siri takes over. Or SKUI listens by itself, built the way Apple describes its own detector, but on the main processor.
 3. **SKUI's own detector found 98 of 100 phrases in a quiet room** and 84 of 100 with other voices or noise close by. It woke by mistake about once in two hours of uninterrupted talk.
 4. **The voices in the measurements are synthetic.** Its owner says that it wakes on his phone, but nobody has counted how often. A second phrase, trained the same way, was tested on recordings of real people and was found in 113 of 115.

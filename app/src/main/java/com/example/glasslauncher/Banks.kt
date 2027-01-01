@@ -1,5 +1,7 @@
 package com.example.glasslauncher
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.SharedPreferences
@@ -7,6 +9,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -94,6 +97,14 @@ internal object Banks {
         return name.takeUnless { back }
     }
 
+    /** What was on before, with the name Android has for it, and whether it is on again. */
+    fun parts(context: Context): List<Pair<String, Boolean>> = store(context).let { kept ->
+        buildList {
+            if (kept.getBoolean("edge", false)) add("SKUI Panels" to (EdgeService.running != null))
+            if (kept.getBoolean("hands", false)) add("SKUI Quick Panel Buttons" to (PanelHands.running != null))
+        }
+    }
+
     /**
      * Once back on Home, switches on again what SKUI itself switched off, if its owner has given it the right to change protected settings. That is given by hand,
      * outside of SKUI, and without it this does nothing.
@@ -118,6 +129,12 @@ internal object Banks {
 
     /** Android takes a moment to let go of a service. An app that waits longer than this would seem not to have been tapped. */
     private const val PATIENCE = 900L
+}
+
+/** The one line that gives SKUI the right to change protected settings, for an app that may run it. */
+internal fun Context.copyGrant() {
+    getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("SKUI", "pm grant $packageName android.permission.WRITE_SECURE_SETTINGS"))
+    Toast.makeText(this, "Command copied", Toast.LENGTH_SHORT).show()
 }
 
 @Composable
@@ -145,6 +162,20 @@ internal fun BankSettings(colors: Palette) {
             "Until you do, the island and the panels stay out of other apps, and stores open without asking for your fingerprint. Hide SKUI only takes its windows away, which is enough for some " +
             "of these apps. It works for apps you open from SKUI." + if (PhoneControls.trusted(context)) " You have given SKUI Protected Settings, so it turns them on again by itself once you are back on Home." else ""
     )
+    if (prefs.bankMode == Banks.OFF && !PhoneControls.trusted(context)) {
+        GroupTitle(colors, "Turn On Again by Itself")
+        Group(colors) { ActionRow("Copy the Command", colors.link) { context.copyGrant() } }
+        Footer(
+            colors,
+            "SKUI can do that, too, once you have given it a right that Android has no button for. It works without a computer, on Wi-Fi:\n" +
+                "1. Settings, About phone, Software information: tap Build number seven times.\n" +
+                "2. Settings, Developer options: turn on Wireless debugging.\n" +
+                "3. Install Shizuku, tap Pairing, and type in the code from Pair device with pairing code. Then tap Start.\n" +
+                "4. Install aShell, allow it in Shizuku, paste the command and run it.\n" +
+                "5. Turn Developer options off again, or some bank apps will not open.\n" +
+                "The right lets SKUI change protected settings of the phone. It stays until you uninstall SKUI."
+        )
+    }
     val apps = remember(LauncherState.everyApp, choosing) { LauncherState.everyApp.filter { it.user == null }.distinctBy { it.packageName }.sortedBy { it.label.lowercase() } }
     val shown = if (choosing) apps else apps.filter { Banks.isOne(it.packageName, it.label, prefs) || it.packageName in prefs.bankNot }
     GroupTitle(colors, "Bank Apps")

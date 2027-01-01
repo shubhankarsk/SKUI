@@ -2,6 +2,7 @@ package com.example.glasslauncher
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.bluetooth.BluetoothAdapter
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Path
@@ -326,6 +327,25 @@ class PanelHands : AccessibilityService() {
         return found
     }
 
+    // ---- Bixby, on its way out ----
+
+    /** Whether a window of Bixby's is [there], and whether it [hears] Android's Back. */
+    internal class Bixbys(val there: Boolean, val hears: Boolean)
+
+    internal suspend fun bixby(): Bixbys = withContext(Dispatchers.Default) {
+        val its = runCatching { windows.filter { ownerOf(it)?.startsWith(Bixby.FAMILY) == true } }.getOrDefault(emptyList())
+        Bixbys(its.isNotEmpty(), its.any { it.isActive || it.isFocused })
+    }
+
+    /** A picture of the app under Bixby, without Bixby. Android gives one since version 14. */
+    internal suspend fun underBixby(): Bitmap? {
+        if (busy || Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return null
+        val app = withContext(Dispatchers.Default) {
+            runCatching { windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && ownerOf(it)?.startsWith(Bixby.FAMILY) == false }?.id }.getOrNull()
+        } ?: return null
+        return shoot(app)
+    }
+
     // ---- The still picture in front ----
 
     private var curtain: View? = null
@@ -343,6 +363,11 @@ class PanelHands : AccessibilityService() {
             runCatching { windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.let { all -> all.firstOrNull { it.isActive } ?: all.maxByOrNull { it.layer } }?.id }.getOrNull()
         } ?: return null
         return shoot(app)
+    }
+
+    /** Whether the keyboard is out. Only that it is there is asked. */
+    internal suspend fun typing(): Boolean = withContext(Dispatchers.Default) {
+        runCatching { windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } }.getOrDefault(true)
     }
 
     /** The windows of apps that can be seen right now, only as numbers. Nothing is asked about what is in them. */
@@ -445,8 +470,11 @@ class PanelHands : AccessibilityService() {
         view.animate().alpha(0f).setDuration(110L).withEndAction { runCatching { getSystemService(WindowManager::class.java).removeView(view) } }.start()
     }
 
-    /** Does [what] behind the picture. Whatever happens, the picture never stays for longer than a few seconds. */
-    private fun unseen(leave: () -> Unit, what: suspend () -> Unit) {
+    /**
+     * Does [what] behind the picture, for at most [most] milliseconds, since the screen stands still for so long. [over] is told when everything is as it was before, also
+     * if the time has run out, so that another way can begin right after it.
+     */
+    private fun unseen(leave: () -> Unit, most: Long, over: () -> Unit, what: suspend () -> Unit) {
         // One thing at a time. The picture is in the way of any second tap anyway.
         if (job?.isActive == true) return
         Trace.note(Trace.Kind.Panel)
@@ -460,12 +488,13 @@ class PanelHands : AccessibilityService() {
                 delay(260L)
             }
             try {
-                withTimeoutOrNull(6500L) { what() }
+                withTimeoutOrNull(most) { what() }
             } finally {
                 // Also when time has run out in the middle of it.
                 withContext(NonCancellable) { withTimeoutOrNull(2000L) { tidyUp() } }
                 EdgeService.running?.standAside(false)
                 uncover()
+                over()
             }
         }
     }
@@ -567,7 +596,12 @@ class PanelHands : AccessibilityService() {
      * Presses the button for [id], called one of [names], in Samsung's panel, out of sight, and tells [done] whether it was there. [leave]
      * puts SKUI's own panel away on a phone where this cannot be hidden.
      */
-    fun press(id: String, names: List<String>, leave: () -> Unit, done: (Boolean) -> Unit) = unseen(leave) {
+    fun press(id: String, names: List<String>, leave: () -> Unit, done: (Boolean) -> Unit) {
+        var pressed = false
+        unseen(leave, 3900L, { done(pressed) }) { inPanel(id, names) { pressed = it } }
+    }
+
+    private suspend fun inPanel(id: String, names: List<String>, tell: (Boolean) -> Unit) {
         val all = (names + ownNames(id)).distinct()
         val met = LinkedHashSet<String>()
         performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
@@ -580,44 +614,76 @@ class PanelHands : AccessibilityService() {
             delay(330L)
             button = withContext(Dispatchers.Default) { tileIn(roots(), all) }
         }
-        var pressed = button?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+        val pressed = button?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+        tell(pressed)
         if (!pressed) seen += "Looked for $all in Samsung's panel, ${pages + 1} pages. Found: " + met.joinToString().ifEmpty { "nothing at all" }
         if (pressed) delay(220L)
         shut()
         delay(380L)
         // Some buttons do not switch anything but open Android's Internet window, and what was wanted is a switch in there.
         if (pressed && (id == "data" || id == "wifi") && internetOpen()) {
-            pressed = flip(id == "wifi", listOf("Wi-Fi", "WLAN") + ownNames("wifi"), 400L)
+            tell(flip(id == "wifi", listOf("Wi-Fi", "WLAN") + ownNames("wifi"), 400L))
             finishInternet()
         }
-        done(pressed)
+    }
+
+    /**
+     * Asks Android to switch Bluetooth [on] or off. Any app that may see nearby devices can ask that, Android puts the question to the owner, and here it is answered with
+     * yes, because that owner has just touched the button. It is a small window that is there at once, and no panel has to be leafed through.
+     */
+    fun bluetooth(on: Boolean, changed: () -> Boolean, leave: () -> Unit, done: (Boolean) -> Unit) {
+        var agreed = false
+        unseen(leave, 2600L, { done(agreed) }) {
+            fun pages() = runCatching { windows.count { ownerOf(it) == SETTINGS } }.getOrDefault(0)
+            val before = withContext(Dispatchers.Default) { pages() }
+            val ask = Intent(if (on) BluetoothAdapter.ACTION_REQUEST_ENABLE else "android.bluetooth.adapter.action.REQUEST_DISABLE")
+            val asked = runCatching { startActivity(ask.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)) }.isSuccess
+            var waited = 0L
+            while (asked && !agreed && waited < 1700L) {
+                delay(70L)
+                waited += 70L
+                // Some phones do it without asking.
+                agreed = changed() || withContext(Dispatchers.Default) { yesIn(roots(pages = true)) }?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+            }
+            if (!agreed) {
+                seen += "\nBluetooth, asked of Android: " + if (!asked) "no such question" else "nothing to say yes to"
+                // Whatever has come up instead does not stay.
+                if (withContext(Dispatchers.Default) { pages() } > before) performGlobalAction(GLOBAL_ACTION_BACK)
+            }
+            delay(200L)
+        }
     }
 
     /**
      * The same in Android's own Internet window, which every phone has: its switch for Wi-Fi or mobile data, or with [network]
      * that network. If it asks for a password, the window stays and is seen, since only its owner can type that.
      */
-    fun net(wifi: Boolean, network: String?, leave: () -> Unit, done: (Boolean) -> Unit) = unseen(leave) {
+    fun net(wifi: Boolean, network: String?, leave: () -> Unit, done: (Boolean) -> Unit) {
+        var did = false
+        unseen(leave, if (network == null) 4600L else 6500L, { done(did) }) { inNet(wifi, network, leave) { did = it } }
+    }
+
+    private suspend fun inNet(wifi: Boolean, network: String?, leave: () -> Unit, tell: (Boolean) -> Unit) {
         val names = listOf("Wi-Fi", "WLAN") + ownNames("wifi")
         val window = Intent(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Settings.Panel.ACTION_INTERNET_CONNECTIVITY else Settings.ACTION_WIFI_SETTINGS)
         val opened = runCatching { startActivity(window.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
         if (network == null) {
             val switched = opened && flip(wifi, names, 1800L)
+            tell(switched)
             if (!switched) seen += "\nIn the Internet window: " + if (!opened) "it did not open" else withContext(Dispatchers.Default) { switches(roots(pages = true)) }
             if (opened && !finishInternet()) performGlobalAction(GLOBAL_ACTION_BACK)
             delay(160L)
-            done(switched)
-            return@unseen
+            return
         }
         val target = if (!opened) null else await(3200L) { network(network) }
         val pressed = target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+        tell(pressed)
         delay(700L)
         // Joining may have opened a window of another app that asks for the password. Going back would shut that one.
         val ours = roots(pages = true).any { root -> words(root).contains("Internet") || network(network) != null }
         // Only the owner can type a password, so SKUI's panel makes room for that.
         if (opened && ours) performGlobalAction(GLOBAL_ACTION_BACK) else if (opened && pressed) leave()
         delay(320L)
-        done(pressed)
     }
 
     /** Presses the switch for Wi-Fi or mobile data in Android's Internet window, and says yes if Android asks whether that is really meant. */
@@ -646,13 +712,19 @@ class PanelHands : AccessibilityService() {
     }
 
     /** The last way: the main switch on the phone's own settings page that [page] opens, for a control called one of [names]. */
-    fun main(id: String, names: List<String>, page: Intent, leave: () -> Unit, done: (Boolean) -> Unit) = unseen(leave) {
+    fun main(id: String, names: List<String>, page: Intent, leave: () -> Unit, done: (Boolean) -> Unit) {
+        var pressed = false
+        unseen(leave, 4400L, { done(pressed) }) { onPage(id, names, page) { pressed = it } }
+    }
+
+    private suspend fun onPage(id: String, names: List<String>, page: Intent, tell: (Boolean) -> Unit) {
         val all = (names + ownNames(id)).distinct()
         page.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         fun pages() = roots(pages = true).filter { it.packageName?.toString() == SETTINGS }
         val opened = runCatching { startActivity(page) }.isSuccess
-        val target = if (!opened) null else await(2600L) { mainSwitchIn(pages(), all) }
+        val target = if (!opened) null else await(2400L) { mainSwitchIn(pages(), all) }
         val pressed = target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+        tell(pressed)
         if (!pressed) seen += "\nOn the settings page: " + if (!opened) "it did not open" else withContext(Dispatchers.Default) { switches(pages()) }
         delay(300L)
         // Settings may have had another page open under this one.
@@ -662,7 +734,6 @@ class PanelHands : AccessibilityService() {
             back++
             delay(260L)
         }
-        done(pressed)
     }
 
     /** What the switches in [roots] say about themselves. No other words, as those could be the names of networks. */
@@ -673,10 +744,14 @@ class PanelHands : AccessibilityService() {
     }
 
     /** Leafs through Samsung's panel once, out of sight, and tells the names of all its buttons. */
-    fun look(leave: () -> Unit, done: (List<String>) -> Unit) = unseen(leave) {
+    fun look(leave: () -> Unit, done: (List<String>) -> Unit) {
+        val found = LinkedHashSet<String>()
+        unseen(leave, 6500L, { done(found.toList()) }) { leaf(found) }
+    }
+
+    private suspend fun leaf(found: LinkedHashSet<String>) {
         performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
         delay(900L)
-        val found = LinkedHashSet<String>()
         var pages = 0
         while (pages < 7) {
             found += withContext(Dispatchers.Default) { namesIn(roots()) }
@@ -686,6 +761,5 @@ class PanelHands : AccessibilityService() {
         }
         shut()
         delay(380L)
-        done(found.toList())
     }
 }

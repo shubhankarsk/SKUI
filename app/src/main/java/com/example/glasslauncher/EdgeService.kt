@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.annotation.SuppressLint
 import android.app.KeyguardManager
+import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.ContextWrapper
@@ -86,6 +87,7 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import com.example.glasslauncher.jarvis.Manners
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -250,6 +252,8 @@ class EdgeService : AccessibilityService() {
     private var overHome by mutableStateOf(false)
     private var home by mutableStateOf<ImageBitmap?>(null)
 
+    private val takeover by lazy { Takeover(this, scope) }
+
     // SKUI's status bar over other apps.
     private val barOwner = OverlayOwner { }
     private var barColours by mutableStateOf<IntArray?>(null)
@@ -274,13 +278,20 @@ class EdgeService : AccessibilityService() {
 
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_POWER_DISCONNECTED) {
+                Jarvis.charger()
+                return
+            }
             if (intent.action == Intent.ACTION_POWER_CONNECTED) {
+                Jarvis.charger()
                 Chimes.play(context, Chime.Power)
                 // Samsung's pill fills up beside the camera for about four seconds.
                 coverBar(5200L)
                 return
             }
             if (intent.action == Intent.ACTION_SCREEN_OFF) {
+                Jarvis.dark()
+                attending?.cancel()
                 Chimes.play(context, Chime.Lock)
                 Banners.gone()
                 BudsCard.gone()
@@ -290,7 +301,9 @@ class EdgeService : AccessibilityService() {
                 LockScreen.show(this@EdgeService)
             } else if (intent.action == Intent.ACTION_SCREEN_ON) {
                 LockScreen.showAgain(this@EdgeService)
-            }
+                // Without a lock nothing else says that the phone was opened.
+                if (!getSystemService(KeyguardManager::class.java).isKeyguardLocked) attend()
+            } else if (intent.action == Intent.ACTION_USER_PRESENT) attend()
             refresh()
         }
     }
@@ -299,7 +312,7 @@ class EdgeService : AccessibilityService() {
     private val homePressed = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             // Samsung's panel says this too as it opens and shuts, also when SKUI has it do so out of sight.
-            if (PanelHands.running?.busy == true || SystemClock.uptimeMillis() - shutAt < 900L) return
+            if (PanelHands.running?.busy == true || SystemClock.uptimeMillis() - shutAt < 900L || Takeover.pressesHome) return
             Guard.left(Area.Installs)
             Guard.left(Area.System)
             // Whatever comes next, it is not that app any more.
@@ -341,11 +354,13 @@ class EdgeService : AccessibilityService() {
         }
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || event.packageName?.startsWith(Bixby.FAMILY) != true || !Bixby.atWork(event.className)) return
         if (LauncherState.prefs.siriBrain == 1 && PanelHands.running != null) return
-        val came = SiriState.heard(this)
-        if (!came || !LauncherState.prefs.siriTakesOver || SiriHost.atHome?.shown == true) return
-        // Bixby gives way when another window opens. Siri is there at once and listens as soon as Bixby lets go of the microphone.
-        SiriState.end()
-        openSiri(apart = true)
+        if (!LauncherState.prefs.siriTakesOver) {
+            SiriState.heard(this)
+            return
+        }
+        if (!SiriState.calls()) return
+        close()
+        takeover.begin()
     }
 
     private var gatedAt = 0L
@@ -500,7 +515,10 @@ class EdgeService : AccessibilityService() {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_USER_PRESENT)
             addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
         })
+        Jarvis.init(this)
+        scope.launch { snapshotFlow { LauncherState.prefs.jarvis }.collect { if (it && getSystemService(PowerManager::class.java).isInteractive) attend() else attending?.cancel() } }
         runCatching { registerReceiver(homePressed, IntentFilter("android.intent.action.CLOSE_SYSTEM_DIALOGS")) }
         Front.changed = {
             if (Front.any && !HomeFace.covered) close()
@@ -556,6 +574,7 @@ class EdgeService : AccessibilityService() {
         VolumeKeys.letGo()
         mouthOwner.end()
         barOwner.end()
+        takeover.end()
         bannerOwner.end()
         coverOwner.end()
         budsOwner?.end()
@@ -734,6 +753,48 @@ class EdgeService : AccessibilityService() {
         }
     }
 
+    // ---- Jarvis ----
+
+    private var attending: Job? = null
+
+    /** From now until the screen goes dark he is asked now and then whether he has something to say. First once Home or the app has settled after unlocking. */
+    private fun attend() {
+        attending?.cancel()
+        if (!Jarvis.awake) return
+        attending = scope.launch {
+            Jarvis.opened()
+            delay(6000L)
+            while (true) {
+                if (Jarvis.due) Jarvis.think(scene())?.let { word ->
+                    var shown = false
+                    try {
+                        // A moment has gone by. What was a good one may not be any more.
+                        shown = scene() !in Manners.QUIET && Banners.say(word, jarvisSays(word, wholeDay()))
+                    } finally {
+                        if (!shown) Jarvis.unsaid(word)
+                    }
+                }
+                delay(60_000L)
+            }
+        }
+    }
+
+    /** What the phone is being used for, as one of the eight kinds he knows. Wherever he could be in the way, or nobody can tell, it is one in which he keeps quiet. */
+    private suspend fun scene(): Int {
+        val calls = getSystemService(AudioManager::class.java).mode != AudioManager.MODE_NORMAL
+        val focus = getSystemService(NotificationManager::class.java).currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL
+        if (calls || focus || hushed || leaving || panel != null || SiriState.on || Banners.now != null || BudsCard.now != null || getSystemService(KeyguardManager::class.java).isKeyguardLocked) return 0
+        if (lying) return 2
+        if (Front.any) return if (Front.newest is MainActivity && HomeFace.plain) 7 else 0
+        val hands = PanelHands.running ?: return 0
+        if (hands.typing()) return 1
+        val app = hands.frontApp() ?: return 0
+        val known = LauncherState.everyApp.firstOrNull { it.packageName == app }
+        if (known != null && Banks.isOne(app, known.label)) return 0
+        val kind = runCatching { packageManager.getApplicationInfo(app, 0).category }.getOrDefault(-1)
+        return sceneOf(app, known?.label.orEmpty(), kind)
+    }
+
     // ---- Notifications as they come ----
 
     private var bannerView: View? = null
@@ -769,8 +830,9 @@ class EdgeService : AccessibilityService() {
                             PhoneFeed.open(this@EdgeService, notice)
                         },
                         onGone = { sent ->
+                            val his = Banners.now?.jarvis != null
                             Banners.gone()
-                            if (sent) followUp()
+                            if (sent && !his) followUp()
                         }
                     )
                 }
@@ -800,7 +862,8 @@ class EdgeService : AccessibilityService() {
         bannerWatch?.cancel()
         samsungTall = 0
         samsungThere = false
-        bannerWatch = scope.launch {
+        // Jarvis's words come from no app, so nothing of Samsung's comes with them.
+        if (Banners.now?.jarvis == null) bannerWatch = scope.launch {
             while (true) {
                 delay(110L)
                 val place = PanelHands.running?.popUp()
