@@ -163,7 +163,11 @@ internal fun NoticeBoard(
     /** The phone lies on its side: the clock stands on the left, and the list beside it. */
     lying: Boolean = false,
     /** The widgets stand at the foot of the screen, below all of this. */
-    low: Boolean = false
+    low: Boolean = false,
+    /** Nothing but their number is to be seen, somewhere else, until a finger brings them up. */
+    counted: Boolean = false,
+    /** The cover of what plays was tapped. */
+    onCover: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val audio = remember { context.getSystemService(AudioManager::class.java) }
@@ -182,7 +186,7 @@ internal fun NoticeBoard(
     // What has come since Notification Center was last open stands above its name, and everything else below, as on iOS.
     // On the lock screen new is what has come since the phone was last put down, and the rest waits out of sight for a finger that goes up.
     val seenUntil = remember(active) { PhoneFeed.seenUntil }
-    val since = if (locked) PhoneFeed.leftAt else seenUntil
+    val since = if (counted) Long.MAX_VALUE else if (locked) PhoneFeed.leftAt else seenUntil
     var opened by remember { mutableStateOf(false) }
     LaunchedEffect(active) {
         if (active) opened = true else if (opened && !locked) PhoneFeed.seenUntil = System.currentTimeMillis()
@@ -193,7 +197,7 @@ internal fun NoticeBoard(
         val (new, old) = seen.partition { it.time > since }
         if (!locked && (new.isEmpty() || old.isEmpty())) emptyList<List<Notice>>() to piles(seen) else piles(new) to piles(old)
     }
-    val media = PhoneFeed.media.takeIf { !locked || LauncherState.prefs.lockPlayer }
+    val media = PhoneFeed.playing.takeIf { !locked || LauncherState.prefs.lockPlayer }
     // Over another app there is only the dark film behind the words.
     val plain = LocalGlassPlain.current
     val design = LockDesigns.now.let { if (plain) it.copy(color = LockDesign.WHITE, strength = 1f, glass = it.glass.coerceAtLeast(0.5f)) else it }
@@ -247,7 +251,10 @@ internal fun NoticeBoard(
         if (!PhoneFeed.connected) item(key = "access") { AccessCard() }
         if (media != null) item(key = "music") {
             // Set apart from the notifications, as its own thing.
-            Box(Modifier.onShelf(shelf, gap).padding(bottom = gap)) { SongCard(media, audio, active) }
+            Box(Modifier.onShelf(shelf, gap).padding(bottom = gap)) {
+                // As since iOS 27 it can be put away, and what it plays goes on.
+                Swipeable(clearable = true, onOptions = null, onGone = { PhoneFeed.putAway() }) { SongCard(media, audio, active, onCover) }
+            }
         }
         piles(fresh, new = true, from = 1)
         if (older.isNotEmpty()) {
@@ -256,7 +263,7 @@ internal fun NoticeBoard(
                     Modifier.fillMaxWidth().overShelf(shelf) { shelf.sizes[nameOf(older.first(), false)]?.toFloat() ?: 0f }.padding(start = pt(10f), top = pt(4f), bottom = pt(2f)),
                     horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Notification Center", color = Color.White, fontSize = ptText(26f), lineHeight = ptText(31f), fontWeight = FontWeight.Medium, maxLines = 1)
+                    Text("Notification Center", color = Color.White, fontSize = ptText(26f), lineHeight = ptText(31f), fontWeight = FontWeight.Normal, maxLines = 1)
                     RoundButton("Clear all notifications") { PhoneFeed.clear(if (locked) older.flatten() else PhoneFeed.notices) }
                 }
             }
@@ -399,7 +406,7 @@ private fun RoundButton(label: String, onClick: () -> Unit) {
     val side = pt(Ios.NOTICE_BUTTON)
     Box(Modifier.size(side).glass(side / 2, frost = true, cast = 2.dp), contentAlignment = Alignment.Center) {
         Box(Modifier.fillMaxSize().cardFilm(glassLight()).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
-            Icon(Signs.Close, label, Modifier.size(side * 0.56f), Color.White)
+            Icon(Signs.Close, label, Modifier.size(side * 0.52f), Color.White)
         }
     }
 }
@@ -591,7 +598,7 @@ private fun ReplyField(way: ReplyWay, onSent: () -> Unit) {
  * One that Android will not let anyone clear only has Options.
  */
 @Composable
-private fun Swipeable(clearable: Boolean, onOptions: () -> Unit, onGone: () -> Unit, content: @Composable () -> Unit) {
+private fun Swipeable(clearable: Boolean, onOptions: (() -> Unit)?, onGone: () -> Unit, content: @Composable () -> Unit) {
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val shift = remember { Animatable(0f) }
@@ -600,7 +607,7 @@ private fun Swipeable(clearable: Boolean, onOptions: () -> Unit, onGone: () -> U
     val latestClearable by rememberUpdatedState(clearable)
     val gap = pt(Ios.CARD_GAP)
     val button = pt(74f)
-    val room = with(LocalDensity.current) { ((button + gap) * (if (clearable) 2 else 1)).toPx() }
+    val room = with(LocalDensity.current) { ((button + gap) * (if (clearable && onOptions != null) 2 else 1)).toPx() }
     val latestRoom by rememberUpdatedState(room)
 
     fun rest(open: Boolean, speed: Float = 0f) {
@@ -653,7 +660,7 @@ private fun Swipeable(clearable: Boolean, onOptions: () -> Unit, onGone: () -> U
             },
             horizontalArrangement = Arrangement.spacedBy(gap, Alignment.End)
         ) {
-            SwipeButton("Options", Modifier.width(button).fillMaxHeight(), uncovered) {
+            if (onOptions != null) SwipeButton("Options", Modifier.width(button).fillMaxHeight(), uncovered) {
                 rest(false)
                 onOptions()
             }
@@ -717,7 +724,7 @@ internal fun NoticeCard(
         Box(Modifier.matchParentSize().cardFilm(glassLight()))
         Column(Modifier.padding(start = pt(Ios.CARD_INSET), end = pt(15f), top = pt(13.5f), bottom = pt(13.5f))) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box {
+                Box(Modifier.rings(notice.live?.kind == LiveKind.Alarm)) {
                     val icon = notice.icon
                     if (icon != null) {
                         Image(icon, null, iconPlace, contentScale = ContentScale.Crop)

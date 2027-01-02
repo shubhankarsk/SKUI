@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -22,6 +23,7 @@ import androidx.compose.ui.unit.sp
 import com.example.glasslauncher.jarvis.Mind
 import com.example.glasslauncher.jarvis.Topic
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 @Composable
 private fun Fact(colors: Palette, label: String, value: String) = Row(
@@ -33,11 +35,18 @@ private fun Fact(colors: Palette, label: String, value: String) = Row(
 
 /** Jarvis's page: whether he is there, what he may speak about, what he has learned, and why he was stopped if he was. */
 @Composable
-internal fun JarvisPage(colors: Palette) {
+internal fun JarvisPage(colors: Palette, onTalk: () -> Unit = { }) {
     val context = LocalContext.current
     val prefs = LauncherState.prefs
     remember { Jarvis.init(context) }
     val why = Jarvis.stopped
+    var liked by remember { mutableStateOf(false) }
+    LaunchedEffect(liked) {
+        delay(1400L)
+        liked = false
+    }
+    JarvisStage(if (why != null) Mood.Care else if (!prefs.jarvis) Mood.Sleep else if (liked) Mood.Glad else Mood.Rest, 210, onPoke = { liked = true })
+    BrainRows(colors) { onTalk() }
     if (why != null) {
         Group(colors) {
             ActionRow("Let Jarvis Go On", colors.danger) {

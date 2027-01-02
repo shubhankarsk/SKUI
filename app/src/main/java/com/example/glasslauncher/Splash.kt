@@ -42,6 +42,7 @@ internal object Splash {
 
     /** The colour that the icon of [app] has along its edge, or null where it has none. Only for the main thread. */
     fun edge(app: InstalledApp): Color? {
+        app.rim?.let { return if (it == 0) null else Color(it) }
         val name = "${app.key}/${app.installedAt}/${System.identityHashCode(app.icon)}"
         if (edges.size > 200) edges.clear()
         return edges.getOrPut(name) { edgeOf(app.icon.asAndroidBitmap())?.let { Color(it) } }

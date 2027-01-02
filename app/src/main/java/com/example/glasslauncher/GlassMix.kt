@@ -1,7 +1,9 @@
 package com.example.glasslauncher
 
 import androidx.compose.ui.graphics.Color
+import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
@@ -15,11 +17,27 @@ internal object GlassMix {
 
     private val prefs get() = LauncherState.prefs
 
-    /** Where the slider has a dot under it: a little clear, in the middle, and nearly solid. */
+    /** Where the slider has a dot under it: a little clear, as it is at first, and nearly solid. */
     val marks = listOf(0.06f, 0.5f, 0.94f)
 
+    private val first = LauncherPreferencesState()
+
+    /** Where the one slider for everything stands. In its middle the glass is as it was at first, to the left of that it gets clearer and to the right more solid. */
+    fun slide(tint: Float = prefs.glassTint): Float =
+        if (tint <= first.glassTint) tint / first.glassTint * 0.5f else (0.5f + 0.5f * sqrt((tint - first.glassTint) / (FULL - first.glassTint))).coerceAtMost(1f)
+
+    /** The glass for a [slide] like that. Close to the middle it takes that. */
+    fun at(slide: Float): LauncherPreferencesState {
+        val to = if (abs(slide - 0.5f) < 0.025f) 0.5f else slide.coerceIn(0f, 1f)
+        val more = ((to - 0.5f) * 2f).coerceAtLeast(0f)
+        return prefs.copy(
+            glassTint = if (to <= 0.5f) first.glassTint * to * 2f else first.glassTint + (FULL - first.glassTint) * more * more,
+            glassBlur = if (to <= 0.5f) (1f + (first.glassBlur - 1) * to * 2f).roundToInt() else (first.glassBlur + (10 - first.glassBlur) * more).roundToInt()
+        )
+    }
+
     /** What Settings calls the glass one has chosen. */
-    fun name(): String = density().let { if (it < 0.06f) "More Clear" else if (it < 0.5f) "Clear" else if (it < 0.94f) "Tinted" else "More Tinted" }
+    fun name(): String = slide().let { if (it < 0.25f) "More Clear" else if (it < 0.47f) "Clear" else if (it < 0.53f) "Default" else if (it < 0.75f) "Tinted" else "More Tinted" }
 
     /** 0 is clear and 1 tinted. */
     fun density(tint: Float = prefs.glassTint): Float = (tint / FULL).coerceIn(0f, 1f)

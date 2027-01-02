@@ -102,8 +102,14 @@ internal fun JarvisCard(word: Word, text: String, solid: Color?, onReply: (Reply
         Box(Modifier.matchParentSize().cardFilm(glassLight()))
         Column(Modifier.padding(start = pt(Ios.CARD_INSET), end = pt(15f), top = pt(13.5f), bottom = pt(13.5f))) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                JarvisSign(pt(Ios.CARD_ICON), way.value)
-                Spacer(Modifier.width(pt(12f)))
+                // He comes up with the card, does what goes with his words, and then stands still, since a card may lie there for long.
+                var lively by remember(word.matter) { mutableStateOf(true) }
+                LaunchedEffect(word.matter) {
+                    delay(9000L)
+                    lively = false
+                }
+                JarvisBody(if (done) Mood.Glad else if (word.topic == Topic.Battery) Mood.Care else Mood.Rest, Modifier.size(pt(66f), pt(58f)), lively = lively)
+                Spacer(Modifier.width(pt(8f)))
                 Column(Modifier.weight(1f)) {
                     Text("Jarvis", color = Color.White, fontSize = ptText(15f), lineHeight = ptText(18f), fontWeight = FontWeight.SemiBold, maxLines = 1)
                     Text(words, color = Color.White.copy(alpha = 0.95f), fontSize = ptText(15f), lineHeight = ptText(18f), maxLines = 5, overflow = TextOverflow.Ellipsis)

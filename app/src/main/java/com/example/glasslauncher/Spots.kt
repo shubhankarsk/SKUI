@@ -30,7 +30,12 @@ internal object Spots {
     private val all = HashSet<Spot>()
 
     fun add(spot: Spot) = all.add(spot)
-    fun remove(spot: Spot) = all.remove(spot)
+
+    /** With it goes the place on the screen, which would hold on to everything around it. */
+    fun remove(spot: Spot) {
+        all.remove(spot)
+        spot.place = null
+    }
 
     /** The one that was touched last. An app may have several icons here. */
     var chosen: Spot? = null

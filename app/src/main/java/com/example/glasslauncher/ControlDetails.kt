@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
@@ -41,6 +42,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -205,7 +207,7 @@ private fun BigToggle(id: String, told: String, on: Boolean, tint: Color, size: 
     ) {
         // Those drawn for the panel are measured by the whole round.
         val own = PanelSigns.of(id, on)
-        Icon(own ?: kindOf(id)!!.icon, null, Modifier.size(pt(if (own != null) size else size * 0.47f)), Color.White)
+        ControlSign(id, on, id in PhoneControls.pending && id !in PhoneControls.sure, kindOf(id)!!.icon, null, Color.White, Modifier.size(pt(if (own != null) size else size * 0.47f)))
     }
 }
 
@@ -393,22 +395,29 @@ private val streams = listOf(
 @Composable
 internal fun VolumeDetail(controls: Controls) {
     Row(Modifier.fillMaxSize().padding(horizontal = pt(18f), vertical = pt(24f)), horizontalArrangement = Arrangement.SpaceBetween) {
+        val worn = rememberWorn(controls.audio, controls.visible)
         streams.forEach { (stream, label, icon) ->
             val most = remember { controls.audio.getStreamMaxVolume(stream).coerceAtLeast(1) }
-            var level by remember { mutableFloatStateOf(controls.audio.getStreamVolume(stream).toFloat() / most) }
-            LaunchedEffect(controls.volume) { if (stream == AudioManager.STREAM_MUSIC) level = controls.volume }
+            val own = remember { mutableStateOf(controls.audio.getStreamVolume(stream).toFloat() / most) }
+            val held = remember { mutableLongStateOf(0L) }
+            val media = stream == AudioManager.STREAM_MUSIC
+            if (!media) FollowVolume(controls.visible, own, held, most) { controls.audio.getStreamVolume(stream) }
+            val level = if (media) controls.volume else own.value
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(Modifier.width(pt(62f)).weight(1f).clip(cut(pt(31f))).background(Ios.moduleButton)) {
-                    val own = when (stream) {
-                        AudioManager.STREAM_MUSIC -> PanelSigns.sound(level)
+                    val sign = when (stream) {
+                        AudioManager.STREAM_MUSIC -> if (worn != null) null else PanelSigns.sound(level)
                         AudioManager.STREAM_ALARM -> null
                         else -> PanelSigns.bell
                     }
-                    Slider(pt(62f), own ?: icon, label, level, VOLUME_BLUE, {
-                        level = it
+                    Slider(pt(62f), sign ?: worn.takeIf { media } ?: icon, label, level, VOLUME_BLUE, {
                         // Below the lowest step a ringtone would turn into silent mode, which Android asks about first.
-                        if (stream == AudioManager.STREAM_MUSIC) controls.setVolume(it) else runCatching { controls.audio.setStreamVolume(stream, (it * most).roundToInt(), 0) }
-                    }, part = if (own == null) 0.5f else 1f)
+                        if (media) controls.setVolume(it) else {
+                            own.value = it
+                            held.longValue = SystemClock.uptimeMillis()
+                            runCatching { controls.audio.setStreamVolume(stream, (it * most).roundToInt(), 0) }
+                        }
+                    }, part = if (sign == null) 0.5f else 1f)
                 }
                 Spacer(Modifier.height(pt(8f)))
                 Text(label, color = Color.White, fontSize = ptText(12.5f), fontWeight = FontWeight.SemiBold, maxLines = 1)

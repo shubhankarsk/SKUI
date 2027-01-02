@@ -112,3 +112,12 @@ Siri, iOS and Dynamic Island are Apple's. SKUI is a personal project and has not
 ## The film on the card of the earbuds
 
 `app/src/main/res/raw/buds.mp4` and `app/src/main/res/drawable-nodpi/buds_still.webp` were made from a film that the owner of this repository had Google Gemini generate, and were changed for the card as described in `docs/EARBUDS_AND_SOUNDS.md`.
+
+## llama.cpp
+
+`app/src/main/cpp/llama`, cut down from https://github.com/ggml-org/llama.cpp at commit 02d8662d58ebc41bbe364f57f7ec19f0e550c790. Copyright (c) 2023-2026 The ggml authors. MIT licence, which lies beside the code. One file was changed (`src/llama-model.cpp`, which knows only the one kind of model SKUI uses).
+
+## Qwen3.5-0.8B
+
+Jarvis's language model, by the Qwen team at Alibaba Cloud, in the small form made by Unsloth (https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF). Apache License 2.0. It is not a part of SKUI or of its APK: the phone fetches it from there, if its owner wishes.
+

@@ -17,9 +17,11 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.AnimationVector2D
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animate
@@ -87,6 +89,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -358,6 +362,8 @@ fun IosExactLauncherScreen(
     var editing by remember { mutableStateOf(false) }
     var openFolderId by remember { mutableStateOf<String?>(null) }
     var menuId by remember { mutableStateOf<String?>(null) }
+    // An app in the open folder whose menu is shown.
+    var folderPick by remember { mutableStateOf<LibraryPick?>(null) }
     var widgetsTidied by remember { mutableStateOf(false) }
     // The widget sheet, for one app or, with an empty key, for all of them.
     var galleryKey by remember { mutableStateOf<String?>(null) }
@@ -366,6 +372,8 @@ fun IosExactLauncherScreen(
     // Pictures of the widgets, so that a carried widget looks like itself.
     val widgetLayers = remember { HashMap<String, GraphicsLayer>() }
     val lastTouch = remember { arrayOf(Offset.Zero) }
+    // How much of the pages is there while one arrangement gives way to another.
+    val swap = remember { Animatable(1f) }
     var layout by remember { mutableStateOf(LauncherState.store.layoutJson?.let { saved ->
         HomeLayout.load(saved, if (prefs.showClock) OwnWidget.Clock.entry(4 to 2, ClockSet(listOf(prefs.clockZoneA, prefs.clockZoneB)).text()) else null)
     }) }
@@ -402,8 +410,11 @@ fun IosExactLauncherScreen(
     fun widgetIds(of: HomeLayout?): Set<Int> =
         (of?.home.orEmpty() + of?.shelf.orEmpty().flatten() + of?.today.orEmpty()).filterIsInstance<Entry.Widget>().map { it.widgetId }.filter { it != 0 }.toSet()
 
+    // Which of the saved layouts is shown here. Another one may have taken its place since, and that must not be written over.
+    val loaded = remember { intArrayOf(LauncherState.layoutLoads) }
     fun save(next: HomeLayout) {
         layout = next
+        if (loaded[0] != LauncherState.layoutLoads) return
         LauncherState.store.layoutJson = next.toJson()
     }
 
@@ -415,13 +426,13 @@ fun IosExactLauncherScreen(
             redo = emptyList()
         }
         // While editing, a widget that was removed can still come back.
-        if (!editing) (widgetIds(layout) - widgetIds(next)).forEach { Widgets.delete(it) }
+        if (!editing) (widgetIds(layout) - widgetIds(next)).let { gone -> if (gone.isNotEmpty()) gone - HomeSets.widgetIds() else gone }.forEach { Widgets.delete(it) }
         save(next)
     }
     LaunchedEffect(editing) {
         if (editing || (undo.isEmpty() && redo.isEmpty())) return@LaunchedEffect
         val kept = widgetIds(layout)
-        (undo + redo).flatMap { widgetIds(it) }.toSet().filter { it !in kept }.forEach { Widgets.delete(it) }
+        (undo + redo).flatMap { widgetIds(it) }.toSet().filter { it !in kept && it !in HomeSets.widgetIds() }.forEach { Widgets.delete(it) }
         undo = emptyList()
         redo = emptyList()
     }
@@ -430,15 +441,17 @@ fun IosExactLauncherScreen(
 
     // Never reconcile against the empty list shown while apps are still loading.
     LaunchedEffect(onHomePages) {
-        if (installedApps.isNotEmpty()) {
+        // The first time, Home is arranged for its owner. That is then read from where it is kept, as any other change is.
+        if (installedApps.isNotEmpty() && !HomeSets.begin(installedApps)) {
             val current = layout ?: HomeLayout.initial(onHomePages, defaultDockPackages)
             val since = LauncherState.store.startedAt
             // Told to, new apps wait in the App Library.
-            val shy = if (LauncherState.prefs.newAppsHome) emptySet() else onHomePages.filter { it.user == null && it.installedAt > since }.map { it.key }.toSet()
+            val shy = if (HomeSets.closed) onHomePages.map { it.key }.toSet() else if (LauncherState.prefs.newAppsHome) emptySet() else onHomePages.filter { it.user == null && it.installedAt > since }.map { it.key }.toSet()
             commit(current.reconcile(onHomePages.map { it.key }, everyApp.map { it.key }, shy))
             if (!widgetsTidied) {
                 widgetsTidied = true
-                Widgets.keepOnly(widgetIds(layout))
+                Widgets.keepOnly(widgetIds(layout) + HomeSets.widgetIds())
+                withContext(Dispatchers.IO) { runCatching { PhotoPicks.tidy(context, listOfNotNull(layout?.toJson()) + HomeSet.entries.mapNotNull { HomeSets.layoutOf(it) }) } }
             }
         }
     }
@@ -446,17 +459,6 @@ fun IosExactLauncherScreen(
     LaunchedEffect(LauncherState.layoutResets) {
         if (LauncherState.layoutResets != resetsAtStart && installedApps.isNotEmpty()) {
             commit(HomeLayout.initial(onHomePages, defaultDockPackages))
-        }
-    }
-
-    val loadsAtStart = remember { LauncherState.layoutLoads }
-    LaunchedEffect(LauncherState.layoutLoads) {
-        if (LauncherState.layoutLoads == loadsAtStart || installedApps.isEmpty()) return@LaunchedEffect
-        // Another app's widget belongs to the phone it was put on, so a backup brings back only SKUI's own.
-        val alive = widgetIds(layout).filter { Widgets.info(it) != null }.toSet()
-        LauncherState.store.layoutJson?.let { HomeLayout.fromJson(it) }?.let { back ->
-            fun whole(list: List<Entry>) = list.map { if (it is Entry.Widget && it.widgetId != 0 && it.widgetId !in alive) Entry.Gap("gap:" + it.id) else it }
-            commit(back.copy(home = whole(back.home), shelf = back.shelf.map { whole(it) }).reconcile(onHomePages.map { it.key }, everyApp.map { it.key }))
         }
     }
 
@@ -569,24 +571,25 @@ fun IosExactLauncherScreen(
     val grow = remember { Animatable(0f) }
     var cover by remember { mutableStateOf<LaunchCover?>(null) }
     val latestCover by rememberUpdatedState(cover)
+    // What was opened last, once its card has been taken back although nobody has said yet whether it lies over all of Home.
+    var parted by remember { mutableStateOf<LaunchCover?>(null) }
+    val latestParted by rememberUpdatedState(parted)
     suspend fun Animatable<Float, AnimationVector1D>.rest() = animateTo(0f, if (this === haze) Motion.focus() else Motion.home())
     fun comeBack() {
         scope.launch { recede.rest() }
         scope.launch { haze.rest() }
         scope.launch { paper.animateTo(0f, Motion.drawsBack()) }
     }
+    /** From where Home stands by the time it is let through behind a window that is closing: on its way back already, as the picture that stood in for it had it. */
+    suspend fun standBack() {
+        recede.snapTo(if (Voyage.home != null) 0.68f else 1f)
+        haze.snapTo(if (Voyage.home != null) 0f else 1f)
+        paper.snapTo(Voyage.home?.let { (Motion.paper((SystemClock.uptimeMillis() - it.born).toFloat()) - 1f) / Motion.PAPER } ?: 1f)
+        comeBack()
+    }
     var libraryPick by remember { mutableStateOf<LibraryPick?>(null) }
     var removing by remember { mutableStateOf<InstalledApp?>(null) }
-    LaunchedEffect(returnSignal) {
-        if (returnSignal > 0) {
-            // By the time Home is let through behind a window that is closing, it is on its way back already.
-            recede.snapTo(if (Voyage.home != null) 0.68f else 1f)
-            haze.snapTo(if (Voyage.home != null) 0f else 1f)
-            // Where the picture that stood in for Home has it by now.
-            paper.snapTo(Voyage.home?.let { (Motion.paper((SystemClock.uptimeMillis() - it.born).toFloat()) - 1f) / Motion.PAPER } ?: 1f)
-            comeBack()
-        }
-    }
+    LaunchedEffect(returnSignal) { if (returnSignal > 0) standBack() }
     // Whatever becomes of the window that draws it, no icon stays away for longer than its flight.
     val landing = Voyage.home
     LaunchedEffect(landing) {
@@ -596,6 +599,7 @@ fun IosExactLauncherScreen(
     }
     LaunchedEffect(unlockCycle) {
         cover = null
+        parted = null
         grow.snapTo(0f)
         // The phone was locked over an app, so nobody has brought Home forward again.
         Voyage.settle()
@@ -637,7 +641,7 @@ fun IosExactLauncherScreen(
     val noted by remember { derivedStateOf { notices.progress.value > 0.985f } }
     // Whether the island lies on something nearly black, and needs a line around it to be seen.
     val dusk by produceState(false, wallpaper, prefs.wallpaperDim) {
-        value = wallpaper?.let { picture -> withContext(Dispatchers.Default) { runCatching { darkAbove(picture.asAndroidBitmap()) * (1f - prefs.wallpaperDim) < NEARLY_BLACK }.getOrDefault(false) } } ?: false
+        value = wallpaper?.let { picture -> withContext(Dispatchers.Default) { runCatching { darkAbove(LauncherState.smallWallpaper ?: picture.asAndroidBitmap()) * (1f - prefs.wallpaperDim) < NEARLY_BLACK }.getOrDefault(false) } } ?: false
     }
     LaunchedEffect(noted) { HomeFace.noted = noted }
 
@@ -667,23 +671,37 @@ fun IosExactLauncherScreen(
         return Rect(middle - wide, top, middle + wide, top + 36f * density)
     }
 
-    /** Brings the icon back from the app that has just closed, or from one that never opened. */
-    fun retreat() {
+    /**
+     * Brings the icon back from an app that has just been left, or from one that never opened. Android takes its time, up to several seconds, before it says that
+     * Home is covered. Until 0.29.2 whatever was left sooner than that counted as never opened, and its icon had no way home. So [left] says that something was in front.
+     */
+    fun retreat(left: Boolean) {
         val out = cover ?: return
-        if (!out.returning) {
+        if (!out.returning && !left) {
             // The app never covered Home, so the card simply shrinks back the way it came.
             IslandGate.inFront = null
             Voyage.settle()
             comeBack()
             scope.launch {
                 grow.animateTo(0f, Motion.focus())
-                cover = null
+                if (cover === out) {
+                    cover = null
+                    parted = out
+                }
             }
             return
+        }
+        // Only a Home that was stopped is sent on its way back by its own window.
+        fun comesBack() {
+            if (out.returning) comeBack() else scope.launch { standBack() }
         }
         if (Voyage.home != null) {
             // Its icon is on the way already, from where the window was let go.
             cover = null
+            if (!out.returning) {
+                comesBack()
+                scope.launch { grow.snapTo(0f) }
+            }
             return
         }
         // What it goes on doing takes it into the island, as on an iPhone. The phone shrinks the window itself, and a second
@@ -693,7 +711,7 @@ fun IosExactLauncherScreen(
             IslandGate.take(inside)
             cover = null
             scope.launch { grow.snapTo(0f) }
-            comeBack()
+            comesBack()
             return
         }
         // One UI does not always ask where to, and then says nothing of its window either. After a swipe there is one all the same, and it goes the same way. After the
@@ -707,7 +725,7 @@ fun IosExactLauncherScreen(
             Landing(target, Size(rootSize.width.toFloat(), rootSize.height.toFloat()), led = swiped, LauncherState.prefs.animationSpeed, late = if (swiped) Landing.UNTOLD else 0f),
             listed = out.homeId == null && Spots.chosen?.key == out.app.key
         )
-        comeBack()
+        comesBack()
         scope.launch { grow.snapTo(0f) }
     }
 
@@ -761,6 +779,26 @@ fun IosExactLauncherScreen(
 
     // The phone stops drawing Home once an app covers it, so the way back is made ready then.
     val owner = LocalLifecycleOwner.current
+
+    val loadsAtStart = remember { LauncherState.layoutLoads }
+    LaunchedEffect(LauncherState.layoutLoads) {
+        if (LauncherState.layoutLoads == loadsAtStart || installedApps.isEmpty()) return@LaunchedEffect
+        // Another app's widget belongs to the phone it was put on, so a backup brings back only SKUI's own.
+        val alive = (widgetIds(layout) + HomeSets.widgetIds()).filter { Widgets.info(it) != null }.toSet()
+        // Another arrangement comes up softly where the one before was.
+        val moves = owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        if (moves) swap.animateTo(0f, tween(150)) else swap.snapTo(0f)
+        loaded[0] = LauncherState.layoutLoads
+        undo = emptyList()
+        redo = emptyList()
+        scope.launch { swap.animateTo(1f, tween(if (moves) 260 else 1)) }
+        LauncherState.store.layoutJson?.let { HomeLayout.fromJson(it) }?.let { back ->
+            fun whole(list: List<Entry>) = list.map { if (it is Entry.Widget && it.widgetId != 0 && it.widgetId !in alive) Entry.Gap("gap:" + it.id) else it }
+            commit(back.copy(home = whole(back.home), shelf = back.shelf.map { whole(it) }).reconcile(onHomePages.map { it.key }, everyApp.map { it.key }, if (HomeSets.now.isEmpty()) emptySet() else onHomePages.map { it.key }.toSet()))
+            if (pagerState.currentPage > 0 && pagerState.currentPage < latestLibraryPage) pagerState.scrollToPage(0)
+        }
+    }
+
     val latestRetreat by rememberUpdatedState(::retreat)
     DisposableEffect(owner) {
         val watcher = LifecycleEventObserver { _, event ->
@@ -776,10 +814,12 @@ fun IosExactLauncherScreen(
                     }
                 }
             }
-            if (event == Lifecycle.Event.ON_STOP && out != null) {
-                cover = LaunchCover(out.app, out.from, out.homeId, returning = true, island = out.island)
+            if (event == Lifecycle.Event.ON_STOP) {
+                (out ?: latestParted)?.let { cover = LaunchCover(it.app, it.from, it.homeId, returning = true, island = it.island) }
+                parted = null
             } else if (event == Lifecycle.Event.ON_RESUME) {
-                if (out != null) latestRetreat()
+                if (out != null) latestRetreat(true) else if (latestParted != null && Voyage.home != null) scope.launch { standBack() }
+                parted = null
                 // Whatever has happened meanwhile, a Home that is in front does not stay out of focus. Usually the way back has
                 // begun by the second frame, and then there is nothing left to do.
                 scope.launch {
@@ -815,11 +855,15 @@ fun IosExactLauncherScreen(
         openFolderId = null
         menuId = null
         libraryPick = null
+        folderPick = null
         val inLibrary = elsewhere()
         val art = if (go != null && app.user == null) PhoneFeed.media?.takeIf { it.packageName == app.packageName }?.art else null
-        cover = LaunchCover(app, from, if (go == null && (seat != null || !inLibrary)) app.key else null, returning = false, island = go != null, art = art)
+        val card = LaunchCover(app, from, if (go == null && (seat != null || !inLibrary)) app.key else null, returning = false, island = go != null, art = art)
+        cover = card
+        parted = null
         HomePicture.empty = if (go == null && !inLibrary) from else null
         Splash.prepare(context, app)
+        Gauge.begin(context)
         val opening = Motion.open()
         scope.launch { recede.animateTo(1f, opening) }
         scope.launch { haze.animateTo(1f, opening) }
@@ -843,9 +887,9 @@ fun IosExactLauncherScreen(
             val soon = if (above != null) 0.1f else 0.62f
             grow.animateTo(1f, opening) { if (value > soon) start() }
             start()
-            // Still on show after this long means a small window opened, or nothing did.
+            // Still on show after this long means a small window opened, or nothing did. Or Android has not said yet that Home is covered, and then nobody sees this.
             delay(1500L)
-            if (cover?.returning == false && owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) retreat()
+            if (cover === card && owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) retreat(left = false)
         }
     }
 
@@ -948,6 +992,12 @@ fun IosExactLauncherScreen(
         scope.launch { one.way.animateTo(1f, iosFloat(0.42f, 0.82f)) }
     }
 
+    /** What a folder made of these two would be called. */
+    fun newFolder(vararg keys: String): String {
+        val kinds = keys.mapNotNull { appsByKey[it] }.map { categoryOf(it.packageName, it.label, it.category) }
+        return folderName(kinds, (layout?.home.orEmpty() + layout?.dock.orEmpty()).filterIsInstance<Entry.Folder>().map { it.name }.toSet())
+    }
+
     fun drop(position: Offset) {
         val id = dragId ?: return
         val base = held
@@ -956,7 +1006,7 @@ fun IosExactLauncherScreen(
         val was = before ?: base
         edgeDirection = 0
         mergeId = null
-        val next = if (merging != null) base?.merge(id, merging) else seatedAt(id, position)
+        val next = if (merging != null) base?.merge(id, merging, newFolder(merging, id)) else seatedAt(id, position)
         dragId = null
         held = null
         before = null
@@ -988,8 +1038,10 @@ fun IosExactLauncherScreen(
     LaunchedEffect(dragId) {
         val id = dragId ?: return@LaunchedEffect
         val widget = held?.find(id) is Entry.Widget
+        val app = held?.find(id) is Entry.App
         var hovering: String? = null
         var since = 0L
+        var last = dragPosition
         while (true) {
             delay(24L)
             if (edgeDirection != 0 || pagerState.isScrollInProgress) {
@@ -1000,8 +1052,11 @@ fun IosExactLauncherScreen(
             val now = SystemClock.uptimeMillis()
             val targetId = if (widget) null else entryAt(dragPosition, id)
             val target = targetId?.let { layout?.find(it) }
-            val bounds = targetId?.let { boundsOf(it) }
-            val onCentre = target != null && target !is Entry.Widget && bounds != null && (dragPosition - bounds.center).getDistance() < bounds.width * 0.24f
+            // As on iOS most of an icon takes what is held over it into a folder, and only from its rim on does it step aside. A folder that has begun to form holds on a
+            // little farther out than that. Until 0.29.2 it took a third of this, measured from the middle of the icon and its name together.
+            val icon = targetId?.let { iconRect(it) }
+            val reach = if (icon == null) 0f else icon.width * (if (mergeId == targetId) 0.62f else 0.44f)
+            val onCentre = app && target != null && target !is Entry.Widget && icon != null && (dragPosition - icon.center).getDistance() < reach
             val wanted = if (onCentre) null else seatedAt(id, dragPosition)
             val spot = if (onCentre) "on $targetId" else wanted?.let { next ->
                 val seat = packHome(next.home).flatten().firstOrNull { it.entry.id == id }
@@ -1013,16 +1068,20 @@ fun IosExactLauncherScreen(
                 mergeId = null
                 continue
             }
+            // What is only passed on the way to somewhere else stays where it is.
+            val quick = (dragPosition - last).getDistance() > 9f * density
+            last = dragPosition
+            if (quick && target != null && since != 0L && mergeId == null) since = now
             if (spot == null || since == 0L) continue
             if (onCentre) {
-                if (now - since > 300L && mergeId == null && targetId != null && held?.merge(id, targetId) != held) {
+                if (now - since > 260L && mergeId == null && targetId != null && held?.merge(id, targetId) != held) {
                     mergeId = targetId
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 }
                 continue
             }
             // Free cells are taken at once. Others step aside only for a finger that means it.
-            if (now - since < (if (widget) 150L else if (target != null) 130L else 40L)) continue
+            if (now - since < (if (widget) 150L else if (target != null) 220L else 40L)) continue
             since = 0L
             if (wanted != null && wanted != layout) {
                 reflow.begin()
@@ -1035,7 +1094,7 @@ fun IosExactLauncherScreen(
     LaunchedEffect(homeSignal) {
         if (homeSignal > 0) {
             val somethingOpen = HomeFace.wasCovered || controls.open || drawer.open || notices.open || today.open ||
-                openFolderId != null || menuId != null || libraryPick != null || removing != null || galleryKey != null || editing || widgetToEdit != null || pageEditor
+                openFolderId != null || menuId != null || libraryPick != null || folderPick != null || removing != null || galleryKey != null || editing || widgetToEdit != null || pageEditor
             if (controls.open) show(controls, false)
             if (drawer.open) show(drawer, false)
             if (today.open) show(today, false)
@@ -1044,6 +1103,7 @@ fun IosExactLauncherScreen(
             openFolderId = null
             menuId = null
             libraryPick = null
+            folderPick = null
             removing = null
             galleryKey = null
             widgetToEdit = null
@@ -1104,6 +1164,7 @@ fun IosExactLauncherScreen(
             libraryPick != null -> libraryPick = null
             notices.open -> show(notices, false)
             menuId != null -> menuId = null
+            folderPick != null -> folderPick = null
             openFolderId != null -> openFolderId = null
             controls.open -> show(controls, false)
             drawer.open -> show(drawer, false)
@@ -1121,6 +1182,7 @@ fun IosExactLauncherScreen(
         modifier = Modifier
             .fillMaxSize()
             .onSizeChanged { rootSize = it }
+            .then(if (prefs.circuit) Modifier.feltByCircuit() else Modifier)
             .pointerInput(Unit) {
                 // One place decides every downward pull, and sees the touch before the island or the
                 // icons do. It commits early, ahead of the point where Android shows its own bar.
@@ -1271,21 +1333,24 @@ fun IosExactLauncherScreen(
                 val tappedAt = longArrayOf(0L)
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    if (siri.shown || controls.open || drawer.open || today.showing || notices.open || openFolderId != null || menuId != null ||
+                    if (siri.shown || controls.open || drawer.open || today.showing || notices.open || menuId != null || folderPick != null ||
                         galleryKey != null || widgetToEdit != null || pageEditor || pagerState.currentPage == latestLibraryPage ||
                         // Holding the island opens the island, not the editing of icons.
                         (LauncherState.prefs.showIsland && IslandRoom.bounds.contains(down.position))
                     ) return@awaitEachGesture
 
-                    val pressedId = entryAt(down.position)
+                    val within = openFolderId
+                    val inside = (within?.let { layout?.find(it) } as? Entry.Folder)?.let { folder -> folderLift.slotAt(down.position)?.let { folder.keys.getOrNull(it) } }
+                    if (within != null && (inside == null || LauncherState.prefs.lockLayout)) return@awaitEachGesture
+                    val pressedId = if (within != null) inside else entryAt(down.position)
                     val wasEditing = editing
                     if (LauncherState.prefs.lockLayout && pressedId == null) return@awaitEachGesture
-                    if (wasEditing && pressedId != null && onGrip(pressedId, down.position)) return@awaitEachGesture
+                    if (wasEditing && within == null && pressedId != null && onGrip(pressedId, down.position)) return@awaitEachGesture
                     var dragging = false
 
-                    if (!wasEditing) {
-                        // Wait for a long press; a swipe or a tap ends the gesture early.
-                        val released = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                    if (!wasEditing || within != null) {
+                        // Wait for a long press; a swipe or a tap ends the gesture early. In a folder that is being edited a swipe still turns its page.
+                        val released = withTimeoutOrNull(if (wasEditing) 150L else viewConfiguration.longPressTimeoutMillis) {
                             while (true) {
                                 val change = awaitPointerEvent(PointerEventPass.Initial)
                                     .changes.firstOrNull { it.id == down.id }
@@ -1308,8 +1373,19 @@ fun IosExactLauncherScreen(
                             return@awaitEachGesture
                         }
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        // Like iOS: holding an app shows its menu, holding empty space starts editing.
-                        if (pressedId != null) menuId = pressedId else editing = true
+                        if (within != null && !wasEditing) {
+                            // Held in an open folder it shows its menu, as on Home. It comes off as soon as the finger moves.
+                            folderPick = appsByKey[inside]?.let { app -> folderLift.iconAt(down.position, latestIconPx)?.let { LibraryPick(app, it) } }
+                        } else if (within != null) {
+                            // While everything jiggles it comes off at once, to another place there or out onto Home.
+                            editing = true
+                            before = layout
+                            dragPosition = down.position
+                            folderLift.carried = inside
+                        } else {
+                            // Like iOS: holding an app shows its menu, holding empty space starts editing.
+                            if (pressedId != null) menuId = pressedId else editing = true
+                        }
                     } else if (pressedId == null) {
                         // As on iOS, a tap between the icons ends the editing.
                         val inGrid = grids[pagerState.currentPage]?.takeIf { it.isAttached }?.boundsInRoot()?.contains(down.position) == true
@@ -1323,7 +1399,44 @@ fun IosExactLauncherScreen(
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (within != null && inside != null && folderLift.carried != null) {
+                            event.changes.forEach { it.consume() }
+                            dragPosition = change.position
+                            if (!change.pressed) break
+                            folderLift.lean(change.position)
+                            if (folderLift.holds(change.position)) {
+                                val next = folderLift.slotAt(change.position)?.let { layout?.arrange(within, inside, it) }
+                                if (next != null && next != layout) {
+                                    layout = next
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            } else {
+                                // Out of the folder, which shuts behind it, and on over Home in the same movement.
+                                reflow.begin()
+                                layout = layout?.removeFromFolder(within, inside)
+                                held = layout
+                                flock = emptyList()
+                                folderLift.carried = null
+                                folderLift.turning = 0
+                                openFolderId = null
+                                dragId = inside
+                                dragging = true
+                            }
+                            continue
+                        }
                         val moved = (change.position - down.position).getDistance() > viewConfiguration.touchSlop
+                        if (within != null && !dragging) {
+                            change.consume()
+                            if (!change.pressed) break
+                            if (moved) {
+                                folderPick = null
+                                editing = true
+                                before = layout
+                                dragPosition = change.position
+                                folderLift.carried = inside
+                            }
+                            continue
+                        }
                         if (!dragging && moved && pressedId != null && change.pressed && !LauncherState.prefs.lockLayout) {
                             dragging = true
                             menuId = null
@@ -1363,12 +1476,29 @@ fun IosExactLauncherScreen(
                         }
                         if (!change.pressed) break
                     }
+                    folderLift.turning = 0
+                    if (folderLift.carried != null) {
+                        folderLift.carried = null
+                        val was = before
+                        before = null
+                        taps.play(Tap.Drop)
+                        layout?.let { commit(it, from = was) }
+                    }
                     if (dragging) drop(dragPosition)
                 }
             }
     ) {
         // The Home Screen is recorded as it draws. Panels blur that recording and bend it in their glass.
         val homeLayer = rememberGraphicsLayer()
+        // Light runs in Groblin only while Home itself is looked at.
+        val isHomeSeen by remember { derivedStateOf { covered() < 0.01f && !elsewhere() && Voyage.out == null } }
+        val circuitDue = Circuit.due
+        if (circuitDue != 0) LaunchedEffect(circuitDue) {
+            snapshotFlow { isHomeSeen }.first { it }
+            while (!owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) delay(60L)
+            delay(300L)
+            Circuit.play(context)
+        }
         // Without the wallpaper, for the picture that stands in for Home while an app closes, see [HomePicture].
         val iconLayer = rememberGraphicsLayer()
         val standing by remember { derivedStateOf { if (elsewhere()) -1 else pagerState.currentPage } }
@@ -1419,7 +1549,11 @@ fun IosExactLauncherScreen(
                 }
         ) {
             // With no photo chosen in SKUI Settings, the window shows the phone's own wallpaper.
-            if (wallpaper != null) {
+            val closing = prefs.circuit && Circuit.due != 0
+            if (closing) {
+                Circuit.plain?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+                if (wallpaper != null && wallpaper !== Circuit.plain) CircuitRise(wallpaper) { Circuit.far() }
+            } else if (wallpaper != null) {
                 Image(
                     bitmap = wallpaper,
                     contentDescription = null,
@@ -1448,6 +1582,10 @@ fun IosExactLauncherScreen(
                         drawRect(Color.Black.copy(alpha = 1f - (1f - LauncherState.prefs.wallpaperDim.coerceIn(0f, 0.9f)) * (1f - libraryDim)))
                     }
             )
+            if (prefs.circuit) CircuitLayer(
+                Modifier.graphicsLayer { alpha = 1f - maxOf(library(), today.progress.value.coerceIn(0f, 1f)) }, lively = isHomeSeen && !editing && circuitDue == 0
+            )
+            if (prefs.circuit && circuitDue == 0) CircuitReadings(Modifier.graphicsLayer { alpha = 1f - maxOf(library(), today.progress.value.coerceIn(0f, 1f)) })
 
             Box(
                 Modifier.fillMaxSize().graphicsLayer {
@@ -1471,7 +1609,7 @@ fun IosExactLauncherScreen(
                         .graphicsLayer {
                             // Pages sink back while the App Library opens over them from the Dock.
                             val p = drawer.progress.value.coerceIn(0f, 1f)
-                            alpha = (1f - 2.2f * p).coerceIn(0f, 1f)
+                            alpha = (1f - 2.2f * p).coerceIn(0f, 1f) * swap.value
                             scaleX = 1f - 0.12f * p
                             scaleY = 1f - 0.12f * p
                         }
@@ -1532,6 +1670,7 @@ fun IosExactLauncherScreen(
                             AppLibraryPage(installedApps, swipeFlight, onHold = { app -> libraryPick = LibraryPick(app, touched(lastTouch[0], latestIconPx)) }) { launch(it) }
                         }
                         else -> Box(pagePadding.onGloballyPositioned { grids[page] = it }) {
+                            DisposableEffect(page) { onDispose { grids.remove(page) } }
                             IconGrid(pages.getOrElse(page) { emptyList() }, motion, cell)
                         }
                     }
@@ -1706,6 +1845,16 @@ fun IosExactLauncherScreen(
                 },
                 modifier = tipPlace
             )
+        } else if (tipFits && layout != null && HomeSets.asks) {
+            TipCard(
+                "Your New Home Screen",
+                "Two pages with the apps you chose, and every other app in the App Library, one swipe further. Work, Sleep and other Focuses bring their own. " +
+                    "All of it is under Settings, Home Screen, Arrangements.",
+                "Keep",
+                onChoose = { HomeSets.answer() },
+                onDismiss = { HomeSets.use(HomeSet.Before) },
+                modifier = tipPlace, other = "Put It Back"
+            )
         } else if (tipFits && layout != null && !isHome && !prefs.homeTipDismissed) {
             TipCard(
                 "Make SKUI your Home",
@@ -1861,6 +2010,10 @@ fun IosExactLauncherScreen(
                 editMenu = false
                 pageEditor = true
             },
+            onSets = {
+                editing = false
+                context.openSkuiSettings(SettingsPage.Sets)
+            },
             onUndo = if (undo.isEmpty()) null else {
                 {
                     layout?.let { redo = redo + it }
@@ -1902,33 +2055,45 @@ fun IosExactLauncherScreen(
         }
         CompositionLocalProvider(LocalGlassSource provides homeLayer) {
         FolderStage(
-            (home + dock).filterIsInstance<Entry.Folder>().firstOrNull { it.id == openFolderId }, folderLift, seat = { iconRect(it) }, appsByKey = appsByKey, editing = editing,
+            (home + dock).filterIsInstance<Entry.Folder>().firstOrNull { it.id == openFolderId }, folderLift, seat = { iconRect(it) }, appsByKey = appsByKey,
             onRename = { folder, name -> layout?.let { commit(it.rename(folder.id, name)) } }, onClose = { openFolderId = null }
         ) { app ->
-            AppIcon(app, true, LauncherState.prefs.badges) {
-                if (editing) openFolderId?.let { id -> layout?.let { commit(it.removeFromFolder(id, app.key)) } } else launch(app)
-            }
+            AppIcon(app, true, LauncherState.prefs.badges, jiggles = editing) { if (!editing) launch(app) }
+        }
+        // Above the folder, also while that shuts behind it.
+        val lifted = folderLift.carried ?: dragId.takeIf { folderLift.away != null }
+        lifted?.let { appsByKey[it] }?.let { app ->
+            Box(
+                Modifier.offset { IntOffset((dragPosition.x - 40.dp.toPx()).roundToInt(), (dragPosition.y - 40.dp.toPx()).roundToInt()) }.size(80.dp).graphicsLayer {
+                    scaleX = 1.15f
+                    scaleY = 1.15f
+                },
+                contentAlignment = Alignment.Center
+            ) { AppArt(app, iconSide()) }
         }
 
         // Worked out once for each time a menu opens, so that nothing going on behind can restart it.
-        val ask = remember(menuId, libraryPick) {
+        val ask = remember(menuId, libraryPick, folderPick) {
             val pick = libraryPick
+            val held = folderPick
             val entry = (home + dock).firstOrNull { it.id == menuId }
             val place = menuId?.let { boundsOf(it) }
             when {
                 entry != null && place != null -> MenuAsk(entry, place, inLibrary = false)
                 pick != null -> MenuAsk(Entry.App(pick.app.key), pick.place, inLibrary = true)
+                held != null -> MenuAsk(Entry.App(held.app.key), held.place, inLibrary = false, inFolder = true)
                 else -> null
             }
         }
         // Keeps drawing the menu while it leaves.
         var lastAsk by remember { mutableStateOf<MenuAsk?>(null) }
-        LaunchedEffect(menuId, libraryPick) { if (ask != null) lastAsk = ask }
+        LaunchedEffect(ask) { if (ask != null) lastAsk = ask }
         AnimatedVisibility(visible = ask != null, enter = fadeIn(tween(1)), exit = fadeOut(tween(90))) {
             (ask ?: lastAsk)?.let { shown ->
                 fun leave() {
                     menuId = null
                     libraryPick = null
+                    folderPick = null
                 }
                 QuickActions(
                     ask = shown,
@@ -2114,6 +2279,11 @@ fun IosExactLauncherScreen(
             )
         }
 
+        DisposableEffect(Unit) {
+            val edit: (String) -> Unit = { widgetToEdit = it }
+            PhotoPicks.edit = edit
+            onDispose { if (PhotoPicks.edit === edit) PhotoPicks.edit = null }
+        }
         val edited = widgetToEdit?.let { id -> layout?.find(id) as? Entry.Widget ?: layout?.today?.firstOrNull { it.id == id } }
         var lastEdited by remember { mutableStateOf<Entry.Widget?>(null) }
         LaunchedEffect(edited) { if (edited != null) lastEdited = edited }
@@ -2234,7 +2404,7 @@ private fun HomeStatus(
 /** A setup step worth doing, shown on the Home Screen until it is done or dismissed. */
 @Composable
 private fun TipCard(
-    title: String, words: String, action: String, onChoose: () -> Unit, onDismiss: () -> Unit, modifier: Modifier
+    title: String, words: String, action: String, onChoose: () -> Unit, onDismiss: () -> Unit, modifier: Modifier, other: String = "Not Now"
 ) {
     Column(
         modifier
@@ -2253,7 +2423,7 @@ private fun TipCard(
         // Both in white: blue words cannot be read over every wallpaper that may lie behind the glass.
         Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "Not Now", color = Color.White.copy(alpha = 0.7f), fontSize = 16.sp,
+                other, color = Color.White.copy(alpha = 0.7f), fontSize = 16.sp,
                 modifier = Modifier.clickable(onClick = onDismiss).padding(vertical = 8.dp)
             )
             Text(
@@ -2301,6 +2471,7 @@ internal fun AppArt(app: InstalledApp, size: Dp, modifier: Modifier = Modifier, 
 /** App icon with the Default, Dark, Clear or Tinted style from Settings. */
 @Composable
 private fun PlainArt(app: InstalledApp, size: Dp, modifier: Modifier = Modifier, style: Int = LauncherState.prefs.iconStyle) {
+    if (Circuit.on && style == ICON_STYLE_DARK) return CircuitIcon(app, size, modifier)
     val tint = LauncherState.prefs.iconTint
     val glyph = app.glyph
     if (style == ICON_STYLE_CLEAR && glyph != null) {
@@ -2360,7 +2531,7 @@ private fun EntryArt(entry: Entry, appsByKey: Map<String, InstalledApp>) {
     when (entry) {
         is Entry.App -> appsByKey[entry.key]?.let { AppArt(it, size) }
         is Entry.Widget, is Entry.Break, is Entry.Gap -> Unit
-        is Entry.Folder -> Box(Modifier.size(size).glass(size * Ios.ICON_CORNER, airy = true)) {
+        is Entry.Folder -> Box(Modifier.size(size).then(if (Circuit.on) Modifier.soldered(Circuit.hue) else Modifier).glass(size * Ios.ICON_CORNER, airy = true)) {
             val small = size * 0.202f
             Column(Modifier.padding(size * 0.164f), verticalArrangement = Arrangement.spacedBy(size * 0.033f)) {
                 entry.keys.take(9).chunked(3).forEach { row ->
@@ -2372,6 +2543,13 @@ private fun EntryArt(entry: Entry, appsByKey: Map<String, InstalledApp>) {
         }
     }
 }
+
+/** How far an icon leans over while everything can be moved. Each of them goes at its own pace. */
+@Composable
+private fun rememberJiggle(id: String): State<Float> = rememberInfiniteTransition(label = "jiggle").animateFloat(
+    initialValue = -1.8f, targetValue = 1.8f, label = "jiggle_angle",
+    animationSpec = infiniteRepeatable(tween(120 + abs(id.hashCode() % 40), easing = LinearEasing), RepeatMode.Reverse)
+)
 
 /** An app or folder with its label. It wiggles while the Home Screen is being edited. */
 @Composable
@@ -2394,30 +2572,18 @@ private fun EntryIcon(
         is Entry.Widget -> entry.label
         is Entry.Break, is Entry.Gap -> ""
     }
-    val wiggle = if (editing) {
-        val transition = rememberInfiniteTransition(label = "jiggle")
-        transition.animateFloat(
-            initialValue = -1.8f,
-            targetValue = 1.8f,
-            animationSpec = infiniteRepeatable(
-                tween(120 + abs(entry.id.hashCode() % 40), easing = LinearEasing),
-                RepeatMode.Reverse
-            ),
-            label = "jiggle_angle"
-        )
-    } else {
-        null
-    }
+    val wiggle = if (editing) rememberJiggle(entry.id) else null
     val interaction = remember { MutableInteractionSource() }
     val touch = remember { Touch() }
     val pressed = touch.down
     val slide = remember(entry.id) { reflow.slide(entry.id) }
     // Presses sink at once and spring back; an app hovering above makes its target swell into a folder.
-    val pop = animateFloatAsState(
-        targetValue = if (merging) 1.18f else if (pressed && !editing) 0.9f else 1f,
-        animationSpec = iosFloat(if (pressed) 0.16f else 0.32f, if (pressed) 0.9f else 0.6f),
-        label = "icon_pop"
+    val pop = rememberFollowing(
+        if (merging && entry is Entry.Folder) 1.18f else if (pressed && !editing) 0.9f else 1f, iosFloat(if (pressed) 0.16f else 0.32f, if (pressed) 0.9f else 0.6f)
     )
+    // An app over which another one is held shrinks a little, and the glass of a folder comes up around it.
+    val forming = rememberFollowing(if (merging && entry is Entry.App) 1f else 0f, iosFloat(0.34f, 0.78f))
+    val forms by remember { derivedStateOf { forming.value > 0.01f } }
 
     DisposableEffect(entry.id) {
         onDispose { places.remove(entry.id) }
@@ -2451,7 +2617,19 @@ private fun EntryIcon(
                 Modifier.graphicsLayer { alpha = if (launched) 0f else 1f }
                     .then(if (pressed && !editing) Modifier.pressedIn() else Modifier)
             ) {
-                EntryArt(entry, appsByKey)
+                if (forms) Box(
+                    Modifier.matchParentSize().graphicsLayer {
+                        scaleX = 1f + 0.24f * forming.value
+                        scaleY = scaleX
+                        alpha = forming.value.coerceIn(0f, 1f)
+                    }.glass(iconSide() * Ios.ICON_CORNER, airy = true)
+                )
+                Box(
+                    if (forms) Modifier.graphicsLayer {
+                        scaleX = 1f - 0.26f * forming.value
+                        scaleY = scaleX
+                    } else Modifier
+                ) { EntryArt(entry, appsByKey) }
                 if (LauncherState.prefs.badges) Badge(entry, Modifier.align(Alignment.TopEnd))
                 if (entry is Entry.App) MinusCorner(editing, "Remove $label", Modifier.align(Alignment.TopStart), onRemove)
             }
@@ -2463,11 +2641,33 @@ private fun EntryIcon(
     }
 }
 
+/**
+ * A value that springs to [to] whenever that changes, and keeps its speed when it changes again on the way. Unlike `animateFloatAsState` nothing waits in the background
+ * while it rests, which counts where there is one of them for every icon.
+ */
+@Composable
+private fun rememberFollowing(to: Float, spec: AnimationSpec<Float>): Animatable<Float, AnimationVector1D> {
+    val scope = rememberCoroutineScope()
+    val now = remember { Animatable(to) }
+    val asked = remember { floatArrayOf(to) }
+    SideEffect {
+        if (asked[0] != to) {
+            asked[0] = to
+            scope.launch { now.animateTo(to, spec) }
+        }
+    }
+    return now
+}
+
 /** The minus that grows on the corner of an icon while the Home Screen is being edited. */
 @Composable
 private fun MinusCorner(shown: Boolean, label: String, modifier: Modifier, onClick: () -> Unit) {
+    // Most of the time nobody edits, and then there is nothing of it on any icon.
+    val state = remember { MutableTransitionState(false) }
+    state.targetState = shown
+    if (!shown && !state.currentState && state.isIdle) return
     AnimatedVisibility(
-        visible = shown, modifier = modifier.offset(x = -pt(11f), y = -pt(11f)),
+        visibleState = state, modifier = modifier.offset(x = -pt(11f), y = -pt(11f)),
         enter = scaleIn(iosFloat(0.28f, 0.8f), 0.2f) + fadeIn(tween(90)), exit = scaleOut(tween(120), 0.2f) + fadeOut(tween(120))
     ) {
         MinusBadge(label, Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick))
@@ -2496,7 +2696,11 @@ private fun Badge(entry: Entry, modifier: Modifier) {
 }
 
 @Composable
-private fun IconLabel(label: String, fresh: Boolean = false) {
+private fun IconLabel(label: String, fresh: Boolean = false, archived: Boolean = false) {
+    if (archived) return Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(pt(3f))) {
+        Icon(Signs.CloudDown, "Archived", Modifier.size(pt(12.5f)), Color.White)
+        IconLabel(label)
+    }
     if (fresh) return Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(pt(4f))) {
         Box(Modifier.size(pt(7.5f)).background(Color(0xFF0A84FF), CircleShape).semantics { contentDescription = "New" })
         IconLabel(label)
@@ -2506,7 +2710,7 @@ private fun IconLabel(label: String, fresh: Boolean = false) {
         color = Color.White,
         fontSize = ptText(Ios.LABEL),
         fontWeight = FontWeight.Medium,
-        style = TextStyle(fontFamily = Inter, shadow = Shadow(Color.Black.copy(alpha = 0.2f), Offset.Zero, 7f)),
+        style = TextStyle(fontFamily = Inter, shadow = if (Circuit.on) Shadow(Color.Black, Offset.Zero, 11f) else Shadow(Color.Black.copy(alpha = 0.2f), Offset.Zero, 7f)),
         maxLines = 1,
         textAlign = TextAlign.Center,
         overflow = TextOverflow.Ellipsis
@@ -2840,22 +3044,20 @@ private fun AppCover(cover: LaunchCover, progress: () -> Float) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun AppIcon(app: InstalledApp, showLabel: Boolean, badge: Boolean, onHold: (() -> Unit)? = null, onClick: () -> Unit) {
+private fun AppIcon(app: InstalledApp, showLabel: Boolean, badge: Boolean, onHold: (() -> Unit)? = null, jiggles: Boolean = false, onClick: () -> Unit) {
+    val jiggle = if (jiggles) rememberJiggle(app.key) else null
     val interaction = remember { MutableInteractionSource() }
     val touch = remember { Touch() }
     val pressed = touch.down
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.88f else 1f,
-        animationSpec = iosFloat(if (pressed) 0.16f else 0.32f, if (pressed) 0.9f else 0.6f),
-        label = "icon_press"
-    )
+    val scale = rememberFollowing(if (pressed) 0.88f else 1f, iosFloat(if (pressed) 0.16f else 0.32f, if (pressed) 0.9f else 0.6f))
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .width(pt(Ios.LABEL_WIDTH))
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                scaleX = scale.value
+                scaleY = scale.value
+                rotationZ = jiggle?.value ?: 0f
             }
             .touches(touch)
             .combinedClickable(interactionSource = interaction, indication = null, onLongClick = onHold, onClick = onClick)
@@ -2867,7 +3069,7 @@ private fun AppIcon(app: InstalledApp, showLabel: Boolean, badge: Boolean, onHol
         }
         if (showLabel) {
             Spacer(Modifier.height(5.dp))
-            IconLabel(app.label, fresh = app.owner in Arrivals.unopened)
+            IconLabel(app.label, fresh = app.owner in Arrivals.unopened, archived = app.archived)
         }
     }
 }
@@ -3073,7 +3275,7 @@ private fun AppLibraryPage(
                 } }
 
                 "search" -> LibraryList(
-                    remember(apps, query) { apps.filter { it.label.contains(query.trim(), ignoreCase = true) } }, top = field,
+                    remember(apps, query) { apps.filter { it.names.contains(query.trim(), ignoreCase = true) } }, top = field,
                     onHold = {
                         focusManager.clearFocus()
                         onHold(it)
@@ -3130,7 +3332,7 @@ private fun AppLibraryPage(
                 centred = true,
                 onChange = { query = it },
                 onGo = {
-                    apps.firstOrNull { it.label.contains(query.trim(), ignoreCase = true) }?.let(launchApp)
+                    apps.firstOrNull { it.names.contains(query.trim(), ignoreCase = true) }?.let(launchApp)
                 },
                 modifier = Modifier.onFocusChanged { searching = it.isFocused }
             ) }

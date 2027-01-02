@@ -82,7 +82,7 @@ internal val controlKinds: List<ControlKind> = listOf(
     ControlKind("volume", "Volume", Signs.VolumeUp, ControlGroup.Sounds, "sound louder", listOf(1 to 2, 1 to 3, 2 to 2)),
     ControlKind("media", "Now Playing", Signs.MusicNote, ControlGroup.Sounds, "music song player", listOf(2 to 1, 2 to 2, 4 to 1, 4 to 2)),
     ControlKind("focus", "Focus", Signs.DarkMode, ControlGroup.Sounds, "do not disturb dnd quiet sleep bedtime"),
-    ControlKind("ringer", "Ringer", Signs.Notifications, ControlGroup.Sounds, "silent mode vibrate mute sound"),
+    ControlKind("ringer", "Silent Mode", Signs.Notifications, ControlGroup.Sounds, "ringer ring vibrate mute sound bell"),
     ControlKind("mute", "Mute Media", Signs.VolumeOff, ControlGroup.Sounds, "silence music video"),
     ControlKind("mixer", "Volume Mixer", Signs.Tune, ControlGroup.Sounds, "ring call alarm notification levels"),
     ControlKind("output", "Media Output", Signs.Speaker, ControlGroup.Sounds, "speaker earbuds airplay device"),
@@ -121,7 +121,7 @@ internal val controlKinds: List<ControlKind> = listOf(
     ControlKind("captions", "Live Caption", Signs.ClosedCaption, ControlGroup.Vision, "subtitles hearing", tiles = listOf("Live Caption")),
     ControlKind("access", "Accessibility", Signs.AccessibilityNew, ControlGroup.Vision, "talkback zoom magnifier assistive"),
 
-    ControlKind("assistant", "Siri", Signs.Mic, ControlGroup.Skui, "assistant voice ask"),
+    ControlKind("assistant", "Siri", Signs.SiriMark, ControlGroup.Skui, "assistant voice ask"),
     ControlKind("skui", "SKUI Settings", Signs.Tune, ControlGroup.Skui, "launcher preferences")
 )
 
@@ -165,6 +165,15 @@ internal object PhoneControls {
      * for the moment in between.
      */
     val sure = mutableStateMapOf<String, Boolean>()
+
+    /** What Samsung's buttons said about themselves when they were last looked at or pressed, for those the phone tells nothing else about. */
+    private val said = mutableStateMapOf<String, Boolean>()
+
+    /** Takes in what a look at all of Samsung's buttons has brought, by their names in small letters. */
+    fun learn(states: Map<String, Boolean>) {
+        controlKinds.forEach { kind -> kind.tiles.firstNotNullOfOrNull { states[it.lowercase()] }?.let { said[kind.id] = it } }
+        LauncherState.tiles.forEach { name -> states[name.lowercase()]?.let { said[TILE_PREFIX + name] = it } }
+    }
 
     /** Goes up when there is something new to be seen, so that nobody has to wait for the next time the phone is asked. */
     var news by mutableIntStateOf(0)
@@ -256,9 +265,9 @@ internal object PhoneControls {
         chain = id
         chainAt = now
         val before = real(context, id)
-        if (before != null) wish(id, !before)
+        (before ?: said[id])?.let { wish(id, !it) }
         val ways = ArrayList<((Boolean) -> Unit) -> Unit>()
-        ways += { done -> by.press(id, tiles, leave, done) }
+        ways += { done -> by.press(id, tiles, leave, { now -> if (now == null) said.remove(id) else said[id] = now }, done) }
         if (id == "wifi" || id == "data") ways += { done -> by.net(id == "wifi", null, leave, done) }
         mains[id]?.let { page -> ways += { done -> by.main(id, tiles, Intent(page), id in rows, leave, done) } }
         val asks = id == "bluetooth" && before != null && Earbuds.allowed(context)
@@ -278,7 +287,8 @@ internal object PhoneControls {
                 if (!worked) main.postDelayed({ next(at + 1) }, 60L) else happened(context, id, before, 0) { yes ->
                     if (yes) {
                         LauncherState.store.setWayTo(known, way)
-                        happened(id)
+                        // Of some only their button in Samsung's panel knows how they are, and it has said so just now.
+                        if (before == null) settle(id) else happened(id)
                         over()
                     } else {
                         next(at + 1)
@@ -354,7 +364,7 @@ internal object PhoneControls {
         "aod" -> system(context, "aod_mode", 0) == 1
         "mute" -> runCatching { audio.isStreamMute(AudioManager.STREAM_MUSIC) }.getOrDefault(false)
         "extradim", "invert", "colorfix" -> hidden[id]?.let { read(context.contentResolver, it) } == true
-        else -> false
+        else -> said[id] == true
     }
 
     private fun system(context: Context, name: String, fallback: Int) =

@@ -23,6 +23,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -48,14 +50,17 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -65,6 +70,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /** Puts SKUI's lock screen in front of Samsung's each time the screen goes off. */
 object LockScreen {
+    /** The cover of what plays fills the screen, until it is tapped again. */
+    var largeCover by mutableStateOf(false)
+
     /** Android only lets an app do this while the screen is off if it may appear over others. */
     fun allowed(context: Context): Boolean = EdgeService.running != null || Settings.canDrawOverlays(context)
 
@@ -598,6 +606,12 @@ internal fun LockFace(
             }
     ) {
         CoverSheet({ lift.value }, { look.value }, bare) { DUSK * dusk.value }
+        if (LauncherState.prefs.circuit) CircuitLayer(
+            Modifier.graphicsLayer {
+                translationY = -lift.value * size.height
+                alpha = light().coerceIn(0f, 1f) * (1f - lift.value * 1.6f).coerceIn(0f, 1f)
+            }
+        )
         LaunchedEffect(Unit) {
             snapshotFlow { lift.value < 0.002f && look.value > 0.98f && light() > 0.98f && !leaving }.collect { LockScreen.still = it }
         }
@@ -610,6 +624,7 @@ internal fun LockFace(
             }.collect { LockScreen.shade = it }
         }
         DisposableEffect(Unit) { onDispose { LockScreen.still = false } }
+        LargeCover(PhoneFeed.playing.takeIf { LauncherState.prefs.lockPlayer }, Modifier.graphicsLayer { translationY = -lift.value * size.height })
         Box(Modifier.fillMaxSize().drawBehind { if (light() < 1f) drawRect(Color.Black.copy(alpha = 1f - light())) })
         Box(
             Modifier.fillMaxSize().graphicsLayer {
@@ -619,18 +634,32 @@ internal fun LockFace(
             }
         ) {
             val low = design.low && design.widgets.isNotEmpty()
-            NoticeBoard(
+            var told by remember(wakes, dawns) { mutableStateOf(false) }
+            val number = PhoneFeed.notices.count { !it.secret }
+            val counted = LauncherState.prefs.noticeCount && !told
+            // Over a cover that fills the screen the glass bends that, and not the photo it hides.
+            val haze = PhoneFeed.playing?.takeIf { LockScreen.largeCover && LauncherState.prefs.lockPlayer && it.art != null }?.haze
+            val cover = remember(haze) { haze?.asAndroidBitmap()?.let { GlassPhoto(it, it, 0.35f, dim = 0.28f) } }
+            CompositionLocalProvider(LocalGlassPhoto provides (cover ?: LocalGlassPhoto.current)) { NoticeBoard(
                 topInset = topInset, bottomInset = pt(noticesEnd(low)), locked = true, active = true, state = list,
                 onOpen = { notice -> ask { PhoneFeed.open(context, notice) } }, onAction = { ask(it) },
-                line = line, clock = { look.value }, shelf = shelf, low = low
-            )
+                line = line, clock = { look.value }, shelf = shelf, low = low, counted = counted, onCover = { LockScreen.largeCover = !LockScreen.largeCover }
+            ) }
+            if (counted && number > 0) {
+                val way = pt(30f)
+                Text(
+                    if (number == 1) "1 Notification" else "$number Notifications", color = Color.White, fontSize = ptText(16f), fontWeight = FontWeight.Medium,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = pt(if (low) 206f else 121f)).graphicsLayer { alpha = (1f - shelf.scrolled(list) / way.toPx()).coerceIn(0f, 1f) * look.value }
+                        .clip(CircleShape).clickable(onClickLabel = "Show them") { told = true }.padding(horizontal = pt(14f), vertical = pt(6f))
+                )
+            }
             val empty = PhoneFeed.connected && PhoneFeed.notices.none { !it.secret }
             if (low) {
                 Box(Modifier.align(Alignment.BottomCenter).padding(bottom = pt(Ios.WIDGETS_LOW)).graphicsLayer { alpha = look.value }) {
                     WidgetRow(design.widgets, rememberLockFacts(remember(design) { listOf(design) }), Color(clockInk(design.color, design.strength)))
                 }
             }
-            if (empty && PhoneFeed.media == null) {
+            if (empty && PhoneFeed.playing == null) {
                 val shows = pt(44f)
                 Text(
                     "No Older Notifications", color = Color.White.copy(alpha = 0.9f), fontSize = ptText(17f),

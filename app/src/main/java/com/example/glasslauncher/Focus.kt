@@ -67,10 +67,12 @@ internal data class Focus(
     val id: String, val name: String, /** One of [FocusSigns]. */ val sign: String, val tint: Int,
     val calls: Who = Who.Favorites, val messages: Who = Who.Nobody, /** Somebody who calls a second time within a quarter of an hour. */ val repeats: Boolean = true,
     /** The apps that are heard all the same, by their owners. */
-    val apps: Set<String> = emptySet(), val badges: Boolean = true, val times: List<FocusTime> = emptyList()
+    val apps: Set<String> = emptySet(), val badges: Boolean = true, val times: List<FocusTime> = emptyList(),
+    /** The [HomeSet] that is on Home while this is on, or empty for no change. */
+    val home: String = ""
 ) {
     fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("sign", sign).put("tint", tint).put("calls", calls.name).put("messages", messages.name)
-        .put("repeats", repeats).put("apps", JSONArray(apps.toList())).put("badges", badges)
+        .put("repeats", repeats).put("apps", JSONArray(apps.toList())).put("badges", badges).put("home", home)
         .put("times", JSONArray().also { all -> times.forEach { all.put(JSONObject().put("days", it.days).put("from", it.from).put("to", it.to).put("on", it.on)) } })
 
     companion object {
@@ -83,7 +85,7 @@ internal data class Focus(
             return Focus(
                 id, one.optString("name").ifEmpty { return null }, one.optString("sign"), one.optInt("tint"), who(one.optString("calls")), who(one.optString("messages")),
                 one.optBoolean("repeats", true), (0 until apps.length()).map { apps.getString(it) }.toSet(), one.optBoolean("badges", true),
-                (0 until times.length()).map { times.getJSONObject(it) }.map { FocusTime(it.optInt("days"), it.optInt("from"), it.optInt("to"), it.optBoolean("on", true)) }
+                (0 until times.length()).map { times.getJSONObject(it) }.map { FocusTime(it.optInt("days"), it.optInt("from"), it.optInt("to"), it.optBoolean("on", true)) }, one.optString("home")
             )
         }
     }
@@ -170,7 +172,7 @@ internal object Focuses {
     fun init(context: Context) {
         if (::prefs.isInitialized) return
         app = context.applicationContext
-        prefs = app.getSharedPreferences("skui_focus", Context.MODE_PRIVATE)
+        prefs = app.notes("skui_focus")
         read(LauncherState.store.focusJson)
         mine = prefs.getString("on", null)?.takeIf { id -> all.any { it.id == id } }
         until = if (mine == null) 0L else prefs.getLong("until", 0L)
@@ -212,6 +214,14 @@ internal object Focuses {
         prefs.edit().putString("on", mine).putLong("until", until).putString("last", last).apply()
     }
 
+    /** Gives each Focus the layout of Home that is meant for it, and adds the one that SKUI calls Deep Focus. Only once, and only where nothing has been chosen. */
+    fun arrange() {
+        val wanted = mapOf("personal" to "personal", "work" to "work", "sleep" to "sleep", "driving" to "travel", "fitness" to "fitness")
+        all = all.map { if (it.home.isEmpty() && it.id in wanted) it.copy(home = wanted.getValue(it.id)) else it } +
+            if (all.any { it.id == "deep" }) emptyList() else listOf(Focus("deep", "Deep Focus", "star", 0xFFFF9F0A.toInt(), Who.Favorites, Who.Nobody, home = "focus"))
+        save()
+    }
+
     // ---- On and off ----
 
     /** Switches [id] on, and whichever was on before it off. [end] is when it goes by itself, or 0. */
@@ -224,6 +234,7 @@ internal object Focuses {
         foreign = false
         save()
         LockDesigns.heed()
+        HomeSets.heed()
         arm()
         tell(focus, was?.takeIf { it != id })
     }
@@ -283,6 +294,7 @@ internal object Focuses {
         foreign = false
         save()
         LockDesigns.heed()
+        HomeSets.heed()
         arm()
     }
 
@@ -310,6 +322,7 @@ internal object Focuses {
         if (!quiet && mine != null) over()
         foreign = quiet && mine == null
         LockDesigns.heed()
+        HomeSets.heed()
     }
 
     // ---- Android's rules ----
@@ -359,6 +372,7 @@ internal object Focuses {
         save()
         // The one that is on goes by its new word at once.
         if (mine == focus.id) tell(focus, null)
+        HomeSets.heed()
         look()
     }
 

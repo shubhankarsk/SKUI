@@ -100,7 +100,7 @@ Do these in order, checking each on the phone before starting the next.
 | Step | Change | Why |
 |---|---|---|
 | 1 | Ship a minified release build, not `assembleDebug` | Google says debug mode [costs performance](https://developer.android.com/develop/ui/compose/performance?hl=en). A [second-hand figure](https://composables.com/skills/skydoves-testing-compose-in-release-mode) claims 60% better frame rendering. |
-| 2 | Keep a permanent signing key as a GitHub secret | The current key sits in a cache. Losing it forces a reinstall and wipes the layout. |
+| 2 | Keep a permanent signing key as a GitHub secret | Done on 2 January 2027, see `SECURITY.md`. Before, every build had a new key, which forced a reinstall and wiped the layout. |
 | 3 | Replace the animated 26 dp full-screen blur with one fixed blurred copy that fades in | Likely the heaviest per-frame cost |
 | 4 | Load Control Center's camera, volume and network data before it opens | It now loads during the first animation frames |
 | 5 | Read the jiggle angle inside `graphicsLayer` | Every icon is now rebuilt on each frame |

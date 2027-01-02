@@ -6,6 +6,7 @@ import android.media.MediaRouter2
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -35,6 +36,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -44,15 +46,21 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -337,13 +345,13 @@ fun FullPlayer(media: Media, audio: AudioManager, volume: Float, onVolume: (Floa
 
 /** The player card on the lock screen and in Notification Center. */
 @Composable
-fun SongCard(media: Media, audio: AudioManager, active: Boolean) {
+fun SongCard(media: Media, audio: AudioManager, active: Boolean, onCover: (() -> Unit)? = null) {
     // The same glass and corners as the notifications below it.
     Box(Modifier.fillMaxWidth().glass(pt(Ios.CARD_CORNER), gel = false, frost = true, cast = 2.dp)) {
         Box(Modifier.matchParentSize().cardFilm(glassLight()))
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Cover(media, 12.dp, Modifier.size(58.dp))
+                Cover(media, 12.dp, Modifier.size(58.dp).then(if (onCover != null && media.art != null) Modifier.clip(cut(12.dp)).clickable(onClickLabel = "Fill the screen", onClick = onCover) else Modifier))
                 Spacer(Modifier.width(12.dp))
                 SongName(media, media.playing, 16, Modifier.weight(1f))
                 // At rest they were six dots that looked like a part of the title.
@@ -384,5 +392,39 @@ private fun OutputMark(modifier: Modifier, size: Dp, color: Color) = Box(modifie
 internal fun Context.chooseOutput() {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
         runCatching { MediaRouter2.getInstance(this).showSystemOutputSwitcher() }
+    }
+}
+
+/**
+ * The cover of what plays over the whole lock screen, as wide as that, with its own colours above and below it. It comes and goes with a tap on the small one and stays away while
+ * nothing plays.
+ */
+@Composable
+internal fun LargeCover(media: Media?, modifier: Modifier = Modifier) {
+    val art = media?.art
+    val there = remember { Animatable(0f) }
+    LaunchedEffect(LockScreen.largeCover && art != null) { there.animateTo(if (LockScreen.largeCover && art != null) 1f else 0f, iosSpring(0.42f, 1f)) }
+    // It is drawn until it has gone.
+    var last by remember { mutableStateOf(media) }
+    LaunchedEffect(media) { if (art != null) last = media }
+    val shown by remember { derivedStateOf { there.value > 0.002f } }
+    val song = (if (art != null) media else last)?.takeIf { shown } ?: return
+    val picture = song.art ?: return
+    Box(modifier.fillMaxSize().graphicsLayer { alpha = there.value.coerceIn(0f, 1f) }.background(Color.Black)) {
+        song.haze?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f)))
+        Image(
+            picture, "Album cover, large", contentScale = ContentScale.Crop,
+            modifier = Modifier.align(BiasAlignment(0f, -0.12f)).fillMaxWidth().aspectRatio(1f).graphicsLayer {
+                val size = 0.9f + 0.1f * there.value
+                scaleX = size
+                scaleY = size
+                compositingStrategy = CompositingStrategy.Offscreen
+            }.drawWithContent {
+                drawContent()
+                // Its upper and lower edges melt into its own colours.
+                drawRect(Brush.verticalGradient(0f to Color.Transparent, 0.14f to Color.Black, 0.80f to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
+            }
+        )
     }
 }

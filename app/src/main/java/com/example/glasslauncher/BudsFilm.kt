@@ -141,7 +141,7 @@ internal object BudsFilm {
     var there by mutableStateOf(false)
         private set
     private fun file(context: Context) = File(context.filesDir, "buds/film.mp4")
-    private fun notes(context: Context) = context.getSharedPreferences("buds_film", Context.MODE_PRIVATE)
+    private fun notes(context: Context) = context.notes("buds_film")
 
     fun init(context: Context) {
         there = file(context).length() > 0L

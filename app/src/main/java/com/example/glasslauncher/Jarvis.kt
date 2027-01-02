@@ -45,7 +45,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 internal object Jarvis {
     private lateinit var app: Context
-    private val store by lazy { app.getSharedPreferences("jarvis", Context.MODE_PRIVATE) }
+    private val store by lazy { app.notes("jarvis") }
     private val memory get() = File(app.filesDir, "jarvis")
     private val one = Mutex()
 

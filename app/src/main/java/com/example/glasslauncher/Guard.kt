@@ -253,7 +253,7 @@ internal object Arrivals {
     @Synchronized
     fun init(context: Context) {
         if (::store.isInitialized) return
-        store = context.applicationContext.getSharedPreferences("skui_guard", Context.MODE_PRIVATE)
+        store = context.applicationContext.notes("skui_guard")
         known = store.getStringSet("known", null)?.toSet()
         held = store.getStringSet("held", null)?.toSet().orEmpty()
         unopened = store.getStringSet("unopened", null)?.toSet().orEmpty()
@@ -344,7 +344,7 @@ internal object Arrivals {
 /** Keeps note of what of the phone's SKUI has used and when, for its owner to look at. It never leaves the phone. */
 internal object Trace {
     enum class Kind(val title: String) {
-        Microphone("Microphone"), Screen("Pictures of the Screen"), Panel("Samsung’s Buttons"), Place("Location"), Contacts("Contacts"), Calendar("Calendar"), Internet("Internet")
+        Microphone("Microphone"), Screen("Pictures of the Screen"), Panel("Samsung’s Buttons"), Place("Location"), Contacts("Contacts"), Calendar("Calendar"), Internet("Internet"), Order("Pages of Orders")
     }
 
     class Use(val times: Int, val last: Long, val with: List<String>)
@@ -357,7 +357,7 @@ internal object Trace {
     @Synchronized
     fun init(context: Context) {
         if (store != null) return
-        val prefs = context.applicationContext.getSharedPreferences("skui_trace", Context.MODE_PRIVATE)
+        val prefs = context.applicationContext.notes("skui_trace")
         store = prefs
         Kind.entries.forEach { kind ->
             since[kind] = ArrayDeque(prefs.getString(kind.name, "").orEmpty().split(' ').mapNotNull { it.toLongOrNull() })

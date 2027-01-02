@@ -170,6 +170,7 @@ internal object Voyage {
         if (trip.there != 0L) return
         trip.there = SystemClock.uptimeMillis()
         seenBefore = true
+        Gauge.arrived()
     }
 
     var home by mutableStateOf<Home?>(null)

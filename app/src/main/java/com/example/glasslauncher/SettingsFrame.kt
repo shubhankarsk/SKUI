@@ -289,7 +289,7 @@ internal val everySetting: List<Setting> by lazy {
         PhonePage.About, PhonePage.Update, PhonePage.Storage, PhonePage.DateTime, PhonePage.Keyboards, PhonePage.Language, PhonePage.Vpn, PhonePage.Defaults, PhonePage.Everything
     )
     SettingsPage.entries.filter { it != SettingsPage.Root && it != SettingsPage.FocusOne }.map { Setting(it.title, it, it.also) } +
-        PhonePage.entries.map { Setting(it.title, if (it in general) SettingsPage.General else SettingsPage.Root, it.also, it) } +
+        PhonePage.entries.map { Setting(it.title, if (it in general) SettingsPage.General else if (it == PhonePage.TextSize || it == PhonePage.Zoom) SettingsPage.Appearance else SettingsPage.Root, it.also, it) } +
         on(SettingsPage.Appearance, "Light|bright white day theme", "Dark|night black theme mode") +
         on(SettingsPage.Glass, "Fine Tuning|tint frost refraction blur dark glass tilt highlights") +
         on(SettingsPage.Wallpaper, "Customize|photo background lock screen", "Add New Wallpaper|photo background picture", "Dim|dark wallpaper", "Blur Behind Icons|wallpaper") +
@@ -299,12 +299,12 @@ internal val everySetting: List<Setting> by lazy {
             "Double-Tap|gesture lock", "Today View|widgets", "Add to Home Screen|new apps", "Badges on Home Screen|red number notifications", "Badges in App Library",
             "App Library in Dock|drawer", "Weather and Clock on Top|widgets iphone layout", "Reset Home Screen Layout|erase order"
         ) +
-        on(SettingsPage.Controls, "In Every App|quick panel edge", "SKUI Quick Panel Buttons|samsung wifi bluetooth accessibility", "Record the Microphone|screen recording", "Full Resolution|screen recording", "Reset Control Center") +
+        on(SettingsPage.Controls, "Access Within Apps|in every app quick panel edge", "SKUI Quick Panel Buttons|samsung wifi bluetooth accessibility", "Record the Microphone|screen recording", "Full Resolution|screen recording", "Reset Control Center") +
         on(SettingsPage.Island, "Apps Close Into the Island|animation", "Folds After|seconds", "Music|live activity", "Timers|live activity", "Card When They Connect|earbuds buds airpods", "Earbuds Picture|buds photo", "Show Earbud Battery|buds charge") +
         on(SettingsPage.StatusBar, "iOS Status Bar|clock", "Battery Percentage|charge", "In Other Apps|samsung bar black") +
         on(
             SettingsPage.Notices, "Notification Access|permission", "SKUI Lock Screen|cover", "Compact Clock|small", "Customize Lock Screens|font color", "Show Previews When Locked|privacy hide",
-            "Keep Samsung’s Panel Closed", "SKUI Banners|pop-up", "Display As|stack list"
+            "Keep Samsung’s Panel Closed", "SKUI Banners|pop-up", "Display As|stack list count"
         ) +
         on(SettingsPage.Focus, "Add Focus|new custom driving gaming reading", "Do Not Disturb|quiet silence", "Personal|focus", "Work|focus", "Sleep|focus bedtime") +
         on(SettingsPage.Siri, "Try Siri|assistant", "Choose Digital Assistant|side button", "Speak Answers|voice quiet", "Answers from the Web|internet", "Weather City|place", "Use My Location|weather gps where") +
@@ -426,7 +426,11 @@ internal fun Nothing(colors: Palette, sign: ImageVector, title: String, words: S
 
 /** The small coloured square before the name of a page. */
 @Composable
-internal fun PageTile(page: SettingsPage) = Tile(page.sign, page.tint)
+internal fun PageTile(page: SettingsPage) {
+    if (page != SettingsPage.Siri) return Tile(page.sign, page.tint)
+    // Siri has its orb here, in colour, as its app has.
+    Box(Modifier.size(30.dp).background(page.tint, cut(30.dp * Ios.ICON_CORNER)), contentAlignment = Alignment.Center) { SiriOrb(21.dp) }
+}
 
 @Composable
 internal fun Tile(sign: ImageVector, tint: Color) {

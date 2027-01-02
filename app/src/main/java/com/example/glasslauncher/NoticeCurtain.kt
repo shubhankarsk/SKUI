@@ -163,6 +163,7 @@ internal fun NoticeCurtain(
             // Notification Center is the lock screen come down again, with the lock screen's own picture. The higher the list stands, the darker that is.
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = painted() }) {
                 if (cover != null) Image(cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                if (LauncherState.prefs.circuit) CircuitLayer(lively = showing)
                 Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = 1f - (1f - shade) * (1f - 0.12f * (1f - shelf.low(list)))) })
             }
             val lockGlass = remember(lock, shade) { lock?.let { GlassPhoto(it.backdrop, it.frosted, it.light, shade = shade, dim = 0.06f, soft = it.soft) } }

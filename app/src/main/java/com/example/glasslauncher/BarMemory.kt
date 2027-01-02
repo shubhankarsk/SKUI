@@ -14,7 +14,7 @@ internal object BarMemory {
 
     private fun name(app: String, dark: Boolean) = if (dark) "$app dark" else app
 
-    private fun store(context: Context): SharedPreferences = prefs ?: context.getSharedPreferences("bars", Context.MODE_PRIVATE).also { found ->
+    private fun store(context: Context): SharedPreferences = prefs ?: context.notes("bars").also { found ->
         prefs = found
         read(found.getString("known", "").orEmpty()).forEach { (app, colours) -> known[app] = colours }
     }

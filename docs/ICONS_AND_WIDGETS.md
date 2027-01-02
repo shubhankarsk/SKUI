@@ -77,3 +77,25 @@ A folder grows out of its icon and goes back into it (`FolderStage.kt`). Pulled 
 SKUI's widgets were glass in name only: a fixed colour covered 88 to 93% of it, so the slider in Settings changed nothing one could see. How much colour a widget lays over its glass now follows the slider (`GlassMix.coat`): about a sixth of it at Clear, just under half at the first setting, all of it at Tinted. As the colour goes a dark film comes, stronger over a bright photo, so that white words stay readable. Widgets of other apps still draw themselves and do not follow. Settings, Liquid Glass has a preview with two widgets.
 
 The Batteries widget shows earbuds as soon as they are connected. If SKUI may not ask them for their level yet, it says so and a touch asks for that right (Nearby devices). The level is looked for by the name of the sound output, then among connected devices with a similar name, and last in the notification of Samsung's own app.
+
+## Folders as on an iPhone (0.29.3)
+
+- **Making one.** Until 0.29.2 an app had to be held within a quarter of an icon's width from the middle of the icon and its name together, and anything beside that made the icon step aside. Now it is 0.44 of the icon's width from the icon's own middle, and an icon steps aside only for a finger that lingers on its rim. Glass comes up around the icon while it shrinks a little.
+- **Its name** says what is in it, by the same kinds as the App Library: Shopping, Travel, Social. If nothing fits, or the name is taken twice, it is "Folder".
+- **Sorting and taking out.** An app that is held in an open folder can be put in another place there or carried out onto Home in the same movement. Touching an app while editing no longer takes it out.
+- **A single app** may stay in a folder. Only when the last one is carried out is the folder gone.
+
+## A square clock (0.29.3)
+
+Edit Widget of the Clock has Round, Square and Figures. The square one is black with four numbers, and with a city that was chosen it shows its name and how far its time is off. In the wide widget it stands beside the day, or up to four of them side by side. With clear or tinted icons it is glass like the rest.
+
+## Arrangements (0.30)
+
+SKUI Settings, Home Screen, Arrangements. Ready layouts for Personal, Work, Focus, Sleep, Travel, Fitness and Most Used, built from the apps that are on the phone. Each one remembers what its owner changes in it, and a Focus can bring its own. Apps that are on none of the pages are in the App Library. "As It Was Before" brings back the layout from before the first of them.
+
+## More of iOS 27 (0.30)
+
+- An app held in an open folder shows its menu, and comes off once the finger moves. Held at the side of a folder with several pages, it turns the page.
+- Apps that the phone has archived keep their place, with a cloud beside the name. A tap fetches them again. Needs Android 15.
+- A widget for photos, with one picture or several that change.
+

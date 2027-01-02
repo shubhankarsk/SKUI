@@ -28,6 +28,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -80,6 +81,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -106,6 +108,7 @@ import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -140,6 +143,8 @@ private fun hue(color: Color): Color = when (LauncherState.prefs.iconStyle) {
 /** The colours of a widget's glass, from its head to its foot. */
 internal class Tones(val head: Color, val foot: Color, /** How much of the wallpaper they cover. */ val body: Float = 0.93f)
 
+/** The square clock has no light of its own. */
+private val Coal = Tones(c(0xFF000000), c(0xFF000000), 0.94f)
 private val Night = Tones(c(0xFF2C2C30), c(0xFF1A1A1D), 0.88f)
 
 /** The sky of a place by its weather, as iOS paints it behind the figures. */
@@ -271,6 +276,7 @@ private fun Face(kind: OwnWidget, entry: Entry.Widget, enabled: Boolean) {
             OwnWidget.Battery -> context.open(Intent(Intent.ACTION_POWER_USAGE_SUMMARY))
             OwnWidget.Music -> PhoneFeed.media?.packageName?.let { context.packageManager.getLaunchIntentForPackage(it) }?.let { context.open(it) }
             OwnWidget.Weather -> context.open(Intent(Intent.ACTION_WEB_SEARCH).putExtra("query", "weather " + entry.set.ifBlank { LauncherState.prefs.siriCity }))
+            OwnWidget.Photo -> if (entry.set.isEmpty()) PhotoPicks.edit?.invoke(entry.id) else context.open(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_GALLERY))
             OwnWidget.Apps, OwnWidget.Stack -> Unit
         }
     }
@@ -282,6 +288,7 @@ private fun Face(kind: OwnWidget, entry: Entry.Widget, enabled: Boolean) {
                 OwnWidget.Battery -> Batteries(wide)
                 OwnWidget.Music -> Playing(wide, enabled, room)
                 OwnWidget.Weather -> WeatherNow(entry.set, wide, room)
+                OwnWidget.Photo -> PhotoFace(entry, enabled)
                 OwnWidget.Apps -> Suggested(wide, enabled)
                 OwnWidget.Stack -> Unit
             }
@@ -317,9 +324,15 @@ private fun BoxScope.Clocks(set: ClockSet, wide: Boolean) {
     val zones = set.zones.ifEmpty { listOf(here.zone.id) }.take(if (wide) MOST_CLOCKS else 1)
     val first = now.atZone(ZoneId.of(zones.first()))
     if (!wide) {
-        if (set.hands) {
+        val city = zones.first().takeIf { set.zones.isNotEmpty() }
+        if (set.hands && set.square) {
+            // The widget itself is the face, and black as on an iPhone, unless everything on Home is to be clear or of one colour.
+            Skin(Coal)
+            if (LauncherState.prefs.iconStyle != ICON_STYLE_CLEAR && LauncherState.prefs.iconStyle != ICON_STYLE_TINTED) Box(Modifier.matchParentSize().background(Color.Black, cut(pt(Ios.WIDGET_CORNER))))
+            BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { SquareDial(first, minOf(maxWidth, maxHeight), city, here) }
+        } else if (set.hands) {
             Skin(Night)
-            Box(Modifier.fillMaxSize().padding(pt(8f)), contentAlignment = Alignment.Center) { Dial(first, pt(138f), numbers = 12, city = zones.first().takeIf { set.zones.isNotEmpty() }, here) }
+            Box(Modifier.fillMaxSize().padding(pt(8f)), contentAlignment = Alignment.Center) { Dial(first, pt(138f), numbers = 12, city = city, here) }
         } else {
             Skin(hourTones(first.hour)) { if (first.hour !in 5..19) stars() }
             Column(Modifier.fillMaxSize().padding(pt(16f))) {
@@ -333,7 +346,7 @@ private fun BoxScope.Clocks(set: ClockSet, wide: Boolean) {
     }
     if (zones.size == 1) {
         if (set.hands) Skin(Night) else Skin(hourTones(first.hour)) { if (first.hour !in 5..19) stars() }
-        OneClock(first, here, set.hands)
+        OneClock(first, here, set)
         return
     }
     if (set.hands) {
@@ -342,7 +355,8 @@ private fun BoxScope.Clocks(set: ClockSet, wide: Boolean) {
             zones.forEach { zone ->
                 val there = now.atZone(ZoneId.of(zone))
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Dial(there, pt(if (zones.size > 2) 68f else 92f), numbers = if (zones.size > 2) 4 else 12, city = null, here)
+                    val side = pt(if (zones.size > 2) 68f else 92f)
+                    if (set.square) SquareDial(there, side, null, here, framed = true) else Dial(there, side, numbers = if (zones.size > 2) 4 else 12, city = null, here)
                     Spacer(Modifier.height(pt(7f)))
                     Words(zoneCity(zone), 13f, weight = FontWeight.SemiBold)
                     Words(clockApart(there, here), 11f, color = LocalInk.current.quiet)
@@ -379,13 +393,14 @@ private fun BoxScope.Clocks(set: ClockSet, wide: Boolean) {
 
 /** One clock on the wide glass: the time on one side, and the day with the next alarm on the other. */
 @Composable
-private fun OneClock(time: ZonedDateTime, here: ZonedDateTime, hands: Boolean) {
+private fun OneClock(time: ZonedDateTime, here: ZonedDateTime, set: ClockSet) {
+    val hands = set.hands
     val context = LocalContext.current
     val alarm = remember(time.minute) { context.alarmAt() }
     val away = time.offset != here.offset
     Row(Modifier.fillMaxSize().padding(horizontal = pt(14f), vertical = pt(11f)), verticalAlignment = Alignment.CenterVertically) {
         if (hands) {
-            Dial(time, pt(130f), numbers = 12, city = null, here)
+            if (set.square) SquareDial(time, pt(130f), null, here, framed = true) else Dial(time, pt(130f), numbers = 12, city = null, here)
             Spacer(Modifier.width(pt(18f)))
         }
         Column(Modifier.weight(1f).fillMaxHeight().padding(vertical = pt(6f))) {
@@ -503,6 +518,74 @@ private fun Dial(time: ZonedDateTime, side: Dp, numbers: Int, city: String?, her
             drawCircle(face, radius * 0.018f)
         }
     }
+}
+
+/**
+ * A black face with square sides, its marks standing along them all the way round. It has four numbers and, for a [city] that was chosen, that and how far its time
+ * is off. Small, or beside something else, it is a tile of its own, [framed] by a thin light.
+ */
+@Composable
+private fun SquareDial(time: ZonedDateTime, side: Dp, city: String?, here: ZonedDateTime, framed: Boolean = false) {
+    val small = side < pt(80f)
+    val unit = side / 100f
+    Box(Modifier.size(side).semantics { contentDescription = "${time.hour}:${time.minute.toString().padStart(2, '0')}" }, contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val half = size.minDimension / 2f
+            val round = half * (if (framed) 0.4f else 0.3f)
+            if (framed) {
+                drawRoundRect(Color.Black, cornerRadius = CornerRadius(round))
+                drawRoundRect(Color.White.copy(alpha = 0.16f), cornerRadius = CornerRadius(round), style = Stroke(half * 0.014f))
+            }
+            repeat(60) { tick ->
+                val hour = tick % 5 == 0
+                if (small && !hour) return@repeat
+                val way = towards(tick / 60f)
+                val outer = half * 0.9f
+                val inner = half * (if (hour) 0.7f else 0.8f)
+                drawLine(
+                    Color.White.copy(alpha = if (hour) 1f else 0.62f), center + way * alongSquare(way, inner, round * inner / half), center + way * alongSquare(way, outer, round * outer / half),
+                    half * (if (small) 0.045f else if (hour) 0.02f else 0.014f), StrokeCap.Round
+                )
+            }
+        }
+        if (!small) for (hour in listOf(12, 3, 6, 9)) {
+            val way = towards(hour / 12f)
+            val letter = with(LocalDensity.current) { (unit * 13f).toSp() }
+            Text("$hour", color = Color.White, fontSize = letter, lineHeight = letter, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.offset(x = unit * (way.x * 26.5f), y = unit * (way.y * 26.5f)))
+        }
+        if (city != null) {
+            Words(zoneCity(city).take(3).uppercase(), 10.5f, Modifier.offset(y = unit * -14.5f), FontWeight.SemiBold, Color.White)
+            if (time.offset != here.offset) Words(clockApart(time, here).substringAfter(", ", ""), 12f, Modifier.offset(y = unit * 12f), FontWeight.Medium, Color.White)
+        }
+        Canvas(Modifier.fillMaxSize()) {
+            val half = size.minDimension / 2f
+            fun hand(turn: Float, length: Float) {
+                val way = towards(turn)
+                drawLine(Color.White, center, center + way * (half * 0.2f), half * 0.034f, StrokeCap.Round)
+                drawLine(Color.Black.copy(alpha = 0.5f), center + way * (half * 0.2f), center + way * (half * length), half * 0.1f, StrokeCap.Round)
+                drawLine(Color.White, center + way * (half * 0.2f), center + way * (half * length), half * 0.072f, StrokeCap.Round)
+            }
+            hand((time.hour % 12 + time.minute / 60f) / 12f, 0.52f)
+            hand((time.minute + time.second / 60f) / 60f, 0.9f)
+            drawCircle(Color.White, half * 0.056f)
+            val way = towards(time.second / 60f)
+            drawLine(Orange, center - way * (half * 0.17f), center + way * (half * 0.9f), half * 0.018f, StrokeCap.Round)
+            drawCircle(Orange, half * 0.042f)
+            drawCircle(Color.Black, half * 0.018f)
+        }
+    }
+}
+
+/** How far it is from the middle of a square to its edge in the direction [way]. Its sides are [half] away, and its corners are [round]. */
+private fun alongSquare(way: Offset, half: Float, round: Float): Float {
+    val x = abs(way.x)
+    val y = abs(way.y)
+    val plain = half / maxOf(x, y)
+    val corner = half - round
+    if (x * plain <= corner || y * plain <= corner) return plain
+    // Where the line meets the circle around ([corner], [corner]).
+    val along = (x + y) * corner
+    return along + sqrt((along * along - 2f * corner * corner + round * round).coerceAtLeast(0f))
 }
 
 /** Which way a hand points that has made [turn] of its way around, 0 being straight up. */
@@ -782,7 +865,8 @@ private fun BoxScope.Playing(wide: Boolean, enabled: Boolean, room: Int) {
     if (!wide) {
         Column(Modifier.fillMaxSize().padding(pt(14f))) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Sleeve(media, 66f, 11f)
+                // What it lacks needs the room that the cover has otherwise.
+                Sleeve(media, if (PhoneFeed.connected) 66f else 40f, if (PhoneFeed.connected) 11f else 8f)
                 play(38f)
             }
             Spacer(Modifier.weight(1f))
@@ -1058,7 +1142,7 @@ internal object StackRoom {
 
 /** What is in a stack, kept as one line of text. */
 internal fun stackOf(text: String): List<OwnWidget> =
-    text.split(',').mapNotNull { name -> OwnWidget.entries.firstOrNull { it != OwnWidget.Stack && it.name.equals(name.trim(), ignoreCase = true) } }.distinct()
+    text.split(',').mapNotNull { name -> OwnWidget.entries.firstOrNull { it != OwnWidget.Stack && it != OwnWidget.Photo && it.name.equals(name.trim(), ignoreCase = true) } }.distinct()
         .ifEmpty { listOf(OwnWidget.Weather, OwnWidget.Calendar, OwnWidget.Music, OwnWidget.Battery) }
 
 /** Which widget a stack should show by itself now, or null when none is called for more than the others. */

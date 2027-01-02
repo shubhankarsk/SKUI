@@ -25,9 +25,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.ComposeView
@@ -36,7 +35,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.coerceAtLeast
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -54,14 +52,23 @@ object Bixby {
 
     private val rooms = Regex("setting|preference|onboard|provision|enrol|regist|training|labs|permission|license|agreement|history|webview|tutorial", RegexOption.IGNORE_CASE)
     private var quietUntil = 0L
+    private var quietSince = 0L
 
     /** While its owner sets Bixby up, nothing may come in front of it. */
     fun leaveAlone(millis: Long = 300000L) {
-        quietUntil = SystemClock.elapsedRealtime() + millis
+        quietSince = SystemClock.elapsedRealtime()
+        quietUntil = quietSince + millis
     }
 
+    /** Its owner is back in SKUI, so setting Bixby up is over, however long it took. */
+    fun returned() {
+        if (SystemClock.elapsedRealtime() - quietSince > 1500L) quietUntil = 0L
+    }
+
+    val leftAlone: Boolean get() = SystemClock.elapsedRealtime() <= quietUntil
+
     /** Whether a window of Bixby's with this class [name] can be Bixby at work, and not one of its pages. */
-    fun atWork(name: CharSequence?): Boolean = SystemClock.elapsedRealtime() > quietUntil && !rooms.containsMatchIn(name?.toString()?.substringAfterLast('.').orEmpty())
+    fun atWork(name: CharSequence?): Boolean = !leftAlone && !rooms.containsMatchIn(name?.toString()?.substringAfterLast('.').orEmpty())
 
     /** What its window said the last time, to find out why SKUI understood it wrongly. Kept in memory only. */
     val last = mutableStateListOf<String>()
@@ -74,7 +81,10 @@ object Bixby {
 }
 
 /** Siri's face for what Bixby hears and answers. */
-private class BixbyFace(private val press: (String) -> Unit, private val show: () -> Unit) : SiriFace {
+private class BixbyFace(private val press: (String, Int) -> Unit, private val show: () -> Unit) : SiriFace {
+    private var picks = emptyList<Pick>()
+    private var touchedPicks by mutableStateOf(emptySet<Pick>())
+    override fun ticked(pick: Pick): Boolean = pick.on ?: (pick in touchedPicks)
     override var phase by mutableStateOf(SiriPhase.Listening)
     override var shown by mutableStateOf(true)
     override var words by mutableStateOf("")
@@ -102,11 +112,17 @@ private class BixbyFace(private val press: (String) -> Unit, private val show: (
             phase = if (reader.thinking) SiriPhase.Thinking else SiriPhase.Listening
             return
         }
-        val buttons = reader.choices.map { name -> SiriButton(name) { press(name) } }
-        if (reply?.say != reader.answer || reply?.buttons?.map { it.label } != reader.choices) {
-            reply = SiriReply(reader.answer, buttons = buttons)
+        if (reply?.say != reader.answer || reply?.buttons?.map { it.label } != reader.choices || picks != reader.picks) {
+            picks = reader.picks
+            val buttons = reader.choices.map { name -> SiriButton(name, main = picks.isNotEmpty()) { press(name, 0) } }
+            // Where Bixby does not say what is ticked, its owner's own touches are remembered.
+            val card = if (picks.isEmpty()) null else SiriCard.Picks(picks) { pick ->
+                if (pick.on == null) touchedPicks = touchedPicks.let { if (pick in it) it - pick else it + pick }
+                press(pick.title, pick.nth)
+            }
+            reply = SiriReply(reader.answer, card = card, buttons = buttons)
         }
-        phase = SiriPhase.Answer
+        phase = if (reader.waits) SiriPhase.Listening else SiriPhase.Answer
     }
 
     override fun tap() = Unit
@@ -144,11 +160,12 @@ internal class BixbyMask(private val service: AccessibilityService, private val 
     private val owner = OverlayOwner { }
     private var view: FrameLayout? = null
     private var job: Job? = null
+    private var looking: Job? = null
     private var ended = -10000L
 
     /** What lay on the screen before Bixby came, and where. */
-    private var still by mutableStateOf<Pair<Bitmap, Rect>?>(null)
-    /** This phone gives no such picture, so the lower part of the screen, where Bixby has its bar, goes dark instead. */
+    private var still by mutableStateOf<Pair<ImageBitmap, Rect>?>(null)
+    /** There is no such picture, so the screen goes dark instead. Bixby's answers reach nearly to its top. */
     private var blind by mutableStateOf(false)
 
     private fun all(): List<AccessibilityWindowInfo> = runCatching { service.windows.toList() }.getOrDefault(emptyList())
@@ -160,15 +177,34 @@ internal class BixbyMask(private val service: AccessibilityService, private val 
 
     /** Something moved in Bixby's window called [name]. */
     fun stir(name: CharSequence?) {
-        if (job?.isActive == true || SystemClock.elapsedRealtime() - ended < 1500L || !Bixby.atWork(name) || SiriHost.atHome?.shown == true) return
-        // Bixby at work lets the app under it show. One of its own pages does not, and is left alone.
-        if (bixby().isEmpty() || front() == null) return
-        begin(null)
+        if (job?.isActive == true || looking?.isActive == true || SystemClock.elapsedRealtime() - ended < 1500L || SiriHost.atHome?.shown == true) return
+        if (Bixby.leftAlone) Bixby.result = "SKUI kept out of the way, because Bixby’s settings had just been opened from here."
+        if (!Bixby.atWork(name)) return
+        // Until 0.29.2 this asked whether the app under Bixby could be seen, for under one of Bixby's pages it cannot. But Android does not tell of a window that is
+        // wholly covered, and the Bixby of One UI 9 covers the whole screen also while it listens. So its own words tell now.
+        looking = scope.launch {
+            val since = SystemClock.elapsedRealtime()
+            var texts = emptyList<String>()
+            while (SystemClock.elapsedRealtime() - since < 1200L) {
+                val works = withContext(Dispatchers.Default) {
+                    val here = bixby()
+                    texts = here.flatMap { read(it) }.map { it.text }
+                    here.isNotEmpty() && (BixbyReader.atWork(texts) || front() != null && !BixbyReader.isPage(texts))
+                }
+                if (works) return@launch begin(null)
+                delay(30L)
+            }
+            if (texts.isEmpty()) return@launch
+            Bixby.last.clear()
+            Bixby.note(texts)
+            Bixby.result = if (BixbyReader.isPage(texts)) "Bixby showed one of its pages." else "Bixby was there, but did not say that it listens, so SKUI kept out of its way."
+        }
     }
 
     /** Siri has been called in SKUI. Bixby is started behind a picture that is taken before it can be seen at all. */
     fun call() {
         if (job?.isActive == true) return
+        looking?.cancel()
         HeySiri.offer(null)
         begin { launchBixby(service) }
     }
@@ -177,23 +213,29 @@ internal class BixbyMask(private val service: AccessibilityService, private val 
         job = scope.launch {
             val reader = BixbyReader()
             var open = false
-            val face = BixbyFace(press = { press(it) }, show = { open = true })
-            val before = front()?.let { owned(it) }
+            val face = BixbyFace(press = { name, nth -> press(name, nth) }, show = { open = true })
+            val before = front()?.let { owned(it) } ?: if (SiriHost.beneath != null) service.packageName else null
             Bixby.last.clear()
             still = null
             blind = false
             try {
                 if (start != null) {
                     val metrics = service.resources.displayMetrics
-                    still = photograph()?.let { it to Rect(0, 0, it.width.coerceAtLeast(1), it.height.coerceAtLeast(metrics.heightPixels)) }
+                    still = photograph()?.let { it.asImageBitmap() to Rect(0, 0, it.width.coerceAtLeast(1), it.height.coerceAtLeast(metrics.heightPixels)) }
+                } else {
+                    // With the picture there from its first moment there is nothing dark to be seen in between.
+                    withTimeoutOrNull(260L) { cover() }
                 }
-                if (!raise(face)) return@launch
+                if (!raise(face)) {
+                    Bixby.result = "Android did not let SKUI lie in front of Bixby."
+                    return@launch
+                }
                 if (start != null) {
                     if (!start()) {
                         Bixby.result = "Bixby could not be started."
                         face.end()
                     }
-                } else {
+                } else if (still == null) {
                     launch { cover() }
                 }
                 follow(face, reader, before, expected = start != null) { open }
@@ -204,31 +246,24 @@ internal class BixbyMask(private val service: AccessibilityService, private val 
         }
     }
 
-    /** Takes the picture of the app under Bixby alone, which Android can do since version 14. */
+    /** Home draws itself. Of another app Android gives a picture without Bixby since version 14, unless Bixby covers all of it. Then it is the whole screen, out of focus. */
     private suspend fun cover() {
-        val under = front()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && under != null) {
-            val place = Rect().also { under.getBoundsInScreen(it) }
-            val shot = CompletableDeferred<Bitmap?>()
-            runCatching {
-                service.takeScreenshotOfWindow(under.id, service.mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
-                    override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
-                        val buffer = screenshot.hardwareBuffer
-                        shot.complete(runCatching { Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace) }.getOrNull())
-                        buffer.close()
-                    }
-
-                    override fun onFailure(errorCode: Int) {
-                        shot.complete(null)
-                    }
-                })
-            }.onFailure { shot.complete(null) }
-            withTimeoutOrNull(500L) { shot.await() }?.let {
-                still = it to place
-                return
+        val metrics = service.resources.displayMetrics
+        val whole = Rect(0, 0, metrics.widthPixels, metrics.heightPixels)
+        val seen = if (SiriHost.beneath != null) HomeFace.whole?.invoke() else (service as? PanelHands)?.underBixby()?.asImageBitmap()
+        if (seen != null) {
+            still = seen to whole
+            return
+        }
+        val soft = photograph()?.let { shot ->
+            withContext(Dispatchers.Default) {
+                runCatching {
+                    val small = Bitmap.createScaledBitmap(shot.copy(Bitmap.Config.ARGB_8888, false), 54, (54f * shot.height / shot.width.coerceAtLeast(1)).toInt().coerceAtLeast(1), true)
+                    blurred(small, 6).asImageBitmap()
+                }.getOrNull()
             }
         }
-        blind = true
+        if (soft != null) still = soft to whole else blind = true
     }
 
     private suspend fun follow(face: BixbyFace, reader: BixbyReader, before: String?, expected: Boolean, open: () -> Boolean) {
@@ -255,7 +290,10 @@ internal class BixbyMask(private val service: AccessibilityService, private val 
                     Bixby.result = "Bixby was shown because the card was pulled down."
                     return face.end()
                 }
-                came && missing > 500L -> return stay(face, reader)
+                came && missing > 400L -> {
+                    if (!read) Bixby.result = "Bixby came up and closed again before it had written anything."
+                    return stay(face, reader)
+                }
                 !came && now - since > 3500L -> {
                     Bixby.result = "Bixby did not come up."
                     return face.end()
@@ -299,34 +337,46 @@ internal class BixbyMask(private val service: AccessibilityService, private val 
     private fun read(window: AccessibilityWindowInfo): List<Said> {
         val out = ArrayList<Said>()
         val place = Rect()
-        fun walk(node: AccessibilityNodeInfo, depth: Int, tap: Boolean) {
+        var rows = 0
+        /** Whether something in this row can be ticked, and is. */
+        fun ticked(node: AccessibilityNodeInfo, depth: Int): Boolean? {
+            if (node.isCheckable) return node.isChecked
+            if (depth < 4) for (index in 0 until node.childCount) runCatching { node.getChild(index) }.getOrNull()?.let { child -> ticked(child, depth + 1)?.let { return it } }
+            return null
+        }
+        fun walk(node: AccessibilityNodeInfo, depth: Int, tap: Boolean, row: Int, on: Boolean?) {
             if (depth > 30 || out.size > 120) return
             val taps = tap || node.isClickable
+            val own = if (node.isClickable) rows++ else row
+            val tick = if (node.isClickable) ticked(node, 0) else on
             val kind = node.className?.toString().orEmpty()
             val text = node.text?.toString().orEmpty().ifEmpty { if (node.childCount == 0) node.contentDescription?.toString().orEmpty() else "" }
             if (text.isNotBlank() && node.isVisibleToUser) {
                 node.getBoundsInScreen(place)
-                out.add(Said(text, place.top, taps, node.isEditable || kind.endsWith("EditText")))
+                out.add(Said(text, place.top, taps, node.isEditable || kind.endsWith("EditText"), own, tick))
             }
-            for (index in 0 until node.childCount) runCatching { node.getChild(index) }.getOrNull()?.let { walk(it, depth + 1, taps) }
+            for (index in 0 until node.childCount) runCatching { node.getChild(index) }.getOrNull()?.let { walk(it, depth + 1, taps, own, tick) }
         }
-        runCatching { window.root }.getOrNull()?.let { walk(it, 0, false) }
+        runCatching { window.root }.getOrNull()?.let { walk(it, 0, false, -1, null) }
         return out
     }
 
-    /** Taps in Bixby's window what is called [name] there. */
-    private fun press(name: String) {
+    /** Taps in Bixby's window what is called [name] there, the [nth] of them if there are several. */
+    private fun press(name: String, nth: Int) {
         var done = false
+        var left = nth
         fun walk(node: AccessibilityNodeInfo, depth: Int) {
             if (done || depth > 30) return
-            if (node.text?.toString()?.trim() == name || node.contentDescription?.toString()?.trim() == name) {
+            val own = (node.text ?: node.contentDescription)?.toString()?.trim()
+            if (own == name || own?.startsWith("$name,") == true || node.contentDescription?.toString()?.trim() == name) {
+                if (left-- > 0) return
                 var button: AccessibilityNodeInfo? = node
                 while (button != null && !button.isClickable) button = button.parent
-                if (button?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) done = true
+                done = button?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
             }
             for (index in 0 until node.childCount) runCatching { node.getChild(index) }.getOrNull()?.let { walk(it, depth + 1) }
         }
-        bixby().forEach { window -> runCatching { window.root }.getOrNull()?.let { walk(it, 0) } }
+        scope.launch(Dispatchers.Default) { bixby().forEach { window -> runCatching { window.root }.getOrNull()?.let { walk(it, 0) } } }
     }
 
     private suspend fun raise(face: BixbyFace): Boolean {
@@ -345,14 +395,8 @@ internal class BixbyMask(private val service: AccessibilityService, private val 
                             clipRect(top = inset.toPx()) {
                                 if (picture != null) {
                                     val (image, place) = picture
-                                    drawImage(image.asImageBitmap(), dstOffset = IntOffset(place.left, place.top), dstSize = IntSize(place.width(), place.height()))
-                                } else if (dark > 0f) {
-                                    val top = size.height * 0.45f
-                                    drawRect(
-                                        Brush.verticalGradient(0f to Color.Transparent, 0.3f to Color.Black.copy(alpha = 0.97f * dark), startY = top, endY = size.height),
-                                        Offset(0f, top), Size(size.width, size.height - top)
-                                    )
-                                }
+                                    drawImage(image, dstOffset = IntOffset(place.left, place.top), dstSize = IntSize(place.width(), place.height()))
+                                } else if (dark > 0f) drawRect(Color.Black.copy(alpha = 0.98f * dark))
                             }
                         }
                     ) { Lettered { SiriStage(face, null, rememberIslandTop()) } }
@@ -386,6 +430,7 @@ internal class BixbyMask(private val service: AccessibilityService, private val 
     }
 
     fun end() {
+        looking?.cancel()
         job?.cancel()
         view?.let { frame -> runCatching { windows.removeView(frame) } }
         view = null

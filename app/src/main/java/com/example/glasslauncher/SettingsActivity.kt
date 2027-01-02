@@ -102,23 +102,28 @@ internal enum class SettingsPage(val title: String, val sign: ImageVector, val t
     Root("Settings", Signs.Settings, Color(0xFF8E8E93)),
     Appearance("Appearance", Signs.Contrast, Color(0xFF1C1C1E), "light dark theme look"),
     Wallpaper("Wallpaper", Signs.Wallpaper, Color(0xFF32ADE6), "photo background picture"),
+    Circuit("Groblin", Signs.AutoAwesome, Color(0xFF1C1C1E), "theme veins neon hacked takeover alien green glow dark"),
     Glass("Liquid Glass", Signs.BlurOn, Color(0xFF5E5CE6), "transparent blur clear tinted opacity"),
     Icons("App Icons", Signs.Apps, Color(0xFFFF9F0A), "icon pack theme"),
-    Home("Home Screen", Signs.GridView, Color(0xFF0A84FF), "app library drawer layout widgets"),
+    Home("Home Screen & App Library", Signs.GridView, Color(0xFF0A84FF), "app library drawer layout widgets"),
+    Sets("Arrangements", Signs.GridView, Color(0xFF0A84FF), "layout personal work focus sleep pages arrange tidy most used"),
     Hidden("Hidden Apps", Signs.VisibilityOff, Color(0xFF636366), "secret private"),
     Controls("Control Center", Signs.Tune, Color(0xFF8E8E93), "quick panel wifi bluetooth"),
     Aod("Always On Display", Signs.ScreenLockPortrait, Color(0xFF1C1C1E), "aod lock screen off clock standby"),
+    Orders("Orders and Rides", Signs.Smartphone, Color(0xFF1C1C1E), "delivery food toing swiggy zomato blinkit uber ola"),
     Island("Dynamic Island", Signs.Smartphone, Color(0xFF1C1C1E), "live activity earbuds"),
     StatusBar("Status Bar", Signs.SignalCellularAlt, Color(0xFF30B0C7), "clock battery"),
     Notices("Notifications", Signs.Notifications, Color(0xFFFF3B30), "lock screen banners"),
-    Siri("Siri", Signs.Mic, Color(0xFFBF5AF2), "assistant ask"),
+    Siri("Siri", Signs.SiriMark, Color(0xFF17171B), "assistant ask"),
     Jarvis("Jarvis", Signs.Jarvis, Color(0xFF1D2A44), "assistant ai learn battery alarm"),
+    JarvisTalk("Ask Jarvis", Signs.Jarvis, Color(0xFF1D2A44), "language model ai chat write rewrite translate explain"),
     HeySiri("Hey Siri", Signs.GraphicEq, Color(0xFF5E5CE6), "wake bixby listen"),
     Voice("Siri Voice", Signs.RecordVoiceOver, Color(0xFFFF2D55), "speech english"),
     Focus("Focus", Signs.Bedtime, Color(0xFF5856D6), "do not disturb dnd modes sleep work personal schedule quiet"),
     FocusOne("", Signs.Bedtime, Color(0xFF5856D6)),
     Motion("Motion & Touch", Signs.TouchApp, Color(0xFF34C759), "animation speed haptics"),
-    Sounds("Sounds", Signs.VolumeUp, Color(0xFFFF2D55), "noise ringtone tones"),
+    Gauge("How Apps Open", Signs.Timer, Color(0xFF34C759), "smooth lag slow frames memory performance speed"),
+    Sounds("Sounds & Haptics", Signs.VolumeUp, Color(0xFFFF2D55), "noise ringtone tones"),
     Access("Permissions", Signs.Security, Color(0xFF0A84FF), "allow accessibility"),
     Security("Fingerprint & Security", Signs.Fingerprint, Color(0xFF34C759), "touch id lock privacy"),
     Banks("Bank Apps", Signs.AccountBalance, Color(0xFF34C759), "upi phonepe paytm gpay money payment panels off"),
@@ -134,11 +139,14 @@ internal enum class SettingsPage(val title: String, val sign: ImageVector, val t
 
     /** Where Back leads. */
     val up: SettingsPage get() = when (this) {
-        Hidden -> Home
+        Hidden, Sets -> Home
         HeySiri, Voice -> Siri
         FocusOne -> Focus
         Banks -> Security
-        Glass, Icons, Wallpaper -> Appearance
+        Orders -> Island
+        JarvisTalk -> Jarvis
+        Gauge -> Motion
+        Glass, Icons, Wallpaper, Circuit -> Appearance
         else -> Root
     }
 }
@@ -200,6 +208,7 @@ class SettingsActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        Bixby.returned()
         tellPaper()
     }
 
@@ -505,8 +514,17 @@ internal fun SettingsScreen(
                     Footer(colors, "For the whole phone. Where Samsung does not let SKUI change it, its own page for it opens.")
                     Group(colors) {
                         NavRow(colors, "Liquid Glass", GlassMix.name()) { page = SettingsPage.Glass }
+                        Line(colors)
+                        NavRow(colors, "Groblin", if (prefs.circuit) "On" else "Off") { page = SettingsPage.Circuit }
                     }
                     Footer(colors, "Liquid Glass dynamically adapts to the content beneath it.")
+                    Group(colors) {
+                        listOf(PhonePage.TextSize, PhonePage.Zoom).forEachIndexed { index, one ->
+                            if (index > 0) Line(colors)
+                            NavRow(colors, one.title) { one.way(context)?.let { context.open(it) } }
+                        }
+                    }
+                    Footer(colors, "Text Size, with Bold Text, and Display Zoom are on your phone's own page.")
                     Group(colors) {
                         NavRow(colors, "App Icons", iconLook(prefs)) { page = SettingsPage.Icons }
                         Line(colors)
@@ -579,14 +597,18 @@ internal fun SettingsScreen(
                         PaneSign(colors.secondary, solid = false)
                         Spacer(Modifier.width(10.dp))
                         Box(Modifier.weight(1f)) {
-                            IosSlider(GlassMix.density(prefs.glassTint), "Liquid Glass, from clear to tinted", marks = GlassMix.marks) {
-                                LauncherState.update(prefs.copy(glassTint = it * GlassMix.FULL, glassBlur = 1 + (it * 9).roundToInt()))
-                            }
+                            IosSlider(GlassMix.slide(), "Liquid Glass, ${GlassMix.name()}", marks = GlassMix.marks) { LauncherState.update(GlassMix.at(it)) }
                         }
                         Spacer(Modifier.width(10.dp))
                         PaneSign(colors.secondary, solid = true)
                     }
-                    Spacer(Modifier.height(28.dp))
+                    // Each word is under its dot, and leads there.
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        listOf("More Clear", "Default", "More Tinted").forEachIndexed { index, word ->
+                            Text(word, color = colors.secondary, fontSize = 13.sp, modifier = Modifier.clip(CircleShape).clickable { LauncherState.update(GlassMix.at(GlassMix.marks[index])) }.padding(8.dp))
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
                     Footer(colors, "Clear is more transparent. Tinted is more opaque and makes words easier to read.")
                     Segments(colors, glassPlaces, place) { place = it }
                     Spacer(Modifier.height(24.dp))
@@ -665,8 +687,10 @@ internal fun SettingsScreen(
                         SwitchRow(colors, "App Labels", prefs.showAppLabels) {
                             LauncherState.update(prefs.copy(showAppLabels = it))
                         }
+                        Line(colors)
+                        SwitchRow(colors, "iPhone Names", prefs.iosNames) { LauncherState.update(prefs.copy(iosNames = it)) }
                     }
-                    Footer(colors, "iOS Icon Shape gives every app the same rounded shape. Turn it off to keep your theme's own icons.")
+                    Footer(colors, "iOS Icon Shape gives every app the same rounded shape. Turn it off to keep your theme's own icons. iPhone Names calls Play Store, Gallery, My Files, Samsung Notes, Gmail and Bixby App Store, Photos, Files, Notes, Mail and Siri. Search finds them by both.")
                     val packs by produceState<List<Pair<String, String>>?>(null) {
                         while (true) {
                             // One may be installed while this page waits.
@@ -708,6 +732,7 @@ internal fun SettingsScreen(
                         "Hold an empty spot to edit: drag icons and widgets, pull a widget's corner to resize it, and use Edit for more widgets, hiding " +
                             "pages, undo and redo. While you carry an app, tap others with a second finger to take them along, or swipe with it to turn the page."
                     )
+                    Group(colors) { NavRow(colors, "Arrangements", HomeSet.of(HomeSets.now)?.title.orEmpty()) { go(SettingsPage.Sets) } }
                     GroupTitle(colors, "Gestures")
                     Group(colors) {
                         StepRow(colors, "Pull Down", listOf("Search or Ask", "Notifications", "Nothing"), prefs.homePull) { LauncherState.update(prefs.copy(homePull = it)) }
@@ -752,6 +777,8 @@ internal fun SettingsScreen(
                     Footer(colors, "Weather and Clock on Top puts both widgets at the head of the first page, as on a new iPhone, and moves your apps down in their order. Nothing is removed, and the same button puts everything back.")
                 }
 
+                SettingsPage.Sets -> SetSettings(colors)
+
                 SettingsPage.Hidden -> {
                     val gone = LauncherState.everyApp.filter { it.key in prefs.hiddenApps }.sortedBy { it.label.lowercase() }
                     if (gone.isEmpty()) Nothing(colors, Signs.VisibilityOff, "No Hidden Apps", "Hold an app on the Home Screen and choose Hide App.") else Group(colors) {
@@ -781,7 +808,7 @@ internal fun SettingsScreen(
                 SettingsPage.Controls -> {
                     var done by remember { mutableStateOf(false) }
                     Group(colors) {
-                        SwitchRow(colors, "In Every App", prefs.edgePanels) { LauncherState.update(prefs.copy(edgePanels = it)) }
+                        SwitchRow(colors, "Access Within Apps", prefs.edgePanels) { LauncherState.update(prefs.copy(edgePanels = it)) }
                     }
                     Footer(
                         colors,
@@ -871,7 +898,7 @@ internal fun SettingsScreen(
                     GroupTitle(colors, "Live Activities")
                     Group(colors) {
                         val kinds = listOf(
-                            LiveKind.Music to "Music", LiveKind.Timer to "Timers", LiveKind.Route to "Directions", LiveKind.Call to "Calls", LiveKind.Delivery to "Deliveries and Rides", LiveKind.Progress to "Downloads",
+                            LiveKind.Music to "Music", LiveKind.Timer to "Timers", LiveKind.Alarm to "Alarms", LiveKind.Route to "Directions", LiveKind.Call to "Calls", LiveKind.Delivery to "Deliveries and Rides", LiveKind.Progress to "Downloads",
                             LiveKind.Torch to "Flashlight", LiveKind.Record to "Recordings"
                         )
                         kinds.forEachIndexed { index, (kind, name) ->
@@ -880,6 +907,7 @@ internal fun SettingsScreen(
                             SwitchRow(colors, name, prefs.islandHides and bit == 0) { LauncherState.update(prefs.copy(islandHides = if (it) prefs.islandHides and bit.inv() else prefs.islandHides or bit)) }
                         }
                     }
+                    Group(colors) { NavRow(colors, "Orders and Rides", if (prefs.orderPages) "Pages Too" else "") { go(SettingsPage.Orders) } }
                     GroupTitle(colors, "Announcements")
                     Group(colors) {
                         listOf(1 to "Charging and Low Battery", 2 to "Headphones", 4 to "Focus", 8 to "Ring and Vibrate").forEachIndexed { index, (bit, name) ->
@@ -1008,7 +1036,9 @@ internal fun SettingsScreen(
                         Line(colors)
                         SwitchRow(colors, "SKUI Banners", prefs.banners) { LauncherState.update(prefs.copy(banners = it)) }
                         Line(colors)
-                        StepRow(colors, "Display As", listOf("Stacks", "List"), if (prefs.noticeList) 1 else 0) { LauncherState.update(prefs.copy(noticeList = it == 1)) }
+                        StepRow(colors, "Display As", listOf("Count", "Stack", "List"), if (prefs.noticeCount) 0 else if (prefs.noticeList) 2 else 1) {
+                            LauncherState.update(prefs.copy(noticeList = it == 2, noticeCount = it == 0))
+                        }
                     }
                     Footer(
                         colors,
@@ -1281,6 +1311,7 @@ internal fun SettingsScreen(
                                 "there from the start. It is a still picture, needs no permission, and shows only the photo on a locked phone. In Android's page choose Home screen."
                         )
                     }
+                    Group(colors) { NavRow(colors, "How Apps Open") { go(SettingsPage.Gauge) } }
                     if (prefs.unlockAnimation) {
                         Group(colors) { ActionRow("Preview Unlock Animation", colors.link, onReplay) }
                     }
@@ -1404,6 +1435,14 @@ internal fun SettingsScreen(
 
                 SettingsPage.Banks -> BankSettings(colors)
 
+                SettingsPage.Orders -> OrderSettings(colors)
+
+                SettingsPage.Gauge -> GaugeSettings(colors)
+
+                SettingsPage.Circuit -> CircuitSettings(colors) { 
+                    context.open(Intent(context, MainActivity::class.java).setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+
                 SettingsPage.General -> GeneralPages(colors)
 
                 SettingsPage.Aod -> AodPage(colors)
@@ -1412,7 +1451,9 @@ internal fun SettingsScreen(
 
                 SettingsPage.FocusOne -> OneFocus(colors) { page = page.up }
 
-                SettingsPage.Jarvis -> JarvisPage(colors)
+                SettingsPage.Jarvis -> JarvisPage(colors) { go(SettingsPage.JarvisTalk) }
+
+                SettingsPage.JarvisTalk -> JarvisTalkPage(colors)
 
                 SettingsPage.Backup -> {
                     Group(colors) {
@@ -1514,6 +1555,15 @@ internal fun NavRow(colors: Palette, label: String, value: String = "", page: Se
         Text(label, color = colors.text, fontSize = 17.sp, modifier = Modifier.weight(1f))
         if (value.isNotEmpty()) Text(value, color = colors.secondary, fontSize = 17.sp, maxLines = 1)
         Onward(colors)
+    }
+}
+
+/** Something to be read, and nothing to be tapped. */
+@Composable
+internal fun FactRow(colors: Palette, label: String, value: String) {
+    Row(Modifier.fillMaxWidth().heightIn(min = ROW).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = colors.text, fontSize = 17.sp, modifier = Modifier.weight(1f))
+        Text(value, color = colors.secondary, fontSize = 17.sp, maxLines = 1)
     }
 }
 

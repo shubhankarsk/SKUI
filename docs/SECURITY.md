@@ -43,11 +43,17 @@ SKUI Panels is also told that a window of the system interface has opened. It st
 
 ## The key that signs SKUI
 
-Android installs an update over SKUI only if it is signed with the same key. That key lay unencrypted in the build cache of this public repository. GitHub's documentation warns against secrets in a cache, because a pull request from a stranger can read it. With the key and a trick to have a file installed, somebody could replace SKUI.
+Android installs an update over SKUI only if it is signed with the same key.
 
-The build file that goes with 0.24 locks the key with the repository secret `SIGNING_PASSWORD` (AES-256, a million rounds), puts it into `signing/skui.key`, and deletes the open copy. It stays the same key, so updates still install. Two further changes: the job that runs Gradle can change nothing in the repository, and every action is pinned to one exact version. The steps for the key ran on the bench: without a password, with one that is too short, with the wrong one and with the right one.
+**What was wrong until 2 January 2027.** The build was meant to keep its key in GitHub's cache, as `~/.android/debug.keystore`. These notes said that it lay open there. Both were wrong. GitHub's machines set `XDG_CONFIG_HOME`, and the Android build tools then keep the key in `~/.config/.android` instead. So nothing was ever kept, and every build was signed with a new key that was thrown away with the machine. Nobody could have read it, and no update could install over the one before.
 
-Whether the key was read before: a stranger could only have got at it through a pull request, and until 1 January 2027 there has never been one in this repository (`git ls-remote` lists them all, closed ones too). Whoever is given write access could read it as well. A new key would close that too, but means removing SKUI and installing it anew.
+**Now.** The build file makes one key of SKUI's own (RSA, 4096 bits), once. It is locked with the repository secret `SIGNING_PASSWORD` (AES-256, a million rounds) and kept as `signing/skui.key`. `ANDROID_USER_HOME` tells the build where it lies. After every build the certificate in the finished APK is compared with that key, and an APK signed with any other is not handed out.
+
+- The first APK with this key needs SKUI removed from the phone once. Save a backup before.
+- If the secret is lost or changed, the key cannot be opened any more, and SKUI would have to be installed anew once more.
+- The job that runs Gradle can change nothing in the repository, and every action is pinned to one exact version.
+
+The steps for the key ran on the bench against a copy of the repository: without a password, with one that is too short, with the right one, a second time, with a wrong one, and with an APK that carries another key. The Gradle build itself cannot run there.
 
 ## Limits
 
@@ -114,10 +120,18 @@ The whole source, the manifest, the build and the repository were gone through o
 | Libraries | Google’s Jetpack and JetBrains’ Kotlin, from their official stores. Nothing else |
 | What other apps can open | Home, Settings (its first page), Siri (a call then needs a touch), and the wallpaper, which only the system can bind to |
 | Code loaded from elsewhere, web pages inside the app, words in the log | None |
-| The key of the build | **Still lies open in the build's cache**, until the build file that goes with 0.24 is in place. See "The key that signs SKUI". A cache that is not used for seven days is also deleted, and then no update would install over SKUI any more |
+| The key of the build | Was a new one for every build, and never kept. Found and put right the day after, see "The key that signs SKUI" |
 
 New and closed before it was delivered: for an app that a Focus allows, SKUI plays the sound of its notification. The address of that sound comes from the other app, which could have named one on the internet and so have had SKUI fetch it. Only sounds on the phone are played.
 
 Focus needed no new permission. Do Not Disturb Access was in the list before, for the old switch.
 
 What this cannot say: the finished APK was not looked at, only what it is built from. And no check finds everything.
+
+## Since 0.30
+
+- **No new permission.**
+- **Jarvis's language model** comes from huggingface.co, one address with one version of the file, and only after a tap on Download. Its SHA-256 is checked before it is used. It runs in an isolated process without internet, files or permissions.
+- **Also Read the Order's Page** (Settings, Dynamic Island, Deliveries) is off at first. With it on, SKUI Quick Panel Buttons looks through the words on the page of a known delivery app while that is open, for the time and the state of the order. Nothing of it is stored or sent. Bank apps and every other app are never read.
+- **Settings of the app in front**, in Control Center: SKUI opens the page an app itself offers to others, or Android's page about it. It cannot see or change what is there.
+- **Groblin's readings** are two counters that Android gives to every app without a permission: how many bytes the whole phone has loaded and sent, and how much memory is in use. They tell nothing about which app, which site or what. They are read once a second while Home is in sight, and not stored or sent.

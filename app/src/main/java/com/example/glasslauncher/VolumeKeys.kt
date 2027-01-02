@@ -25,6 +25,12 @@ object VolumeKeys {
     /** Android has not let SKUI change the volume over other apps even once, so the buttons are Samsung's again. */
     var refused by mutableStateOf(false)
         private set
+    /** A slider for the volume is in view, and moves instead of the island. */
+    var inPanel = false
+        set(value) {
+            field = value
+            if (value) showing = false
+        }
     private val main = Handler(Looper.getMainLooper())
     private val hide = Runnable { showing = false }
 
@@ -42,6 +48,8 @@ object VolumeKeys {
 
     private fun show(audio: AudioManager) {
         level = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        LoudPhone.changed()
+        if (inPanel) return
         showing = true
         main.removeCallbacks(hide)
         main.postDelayed(hide, 1700L)

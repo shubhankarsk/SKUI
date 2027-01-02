@@ -52,7 +52,7 @@ object IslandGate {
     fun activityOf(packageName: String): String? {
         val prefs = LauncherState.prefs
         if (!prefs.showIsland || !prefs.islandTakesApps) return null
-        PhoneFeed.media?.let { if (it.packageName == packageName && it.playing && shows(LiveKind.Music)) return MUSIC }
+        PhoneFeed.playing?.let { if (it.packageName == packageName && it.playing && shows(LiveKind.Music)) return MUSIC }
         val now = System.currentTimeMillis()
         return PhoneFeed.notices.firstOrNull { it.packageName == packageName && it.live != null && !it.live.over(now) && shows(it.live.kind) }?.key
     }

@@ -264,7 +264,7 @@ fun sizeName(size: Pair<Int, Int>): String = when (size) {
 }
 
 /** What Today View shows until it is edited. */
-private val firstToday = listOf(OwnWidget.Apps to (4 to 2), OwnWidget.Weather to (4 to 2), OwnWidget.Calendar to (2 to 2), OwnWidget.Battery to (2 to 2), OwnWidget.Music to (4 to 2))
+internal val firstToday = listOf(OwnWidget.Apps to (4 to 2), OwnWidget.Weather to (4 to 2), OwnWidget.Calendar to (2 to 2), OwnWidget.Battery to (2 to 2), OwnWidget.Music to (4 to 2))
     .map { (kind, size) -> Entry.Widget("today:" + kind.name.lowercase(), 0, kind.key, kind.title, size.first, size.second) }
 
 /**
@@ -430,14 +430,14 @@ data class HomeLayout(
     /** Puts an app from the App Library back at the end of the Home Screen. */
     fun bringBack(key: String): HomeLayout = copy(home = home + Entry.App(key), away = away - key)
 
-    /** Drops an app onto another app (new folder) or onto a folder (adds to it). */
-    fun merge(dragId: String, targetId: String): HomeLayout {
+    /** Drops an app onto another app (new folder, called [name]) or onto a folder (adds to it). */
+    fun merge(dragId: String, targetId: String, name: String = "Folder"): HomeLayout {
         val dragged = find(dragId) as? Entry.App ?: return this
         val target = find(targetId) ?: return this
         if (dragId == targetId) return this
         val merged = when (target) {
             is Entry.App -> Entry.Folder(
-                "folder:" + UUID.randomUUID(), "Folder", listOf(target.key, dragged.key)
+                "folder:" + UUID.randomUUID(), name, listOf(target.key, dragged.key)
             )
             is Entry.Folder -> target.copy(keys = target.keys + dragged.key)
             is Entry.Widget, is Entry.Break, is Entry.Gap -> return this
@@ -454,16 +454,21 @@ data class HomeLayout(
         return copy(home = apply(home), dock = apply(dock))
     }
 
-    /** Takes an app out of a folder and puts it into the nearest free place on Home. */
-    fun removeFromFolder(folderId: String, key: String): HomeLayout {
+    /** Moves an app of a folder to the place [to] in it. */
+    fun arrange(folderId: String, key: String, to: Int): HomeLayout {
         fun apply(list: List<Entry>) = list.map {
-            if (it is Entry.Folder && it.id == folderId) {
-                val rest = it.keys - key
-                if (rest.size == 1) Entry.App(rest.first()) else it.copy(keys = rest)
-            } else {
-                it
-            }
+            if (it is Entry.Folder && it.id == folderId && key in it.keys) it.copy(keys = (it.keys - key).toMutableList().apply { add(to.coerceIn(0, size), key) }) else it
         }
+        return copy(home = apply(home), dock = apply(dock))
+    }
+
+    /** Takes an app out of a folder and puts it into the nearest free place on Home. As on iOS a folder may hold a single app. Only the last one takes the folder's own place. */
+    fun removeFromFolder(folderId: String, key: String): HomeLayout {
+        val folder = find(folderId) as? Entry.Folder ?: return this
+        if (key !in folder.keys) return this
+        val rest = folder.keys - key
+        fun apply(list: List<Entry>) = list.map { if (it.id != folderId) it else if (rest.isEmpty()) Entry.App(key) else folder.copy(keys = rest) }
+        if (rest.isEmpty()) return copy(home = apply(home), dock = apply(dock))
         val seat = packHome(home).flatten().firstOrNull { it.entry.id == folderId }
         return copy(
             home = placeOn(apply(home), Entry.App(key), seat?.page ?: 0, seat?.let { it.y * GRID_COLUMNS + it.x } ?: 0), dock = apply(dock)
@@ -489,11 +494,7 @@ data class HomeLayout(
             is Entry.Widget -> entry.takeIf { it.key in here || it.key.startsWith(OWN_WIDGET) || it.key.substringBefore('#').endsWith("/") }
             is Entry.Folder -> {
                 val keys = entry.keys.filter { it in available && seen.add(it) }
-                when (keys.size) {
-                    0 -> null
-                    1 -> Entry.App(keys.first())
-                    else -> entry.copy(keys = keys)
-                }
+                if (keys.isEmpty()) null else entry.copy(keys = keys)
             }
         }
         /** What goes leaves its cells empty, so that nothing else moves. Only where many go at once does the rest close up. */

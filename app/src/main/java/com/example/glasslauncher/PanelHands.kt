@@ -215,6 +215,38 @@ internal fun mainSwitchIn(roots: List<AccessibilityNodeInfo>, names: List<String
     return found
 }
 
+/** Whether the button [node] says that it is on, or null where it says nothing about that. */
+internal fun stateOf(node: AccessibilityNodeInfo): Boolean? {
+    var found: Boolean? = null
+    walk(node) { one ->
+        if (found != null) return@walk
+        val said = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) one.stateDescription?.toString() else null)?.trim()?.lowercase()
+        found = when {
+            said == "on" || said == "turned on" -> true
+            said == "off" || said == "turned off" -> false
+            one.isCheckable -> one.isChecked
+            // "Secure Folder,On,Button"
+            else -> plainMarks(one.contentDescription?.toString().orEmpty()).split(',', '.', ';', '\n').drop(1).map { it.trim().lowercase() }
+                .firstNotNullOfOrNull { if (it == "on" || it == "turned on") true else if (it == "off" || it == "turned off") false else null }
+        }
+    }
+    return found
+}
+
+/** What each button in [roots] says about being on, by its name. Those that say nothing are left out. */
+internal fun statesIn(roots: List<AccessibilityNodeInfo>): Map<String, Boolean> {
+    val out = HashMap<String, Boolean>()
+    roots.forEach { root ->
+        walk(root) { node ->
+            val name = tileName(told(node))
+            if (!looksLikeTile(name) || name.lowercase() in out) return@walk
+            val (button, _) = button(node) ?: return@walk
+            stateOf(button)?.let { out[name.lowercase()] = it }
+        }
+    }
+    return out
+}
+
 /** The names of all buttons in [roots]. */
 internal fun namesIn(roots: List<AccessibilityNodeInfo>): List<String> {
     val out = ArrayList<String>()
@@ -399,6 +431,26 @@ class PanelHands : AccessibilityService() {
             // They come from the top down. While something of the system has the focus, the uppermost app is the one that is seen.
             val apps = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
             (apps.firstOrNull { it.isActive || it.isFocused } ?: apps.firstOrNull())?.let { ownerOf(it) }
+        }.getOrNull()
+    }
+
+    /**
+     * The words that stand on the page of [app] now, from the top down. Only ever asked for an app that brings orders, while its owner has that switched on, see
+     * [OrderPage]. They are looked through for the order and then forgotten.
+     */
+    internal suspend fun wordsOn(app: String): List<String>? = withContext(Dispatchers.Default) {
+        runCatching {
+            val root = windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && ownerOf(it) == app }?.root ?: return@runCatching null
+            Trace.note(Trace.Kind.Order, app)
+            val out = ArrayList<String>()
+            var seen = 0
+            fun look(node: AccessibilityNodeInfo, depth: Int) {
+                if (++seen > 500 || out.size >= 90 || depth > 40) return
+                if (!node.isPassword && !node.isEditable) (node.text ?: node.contentDescription)?.toString()?.trim()?.takeIf { it.isNotEmpty() && it.length <= 160 }?.let { if (out.lastOrNull() != it) out.add(it) }
+                for (at in 0 until node.childCount) node.getChild(at)?.takeIf { it.isVisibleToUser }?.let { look(it, depth + 1) }
+            }
+            look(root, 0)
+            out
         }.getOrNull()
     }
 
@@ -595,14 +647,30 @@ class PanelHands : AccessibilityService() {
 
     /**
      * Presses the button for [id], called one of [names], in Samsung's panel, out of sight, and tells [done] whether it was there. [leave]
-     * puts SKUI's own panel away on a phone where this cannot be hidden.
+     * puts SKUI's own panel away on a phone where this cannot be hidden, and where the button asks something, which would otherwise wait under that panel. [state]
+     * hears what the button says about being on afterwards, or null if it says nothing.
      */
-    fun press(id: String, names: List<String>, leave: () -> Unit, done: (Boolean) -> Unit) {
+    fun press(id: String, names: List<String>, leave: () -> Unit, state: (Boolean?) -> Unit, done: (Boolean) -> Unit) {
         var pressed = false
-        unseen(leave, 3900L, { done(pressed) }) { inPanel(id, names) { pressed = it } }
+        var asks = false
+        unseen(leave, 4600L, {
+            if (asks) leave()
+            done(pressed)
+        }) { inPanel(id, names, { asks = true }, state) { pressed = it } }
     }
 
-    private suspend fun inPanel(id: String, names: List<String>, tell: (Boolean) -> Unit) {
+    /** The windows of apps, and with [all] those of the system, too, that are large enough to ask something. None of SKUI's, and not the keyboard. */
+    private fun others(all: Boolean): Set<Int> = runCatching {
+        val screen = resources.displayMetrics
+        windows.filter { one ->
+            val place = Rect().also { one.getBoundsInScreen(it) }
+            (one.type == AccessibilityWindowInfo.TYPE_APPLICATION || all && one.type == AccessibilityWindowInfo.TYPE_SYSTEM) &&
+                place.width() > screen.widthPixels / 2 && place.height() > 90 * screen.density && ownerOf(one) != packageName
+        }.map { it.id }.toSet()
+    }.getOrDefault(emptySet())
+
+    private suspend fun inPanel(id: String, names: List<String>, asks: () -> Unit, state: (Boolean?) -> Unit, tell: (Boolean) -> Unit) {
+        val apps = withContext(Dispatchers.Default) { others(all = true) }
         val all = (names + ownNames(id)).distinct()
         val met = LinkedHashSet<String>()
         performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
@@ -615,14 +683,34 @@ class PanelHands : AccessibilityService() {
             delay(330L)
             button = withContext(Dispatchers.Default) { tileIn(roots(), all) }
         }
-        val pressed = button?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+        val target = button
+        val was = target?.let { withContext(Dispatchers.Default) { stateOf(it) } }
+        val pressed = target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
         tell(pressed)
         if (!pressed) seen += "Looked for $all in Samsung's panel, ${pages + 1} pages. Found: " + met.joinToString().ifEmpty { "nothing at all" }
-        if (pressed) delay(220L)
+        val net = id == "data" || id == "wifi"
+        if (pressed && target != null) {
+            // Until it says something else than before, or has opened something. Some are slow, and some never say anything.
+            var now = was
+            var waited = 0L
+            while (waited < if (was == null || net) 220L else 900L) {
+                delay(75L)
+                waited += 75L
+                now = withContext(Dispatchers.Default) { runCatching { if (target.refresh()) stateOf(target) else null }.getOrNull() }
+                if (now != was || !net && withContext(Dispatchers.Default) { (others(all = false) - apps).isNotEmpty() }) break
+            }
+            if (was != null && now == was) seen += "Pressed $names, which said ${if (was) "on" else "off"} before and after it.\n"
+            state(now)
+        }
         shut()
         delay(380L)
+        // A question that the button has asked, such as whether to hide the Secure Folder. Only the owner can answer that, so it must not lie under SKUI's panel.
+        if (pressed && !net && withContext(Dispatchers.Default) { (others(all = true) - apps).isNotEmpty() }) {
+            state(null)
+            asks()
+        }
         // Some buttons do not switch anything but open Android's Internet window, and what was wanted is a switch in there.
-        if (pressed && (id == "data" || id == "wifi") && internetOpen()) {
+        if (pressed && net && internetOpen()) {
             tell(flip(id == "wifi", listOf("Wi-Fi", "WLAN") + ownNames("wifi"), 400L))
             finishInternet()
         }
@@ -745,17 +833,20 @@ class PanelHands : AccessibilityService() {
     }
 
     /** Leafs through Samsung's panel once, out of sight, and tells the names of all its buttons. */
-    fun look(leave: () -> Unit, done: (List<String>) -> Unit) {
+    fun look(leave: () -> Unit, done: (List<String>, Map<String, Boolean>) -> Unit) {
         val found = LinkedHashSet<String>()
-        unseen(leave, 6500L, { done(found.toList()) }) { leaf(found) }
+        val states = HashMap<String, Boolean>()
+        unseen(leave, 6500L, { done(found.toList(), states) }) { leaf(found, states) }
     }
 
-    private suspend fun leaf(found: LinkedHashSet<String>) {
+    private suspend fun leaf(found: LinkedHashSet<String>, states: HashMap<String, Boolean>) {
         performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
         delay(900L)
         var pages = 0
         while (pages < 7) {
-            found += withContext(Dispatchers.Default) { namesIn(roots()) }
+            val page = withContext(Dispatchers.Default) { roots().let { namesIn(it) to statesIn(it) } }
+            found += page.first
+            states += page.second
             if (!withContext(Dispatchers.Default) { turn() }) break
             pages++
             delay(380L)

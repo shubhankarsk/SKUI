@@ -20,6 +20,7 @@ import android.view.SurfaceHolder
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.AndroidUiDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -70,7 +71,7 @@ class HomeWallpaper : WallpaperService() {
             // Only the system itself may send these two.
             registerReceiver(screen, filter)
             scope.launch {
-                snapshotFlow { listOf(HomePicture.shot, HomePicture.empty, LauncherState.wallpaper, LauncherState.frosted, LauncherState.prefs.wallpaperDim, LauncherState.prefs.wallpaperBlur) }.collect { draw() }
+                snapshotFlow { listOf(HomePicture.shot, HomePicture.empty, LauncherState.wallpaper, LauncherState.frosted, LauncherState.backdrop, LauncherState.prefs.wallpaperDim, LauncherState.prefs.wallpaperBlur) }.collect { draw() }
             }
             scope.launch {
                 snapshotFlow { LauncherState.wallpaper }.collect { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) notifyColorsChanged() }
@@ -120,7 +121,7 @@ class HomeWallpaper : WallpaperService() {
 
         private fun draw() {
             if (!there) return
-            val shows = listOf(photo(), LauncherState.prefs.wallpaperDim, shotToShow(), HomePicture.empty)
+            val shows = listOf(photo(), LauncherState.backdrop, LauncherState.prefs.wallpaperDim, shotToShow(), HomePicture.empty)
             if (shows == drawn) return
             val holder = surfaceHolder
             val canvas = runCatching { holder.surface.lockHardwareCanvas() }.getOrNull() ?: return
@@ -152,7 +153,19 @@ class HomeWallpaper : WallpaperService() {
             canvas.save()
             canvas.scale(back, back, wide / 2f, high / 2f)
             // The app that is open comes back to its place by itself.
-            HomePicture.empty?.let { canvas.clipOutRect(it.left - 3f, it.top - 3f, it.right + 3f, it.bottom + 3f) }
+            HomePicture.empty?.let { empty ->
+                val place = RectF(empty.left - 3f, empty.top - 3f, empty.right + 3f, empty.bottom + 3f)
+                // In the Dock there is glass under it and not the bare photo, and in the middle of the glass that is the softened photo under a tint.
+                val glass = LauncherState.backdrop?.takeUnless { it.isRecycled }
+                if (glass != null && LauncherState.prefs.showDockGlass && shot.dock?.contains(empty.center) == true) {
+                    canvas.save()
+                    canvas.clipRect(place)
+                    canvas.drawBitmap(glass, null, covering(glass.width, glass.height, wide, high), paint)
+                    canvas.drawColor(GlassMix.base.copy(alpha = LauncherState.prefs.glassTint.coerceIn(0f, 1f)).toArgb())
+                    canvas.restore()
+                }
+                canvas.clipOutRect(place)
+            }
             canvas.drawBitmap(icons, null, RectF(0f, 0f, wide, high), paint)
             canvas.restore()
         }

@@ -7,6 +7,7 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
 import android.content.pm.LauncherApps
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
@@ -65,6 +66,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import java.util.UUID
 import kotlin.math.ceil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -90,6 +92,7 @@ class WidgetOffer(
 object Widgets {
     private lateinit var host: AppWidgetHost
     private lateinit var manager: AppWidgetManager
+    private lateinit var packages: PackageManager
     private val views = HashMap<Int, AppWidgetHostView>()
 
     /** Goes up when an app that offers widgets is installed, updated or removed. */
@@ -100,6 +103,7 @@ object Widgets {
         if (::host.isInitialized) return
         val app = context.applicationContext
         manager = AppWidgetManager.getInstance(app)
+        packages = app.packageManager
         host = object : AppWidgetHost(app, HOST_ID) {
             override fun onProvidersChanged() {
                 changes++
@@ -225,6 +229,19 @@ object Widgets {
         }
         val own = OwnWidget.entries.map { WidgetOffer(it.key, "SKUI Widgets", it.title, it.words, null, it.sizes, it) }
         return own + real + cards
+    }
+
+    /** The widget of [name]'s whose title is like [look], bound and ready in [size], if it is there, can be had without asking anything, and has no settings to go through first. */
+    fun ready(name: String, look: Regex, size: Pair<Int, Int>): Entry.Widget? {
+        val info = manager.getInstalledProvidersForProfile(Process.myUserHandle()).filter { it.provider.packageName == name }.filter { look.containsMatchIn(it.loadLabel(packages).orEmpty() + " " + it.provider.className.substringAfterLast('.')) }
+            .firstOrNull { !needsSetup(it) && (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || it.targetCellWidth <= size.first && it.targetCellHeight <= size.second) } ?: return null
+        val id = allocate()
+        if (!bind(id, info)) {
+            delete(id)
+            return null
+        }
+        val app = LauncherState.everyApp.firstOrNull { it.packageName == name && it.user == null }
+        return Entry.Widget("widget:" + UUID.randomUUID(), id, app?.key ?: "$name/", app?.label ?: info.loadLabel(packages).orEmpty(), size.first, size.second)
     }
 
     fun preview(context: Context, info: AppWidgetProviderInfo): ImageBitmap? = runCatching {

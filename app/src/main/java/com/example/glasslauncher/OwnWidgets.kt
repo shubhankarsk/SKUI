@@ -60,12 +60,13 @@ enum class OwnWidget(val title: String, val words: String, val editable: Boolean
     Battery("Batteries", "This phone, and the earbuds that are connected.", false),
     Music("Now Playing", "What is playing, with its buttons.", false),
     Weather("Weather", "The weather in a city of your choice, from Open-Meteo.", true),
+    Photo("Photo", "A picture of your choice.", true),
     Apps("Suggestions", "The apps you are most likely to want next.", false),
     Stack("Smart Stack", "Several widgets in one place. Swipe through them, or let the one that matters come up by itself.", true);
 
     val key: String get() = OWN_WIDGET + name.lowercase()
 
-    val sizes: List<Pair<Int, Int>> get() = listOf(2 to 2, 4 to 2) + if (this == Calendar || this == Music || this == Weather) listOf(4 to 4, 4 to 6) else emptyList()
+    val sizes: List<Pair<Int, Int>> get() = listOf(2 to 2, 4 to 2) + if (this == Calendar || this == Music || this == Weather) listOf(4 to 4, 4 to 6) else if (this == Photo) listOf(4 to 4) else emptyList()
 
     fun entry(size: Pair<Int, Int>, set: String = ""): Entry.Widget =
         Entry.Widget("widget:" + UUID.randomUUID(), 0, key, title, size.first, size.second, set)
@@ -75,14 +76,14 @@ enum class OwnWidget(val title: String, val words: String, val editable: Boolean
     }
 }
 
-/** What Edit Widget chose for a clock, kept as one line of text: its cities, and whether it has hands. */
-data class ClockSet(val zones: List<String>, val hands: Boolean = true) {
-    fun text(): String = zones.joinToString(",") + if (hands) "" else "|figures"
+/** What Edit Widget chose for a clock, kept as one line of text: its cities, whether it has hands, and whether those turn on a [square] face. */
+data class ClockSet(val zones: List<String>, val hands: Boolean = true, val square: Boolean = false) {
+    fun text(): String = zones.joinToString(",") + if (!hands) "|figures" else if (square) "|square" else ""
 
     companion object {
         fun of(text: String): ClockSet {
             val zones = text.substringBefore('|').split(',').filter { zone -> zone.isNotBlank() && runCatching { ZoneId.of(zone) }.isSuccess }
-            return ClockSet(zones.distinct().take(MOST_CLOCKS), !text.endsWith("|figures"))
+            return ClockSet(zones.distinct().take(MOST_CLOCKS), !text.endsWith("|figures"), text.endsWith("|square"))
         }
     }
 }
@@ -189,6 +190,7 @@ fun WidgetEditor(entry: Entry.Widget, onChange: (String) -> Unit, onClose: () ->
             when (kind) {
                 OwnWidget.Clock -> ClockChoices(ClockSet.of(entry.set), if (entry.w > 2) MOST_CLOCKS else 1) { onChange(it.text()) }
                 OwnWidget.Stack -> StackChoices(stackOf(entry.set)) { list -> onChange(list.joinToString(",") { it.name.lowercase() }) }
+                OwnWidget.Photo -> PhotoChoice(entry.set, onChange)
                 else -> CityField(entry.set, onChange)
             }
         }
@@ -200,10 +202,10 @@ private fun ClockChoices(set: ClockSet, most: Int, onChange: (ClockSet) -> Unit)
     var query by remember { mutableStateOf("") }
     val cities = remember { allCities() }
     Row(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(CircleShape).background(Color.White.copy(alpha = 0.1f)).padding(3.dp)) {
-        listOf(true to "Hands", false to "Figures").forEach { (hands, name) ->
+        listOf(Triple("Round", true, false), Triple("Square", true, true), Triple("Figures", false, false)).forEach { (name, hands, square) ->
             Box(
-                Modifier.weight(1f).clip(CircleShape).background(if (set.hands == hands) Color.White.copy(alpha = 0.24f) else Color.Transparent)
-                    .clickable { onChange(set.copy(hands = hands)) }.padding(vertical = 8.dp),
+                Modifier.weight(1f).clip(CircleShape).background(if (set.hands == hands && set.square == square) Color.White.copy(alpha = 0.24f) else Color.Transparent)
+                    .clickable { onChange(set.copy(hands = hands, square = square)) }.padding(vertical = 8.dp),
                 contentAlignment = Alignment.Center
             ) { Text(name, color = Color.White, fontSize = ptText(15f), fontWeight = FontWeight.SemiBold) }
         }
@@ -242,7 +244,7 @@ private fun ClockChoices(set: ClockSet, most: Int, onChange: (ClockSet) -> Unit)
 @Composable
 private fun StackChoices(chosen: List<OwnWidget>, onChange: (List<OwnWidget>) -> Unit) {
     Text("Tap to add or take out. They are turned in this order.", color = Quiet, fontSize = ptText(13f), modifier = Modifier.padding(start = 28.dp, end = 28.dp, bottom = 8.dp))
-    (chosen + OwnWidget.entries.filter { it != OwnWidget.Stack && it !in chosen }).forEach { kind ->
+    (chosen + OwnWidget.entries.filter { it != OwnWidget.Stack && it != OwnWidget.Photo && it !in chosen }).forEach { kind ->
         val on = kind in chosen
         Row(
             Modifier.fillMaxWidth().clickable(enabled = !on || chosen.size > 1) { onChange(if (on) chosen - kind else chosen + kind) }.padding(horizontal = 28.dp, vertical = 13.dp),

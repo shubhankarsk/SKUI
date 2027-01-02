@@ -3,8 +3,10 @@ package com.example.glasslauncher
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentResolver
+import android.content.Context
 import android.content.Intent
 import android.location.LocationManager
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.Uri
 import android.nfc.NfcAdapter
@@ -71,13 +73,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -317,7 +322,9 @@ fun ControlCenter(
     onClose: () -> Unit,
     onDrag: (Float) -> Unit,
     onRelease: (Float) -> Unit,
-    tug: () -> Float = { 0f }
+    tug: () -> Float = { 0f },
+    /** The app this lies over, whose settings are one tap away. */
+    front: InstalledApp? = null
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -580,6 +587,18 @@ fun ControlCenter(
                     Icon(Signs.Add, "Edit controls", Modifier.size(pt(20f)), Color.White)
                 }
             }
+            if (!lying && front != null) {
+                // New in iOS 27: to the settings of the app that is open.
+                Box(
+                    Modifier.size(36.dp).clip(CircleShape).clickable {
+                        latestClose()
+                        context.openSettingsOf(front)
+                    }.semantics { contentDescription = "Settings of ${front.label}" }, contentAlignment = Alignment.Center
+                ) {
+                    Box(Modifier.size(pt(29f)).background(Color.White.copy(alpha = 0.17f), CircleShape), contentAlignment = Alignment.Center) { AppArt(front, pt(18f)) }
+                }
+                Spacer(Modifier.weight(1f))
+            }
             // Only the service that draws over the status bar may open the power menu.
             val service = EdgeService.running
             if (service != null) {
@@ -768,8 +787,9 @@ fun ControlCenter(
                 apps = apps,
                 used = slots.map { it.id }.toSet(),
                 onSearchPanel = {
-                    PanelHands.running?.look(latestClose) { found ->
+                    PanelHands.running?.look(latestClose) { found, states ->
                         LauncherState.updateTiles(found)
+                        PhoneControls.learn(states)
                         val words = if (found.isEmpty()) "SKUI could not read any buttons there" else "Found ${found.size} buttons. They are under Add a Control now."
                         Toast.makeText(context.applicationContext, words, Toast.LENGTH_LONG).show()
                     }
@@ -976,8 +996,10 @@ private fun Tile(
             slot.id == "brightness" ->
                 Slider(cell, PanelSigns.sun, "Brightness", controls.brightness, Color(0xFFFFCC00), controls.setBrightness, onHold)
 
-            slot.id == "volume" ->
-                Slider(cell, PanelSigns.sound(controls.volume), "Volume", controls.volume, VOLUME_BLUE, controls.setVolume, onHold)
+            slot.id == "volume" -> {
+                val worn = rememberWorn(controls.audio, controls.visible)
+                Slider(cell, worn ?: PanelSigns.sound(controls.volume), "Volume", controls.volume, VOLUME_BLUE, controls.setVolume, onHold, part = if (worn != null) 0.5f else 1f)
+            }
 
             slot.id == "focus" && slot.w > 1 && slot.h == 1 -> FocusTile(cell, { controls.act("focus") }, onHold)
 
@@ -992,7 +1014,10 @@ private fun Tile(
                         FocusSign(one?.sign ?: "moon", if (slot.w == 1) size * 1.25f else size, if (one != null) Color(one.tint) else Color.White)
                     } else {
                         // Switched on, a control turns white and its symbol takes the colour. Those drawn for it are measured by the whole round of the glass.
-                        Icon(own ?: kind.icon, null, if (own != null) Modifier.requiredSize(size * 1.25f) else Modifier.size(size * 0.6f), if (on) tintOf(slot.id) else Color.White)
+                        ControlSign(
+                            slot.id, on, controls.due(slot.id), kind.icon, null, if (on) tintOf(slot.id) else Color.White,
+                            if (own != null) Modifier.requiredSize(size * 1.25f) else Modifier.size(size * 0.6f)
+                        )
                     }
                 }
             }
@@ -1084,9 +1109,9 @@ private fun ConnectivityTile(controls: Controls, cell: Dp, gap: Dp, onMore: () -
 }
 
 /** The blue of the loudspeaker, lighter than that of switches. */
-internal val VOLUME_BLUE = Color(0xFF06BEE8)
+internal val VOLUME_BLUE: Color get() = Circuit.tint(Color(0xFF06BEE8))
 
-internal fun tintOf(id: String): Color = when (id) {
+internal fun tintOf(id: String): Color = if (Circuit.on) Circuit.tint(Color.White) else when (id) {
     "torch", "focus", "dark" -> Color(0xFF5E5CE6)
     "airplane" -> Color(0xFFFF9230)
     "data", "hotspot" -> Color(0xFF30D158)
@@ -1164,7 +1189,10 @@ private fun Toggle(id: String, controls: Controls, size: Dp, onHold: () -> Unit)
     ) {
         val large = PanelSigns.of(id, on)
         // Those of the panel are measured by the whole round.
-        Icon(large ?: kind.icon, if (id == "quickshare") kind.label else "${kind.label}, ${if (on) "on" else "off"}", Modifier.size(if (large != null) size else size * 0.5f), Color.White)
+        ControlSign(
+            id, on, controls.due(id), kind.icon, if (id == "quickshare") kind.label else "${kind.label}, ${if (on) "on" else "off"}", Color.White,
+            Modifier.size(if (large != null) size else size * 0.5f)
+        )
     }
 }
 
@@ -1183,7 +1211,7 @@ private fun ConnectionRow(id: String, controls: Controls, cell: Dp) {
             Modifier.size(round).background(if (on) tintOf(id) else Ios.moduleButton, CircleShape), contentAlignment = Alignment.Center
         ) {
             val large = PanelSigns.of(id, on)
-            Icon(large ?: kind.icon, null, Modifier.size(if (large != null) round else round * 0.52f), Color.White)
+            ControlSign(id, on, controls.due(id), kind.icon, null, Color.White, Modifier.size(if (large != null) round else round * 0.52f))
         }
         Spacer(Modifier.width(pt(11f)))
         Column {
@@ -1202,6 +1230,22 @@ internal fun MinusBadge(label: String, modifier: Modifier = Modifier) {
         modifier.size(pt(24f)).background(Color(0xE0D5D6E0), CircleShape).semantics { contentDescription = label },
         contentAlignment = Alignment.Center
     ) { Box(Modifier.width(pt(11f)).height(pt(2f)).background(Color(0xFF3A3A44), CircleShape)) }
+}
+
+/** What is worn on the ears and has the sound now, which then stands on the slider for the volume, as on an iPhone. */
+@Composable
+internal fun rememberWorn(audio: AudioManager, visible: Boolean): ImageVector? {
+    val worn by produceState<ImageVector?>(null, visible) {
+        if (visible) value = withContext(Dispatchers.Default) {
+            val kinds = runCatching { audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { it.type } }.getOrDefault(emptyList())
+            when {
+                kinds.any { it == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || it == AudioDeviceInfo.TYPE_BLE_HEADSET } -> Signs.Earbuds
+                kinds.any { it == AudioDeviceInfo.TYPE_WIRED_HEADPHONES || it == AudioDeviceInfo.TYPE_WIRED_HEADSET || it == AudioDeviceInfo.TYPE_USB_HEADSET } -> Signs.Headphones
+                else -> null
+            }
+        }
+    }
+    return worn
 }
 
 @Composable
@@ -1402,6 +1446,7 @@ internal fun rememberControls(visible: Boolean, onClose: () -> Unit, onDetail: (
     val maxVolume = remember { audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
     val loud = remember { mutableStateOf(0.5f) }
     var volume by loud
+    val volumeHeld = remember { mutableLongStateOf(0L) }
     val bright = remember { mutableStateOf(0.5f) }
     var brightness by bright
     val seen = rememberUpdatedState(visible)
@@ -1414,6 +1459,14 @@ internal fun rememberControls(visible: Boolean, onClose: () -> Unit, onDetail: (
     fun system(name: String, fallback: Int) =
         runCatching { Settings.System.getInt(context.contentResolver, name, fallback) }.getOrDefault(fallback)
 
+    // The buttons on the side of the phone move the slider too. With it in view there is no need to show the level anywhere else.
+    if (visible) HearVolume()
+    FollowVolume(visible, loud, volumeHeld, maxVolume) { audio.getStreamVolume(AudioManager.STREAM_MUSIC) }
+    val shownHere = visible && LauncherState.controls.any { it.id == "volume" }
+    DisposableEffect(shownHere) {
+        if (shownHere) VolumeKeys.inPanel = true
+        onDispose { if (shownHere) VolumeKeys.inPanel = false }
+    }
     LaunchedEffect(visible) {
         if (visible) {
             volume = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVolume
@@ -1505,6 +1558,7 @@ internal fun rememberControls(visible: Boolean, onClose: () -> Unit, onDetail: (
             val step = (value * maxVolume).roundToInt()
             val before = (volume * maxVolume).roundToInt()
             volume = value
+            volumeHeld.longValue = SystemClock.uptimeMillis()
             if (step != before) runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, step, 0) }
         },
         act = { id ->
@@ -1594,3 +1648,11 @@ private val switches = setOf(
     "airplane", "wifi", "bluetooth", "data", "torch", "rotation", "ringer", "saver", "sync", "location", "nfc", "dark", "autobright", "extradim", "invert",
     "colorfix", "mute", "eyecomfort", "aod"
 )
+
+/** The settings an app has for itself, if it offers any to others, and else its page in the phone's. */
+internal fun Context.openSettingsOf(app: InstalledApp) {
+    val own = Intent(Intent.ACTION_APPLICATION_PREFERENCES).setPackage(app.packageName)
+    val there = runCatching { packageManager.queryIntentActivities(own, 0).firstOrNull { it.activityInfo.exported && it.activityInfo.permission == null } }.getOrNull()
+    if (there != null && runCatching { startActivity(own.setClassName(there.activityInfo.packageName, there.activityInfo.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) return
+    open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.packageName}")))
+}

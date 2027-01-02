@@ -11,10 +11,12 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
+import android.text.format.DateFormat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -110,6 +112,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -126,6 +131,9 @@ private val Blue = Color(0xFF0A84FF)
 
 /** The lighter blue of directions. */
 private val RouteBlue = Color(0xFF64D2FF)
+
+/** The glow round it in Groblin, how wide and how strong, from the outside in. */
+private val RIM = listOf(5f to 0.14f, 3f to 0.22f, 1.2f to 0.85f)
 
 /** How long a finished timer may keep ringing in the island. */
 private const val TIMER_LINGERS = 60000L
@@ -223,7 +231,7 @@ class LiveInfo(
 /**
  * What can be live in the island, and its [rank] there: the lower one goes first. What Settings has switched off is kept by their order, so a new one comes last.
  */
-enum class LiveKind(val rank: Int) { SetTimer(0), Siri(1), Call(2), Timer(3), Route(4), Music(6), Progress(7), Torch(8), Record(9), Delivery(5) }
+enum class LiveKind(val rank: Int) { SetTimer(0), Siri(1), Call(2), Timer(3), Route(4), Music(6), Progress(7), Torch(8), Record(9), Delivery(5), Alarm(2) }
 
 /** Something in the island: a notification, the music, or the flashlight. */
 private class Live(val kind: LiveKind, val id: String, val notice: Notice? = null, val media: Media? = null)
@@ -232,7 +240,9 @@ private class Live(val kind: LiveKind, val id: String, val notice: Notice? = nul
 private class Pulse(
     val icon: ImageVector, val color: Color, val words: String, val value: String, val card: Boolean = false, val level: Int = -1,
     /** The sign of a Focus, by its name, in place of [icon]. */
-    val focus: String? = null
+    val focus: String? = null,
+    /** Its sign is a bell, which swings, and the island with it. */
+    val bell: Boolean = false
 )
 
 /**
@@ -266,7 +276,7 @@ internal object TimerSpan {
 fun <T> islandPair(all: List<Pair<LiveKind, T>>, id: (T) -> String, dismissed: Set<String>, front: String?): Pair<T?, T?> {
     val left = all.filter { id(it.second) !in dismissed }.sortedBy { it.first.rank }
     val chosen = left.firstOrNull { id(it.second) == front }
-    val urgent = left.firstOrNull()?.takeIf { it.first <= LiveKind.Call }
+    val urgent = left.firstOrNull()?.takeIf { it.first.rank <= LiveKind.Call.rank }
     val pair = listOfNotNull(urgent, chosen).plus(left).distinctBy { id(it.second) }.take(2)
     val ordered = if (chosen == null && pair.map { it.first } == listOf(LiveKind.Timer, LiveKind.Music)) pair.reversed() else pair
     return ordered.getOrNull(0)?.second to ordered.getOrNull(1)?.second
@@ -318,9 +328,9 @@ private fun rememberPulse(battery: Battery): Pulse? {
                 // Android repeats the last value at once to every new listener.
                 if (System.currentTimeMillis() - since < 1500L || !tells(8)) return
                 pulse = when (audio.ringerMode) {
-                    AudioManager.RINGER_MODE_NORMAL -> Pulse(Signs.NotificationsActive, Color.White, "Ring", "On")
-                    AudioManager.RINGER_MODE_VIBRATE -> Pulse(Signs.NotificationsOff, Orange, "Vibrate", "On")
-                    else -> Pulse(Signs.NotificationsOff, Red, "Silent", "On")
+                    // As on an iPhone: a bell on one side and a single word on the other. Silent Mode still shakes there, so it is the word for both.
+                    AudioManager.RINGER_MODE_NORMAL -> Pulse(Signs.Notifications, Color.White, "", "Ring", bell = true)
+                    else -> Pulse(Signs.NotificationsOff, Red, "", "Silent", bell = true)
                 }
             }
         }
@@ -449,7 +459,7 @@ fun DynamicIsland(
     val torch = rememberTorch()
     var expanded by open
 
-    val media = PhoneFeed.media
+    val media = PhoneFeed.playing
     // Paused music stays a little while, as it does on iOS.
     var musicLingers by remember { mutableStateOf(false) }
     LaunchedEffect(media?.playing, media == null) {
@@ -494,8 +504,9 @@ fun DynamicIsland(
         if (setting && expanded) add(LiveKind.SetTimer to Live(LiveKind.SetTimer, "set timer"))
         if (siri) add(LiveKind.Siri to Live(LiveKind.Siri, "siri"))
         // Each thing that happens to an order may be a notification of its own. Only the last word on it counts.
-        val latest = PhoneFeed.notices.filter { it.live?.kind == LiveKind.Delivery }.groupBy { it.owner }.mapValues { (_, all) -> all.maxBy { it.time }.key }
-        PhoneFeed.notices.forEach { notice ->
+        val told = PhoneFeed.notices + listOfNotNull(OrderPage.now)
+        val latest = told.filter { it.live?.kind == LiveKind.Delivery }.groupBy { it.owner }.mapValues { (_, all) -> all.maxBy { it.time }.key }
+        told.forEach { notice ->
             val live = notice.live?.takeUnless { it.over(checked) } ?: return@forEach
             if (live.kind != LiveKind.Delivery || latest[notice.owner] == notice.key) add(live.kind to Live(live.kind, notice.key, notice = notice))
         }
@@ -597,6 +608,13 @@ fun DynamicIsland(
     val swell = animateFloatAsState(if (held && !openedUp) 1.04f else 1f, iosFloat(0.28f, 1f), label = "swell")
     val slide = remember { Animatable(0f) }
     val shrugs = remember { Animatable(0f) }
+    // It sways along with a bell that swings in it.
+    val sways = remember { Animatable(1f) }
+    LaunchedEffect(pulse) {
+        if (pulse?.bell != true) return@LaunchedEffect
+        sways.snapTo(0f)
+        sways.animateTo(1f, tween((Stir.SWINGS * 1000f).toInt(), easing = LinearEasing))
+    }
     LaunchedEffect(shrug) {
         if (shrug == 0) return@LaunchedEffect
         shrugs.animateTo(0.09f, tween(110))
@@ -634,7 +652,7 @@ fun DynamicIsland(
         modifier
             .onGloballyPositioned { IslandRoom.bounds = it.boundsInRoot() }
             .graphicsLayer {
-                translationX = slide.value
+                translationX = slide.value - Stir.swing(sways.value * Stir.SWINGS) * 0.16f * density
                 alpha = if (IslandRoom.pictured && shown == null && pulse == null && !volume) 0f else if (!overApps && !locked && IslandRoom.standsIn) 0f else 1f
             }
             .pointerInput(Unit) {
@@ -923,6 +941,10 @@ private fun IslandBody(
             .then(smoke)
             .drawWithContent {
                 drawContent()
+                // In Groblin the veins begin at its edge.
+                if (Circuit.on) for ((wide, strong) in RIM) drawRoundRect(
+                    Circuit.hue.copy(alpha = strong), Offset(-wide / 2f, -wide / 2f), Size(size.width + wide, size.height + wide), CornerRadius(corner.dp.toPx() + wide / 2f), style = Stroke(wide.dp.toPx())
+                )
                 val there = drawn.value
                 if (there > 0.01f) {
                     val wide = 0.8.dp.toPx()
@@ -1065,6 +1087,48 @@ private fun TimerRow(notice: Notice, info: LiveInfo?, now: Long, locked: Boolean
     }
 }
 
+/** Whether what rings there is a timer that has run out, and no alarm. */
+private val Notice.saysTimer: Boolean get() = (title + " " + text).contains("timer", ignoreCase = true) || title.contains("time’s up", ignoreCase = true) || title.contains("time's up", ignoreCase = true)
+
+/** The time an alarm was set for, which is when it began to ring. */
+@Composable
+private fun alarmTime(notice: Notice): String {
+    if (notice.saysTimer) return "0:00"
+    val whole = DateFormat.is24HourFormat(LocalContext.current)
+    return remember(notice.key, notice.time, whole) { SimpleDateFormat(if (whole) "HH:mm" else "h:mm", Locale.ENGLISH).format(Date(notice.time)) }
+}
+
+/**
+ * An alarm that rings, as on an iPhone: its clock shakes beside its name and its time, and the buttons are those that the clock app gives it. The clock app's own screen
+ * or pop-up is not touched by this, so an alarm can always be stopped there as well.
+ */
+@Composable
+private fun AlarmRow(notice: Notice, locked: Boolean, onSend: (PendingIntent) -> Unit) {
+    Row(
+        Modifier.width(pt(Ios.ISLAND_WIDTH)).height(pt(84f)).padding(start = pt(20f), end = pt(18f)),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(if (notice.saysTimer) Signs.Timer else Signs.Alarm, null, Modifier.size(pt(34f)).rings(true), Orange)
+        Spacer(Modifier.width(pt(11f)))
+        Column(Modifier.weight(1f)) {
+            Text(
+                notice.title.ifBlank { if (notice.saysTimer) "Timer" else "Alarm" }, color = Orange, fontSize = ptText(15f), lineHeight = ptText(18f), fontWeight = FontWeight.Medium, maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(alarmTime(notice), color = Color.White, fontSize = ptText(27f), lineHeight = ptText(31f), fontWeight = FontWeight.Medium, maxLines = 1, style = evenDigits)
+        }
+        // What ends it stands last and is the one that stands out.
+        if (!locked) notice.actions.take(2).sortedBy { (label, _) -> if ("snooze" in label.lowercase()) 0 else 1 }.forEach { (label, intent) ->
+            val main = "snooze" !in label.lowercase()
+            Spacer(Modifier.width(pt(8f)))
+            Box(
+                Modifier.height(pt(44f)).clip(CircleShape).background(if (main) Orange else Color.White.copy(alpha = 0.2f)).clickable { onSend(intent) }.padding(horizontal = pt(15f)),
+                contentAlignment = Alignment.Center
+            ) { Text(label, color = if (main) Color.Black else Color.White, fontSize = ptText(15f), fontWeight = FontWeight.SemiBold, maxLines = 1) }
+        }
+    }
+}
+
 /** A screen recording, with the red button that ends it. Samsung's notice stops the recording when it is opened. */
 @Composable
 private fun RecordRow(notice: Notice, time: String?, locked: Boolean, onSend: (PendingIntent) -> Unit) {
@@ -1189,14 +1253,16 @@ private fun PulseRow(pulse: Pulse) {
         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (pulse.focus != null) FocusMark(pulse.focus, 15.dp, pulse.color) else Icon(pulse.icon, null, Modifier.size(16.dp), pulse.color)
+            if (pulse.focus != null) FocusMark(pulse.focus, 15.dp, pulse.color)
+            else if (pulse.bell) Icon(pulse.icon, null, Modifier.size(18.dp).swings(pulse.value), pulse.color)
+            else Icon(pulse.icon, null, Modifier.size(16.dp), pulse.color)
             Spacer(Modifier.width(5.dp))
             // A word must not run under the camera. Of a Focus whose name has no room there, the sign says it, as on the iPhone.
             val style = TextStyle(color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = Inter)
             val measurer = rememberTextMeasurer(4)
             val room = with(LocalDensity.current) { 56.dp.roundToPx() }
             val fits = pulse.focus == null || remember(pulse.words, style, room) { measurer.measure(pulse.words, style).size.width } <= room
-            if (fits) Text(pulse.words, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(56.dp))
+            if (fits && pulse.words.isNotEmpty()) Text(pulse.words, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(56.dp))
         }
         Text(pulse.value, color = pulse.color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
@@ -1220,9 +1286,11 @@ private fun Leading(live: Live) {
             if (info == null || info.stopwatch || !info.countsDown) Icon(Signs.Timer, "Timer", Modifier.size(19.dp), Orange) else {
                 val now = rememberSecond(info)
                 val left = info.frozen ?: (info.base - now).coerceAtLeast(0L)
-                TimerSign(TimerSpan.share(live.id, info.base, left, info.frozen != null), info.frozen != null, Modifier.size(21.dp))
+                // Run out, it rings.
+                TimerSign(TimerSpan.share(live.id, info.base, left, info.frozen != null), info.frozen != null, Modifier.size(21.dp).rings(left == 0L))
             }
         }
+        LiveKind.Alarm -> Icon(if (notice?.saysTimer == true) Signs.Timer else Signs.Alarm, "Alarm", Modifier.size(20.dp).rings(true), Orange)
         LiveKind.Route -> TurnSign(notice, Modifier.size(23.dp))
         LiveKind.Torch -> Icon(Signs.FlashlightOn, "Flashlight", Modifier.size(19.dp), Color.White)
         LiveKind.Progress, LiveKind.Delivery -> {
@@ -1240,6 +1308,7 @@ private fun SmallIsland(live: Live, paired: Boolean) {
         LiveKind.Call -> info?.clockAt(now) ?: "Call"
         LiveKind.Siri -> "Siri"
         LiveKind.Timer -> info?.clockAt(now) ?: "Timer"
+        LiveKind.Alarm -> live.notice?.let { alarmTime(it) }.orEmpty()
         LiveKind.Record -> when {
             info?.voice == true -> info.clockAt(now).orEmpty()
             live.id == ScreenRecorder.KEY && ScreenRecorder.counting > 0 -> "${ScreenRecorder.counting}"
@@ -1281,7 +1350,7 @@ private fun SmallIsland(live: Live, paired: Boolean) {
             Spacer(Modifier.weight(1f))
         }
         when (live.kind) {
-            LiveKind.Call -> if (info?.answer != null) Icon(Signs.Call, "Incoming call", Modifier.size(18.dp), Green) else {
+            LiveKind.Call -> if (info?.answer != null) Icon(Signs.Call, "Incoming call", Modifier.size(18.dp).rings(true), Green) else {
                 SoundBars(info?.clockAt(now) != null, Orange, Modifier.width(26.dp).height(14.dp))
             }
             LiveKind.Music -> SoundBars(live.media?.playing == true, Color(live.media?.tint ?: PLAIN_TINT), Modifier.width(19.dp).height(11.dp))
@@ -1297,6 +1366,7 @@ private fun SmallIsland(live: Live, paired: Boolean) {
                 color = when (live.kind) {
                     LiveKind.Record -> Red
                     LiveKind.Timer -> if (info?.frozen != null) Orange.copy(alpha = 0.6f) else Orange
+                    LiveKind.Alarm -> Orange
                     else -> Color.White
                 }
             )
@@ -1423,6 +1493,7 @@ private fun OpenIsland(live: Live, audio: AudioManager, torch: Torch, locked: Bo
     if (live.kind == LiveKind.Call && notice != null) return CallRow(notice, info, now, onSend)
     if (live.kind == LiveKind.Music && live.media != null) return MusicPanel(PhoneFeed.media ?: live.media, audio)
     if (live.kind == LiveKind.Timer && notice != null) return TimerRow(notice, info, now, locked, onSend)
+    if (live.kind == LiveKind.Alarm && notice != null) return AlarmRow(notice, locked, onSend)
     if (live.kind == LiveKind.Delivery && notice != null && info != null) return DeliveryPanel(notice, info, now, locked, onSend)
     Column(
         // The bottom is left to the clear edge, so nothing there has to be read.

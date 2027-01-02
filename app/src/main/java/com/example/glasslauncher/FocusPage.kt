@@ -177,6 +177,9 @@ internal fun OneFocus(colors: Palette, onGone: () -> Unit) {
     GroupTitle(colors, "Customize Screens")
     Group(colors) {
         NavRow(colors, "Lock Screen", if (LockDesigns.all.any { it.focus == focus.id }) "Linked" else "None") { context.open(Intent(context, StudioActivity::class.java)) }
+        Line(colors)
+        val sets = listOf("") + HomeSet.entries.filter { it != HomeSet.Before || HomeSets.layoutOf(it) != null }.map { it.id }
+        StepRow(colors, "Home Screen", sets.map { HomeSet.of(it)?.title ?: "No Change" }, sets.indexOf(focus.home).coerceAtLeast(0)) { set(focus.copy(home = sets[it])) }
         // There is nothing to hide where SKUI shows none at all.
         if (LauncherState.prefs.badges) {
             Line(colors)

@@ -30,9 +30,9 @@ private const val GLASS_VERSION = 3
 
 /** What a backup leaves out, because it says something about this phone alone. */
 private val ownToThisPhone = setOf(
-    "wallpaper_path", "matched_wallpaper", "aims_at_icons", "started_at", "recent_apps",
+    "wallpaper_path", "matched_wallpaper", "aims_at_icons", "started_at", "recent_apps", "opened_often",
     // What protects the phone is never changed by a file. Whoever made the file may not be its owner.
-    "guards", "guard_strict", "lock_previews", "lock_player", "lock_events", "lock_controls", "siri_locked", "lock_screen", "app_bar", "panel_buttons", "hey_siri", "siri_engine", "siri_voice"
+    "guards", "guard_strict", "lock_previews", "lock_player", "lock_events", "lock_controls", "siri_locked", "lock_screen", "order_pages", "app_bar", "panel_buttons", "hey_siri", "siri_engine", "siri_voice"
 )
 
 private fun String.ownToThisPhone() = this in ownToThisPhone || startsWith("way_")
@@ -48,6 +48,12 @@ data class LauncherPreferencesState(
     val wallpaperDim: Float = 0.08f,
     val iconSize: Int = 60,
     val uniformIcons: Boolean = true,
+    /** Groblin, its colour, and how the icons were before it: see [Circuit]. */
+    val circuit: Boolean = false,
+    val circuitHue: Int = 0,
+    val circuitBefore: String = "",
+    /** A few of the phone's own apps go by the names they have on an iPhone: see [iosName]. */
+    val iosNames: Boolean = false,
     /** The app that holds the icon pack in use, or empty for the apps' own icons. */
     val iconPack: String = "",
     val iconStyle: Int = ICON_STYLE_DEFAULT,
@@ -159,6 +165,8 @@ data class LauncherPreferencesState(
     val islandYields: Boolean = true,
     /** The kinds of activity the island leaves out, one bit for each [LiveKind]. */
     val islandHides: Int = 0,
+    /** The pages of apps that bring orders may be looked at while they are open, for those that send no notification: see [OrderPage]. */
+    val orderPages: Boolean = false,
     /** The announcements it leaves out: 1 for the battery, 2 for headphones, 4 for Focus, 8 for the ring switch. */
     val islandQuiet: Int = 0,
     /** Earbuds that connect are shown on a card at the foot of the screen, turning in the air. */
@@ -173,6 +181,8 @@ data class LauncherPreferencesState(
     val batteryPercent: Boolean = true,
     /** Every notification by itself instead of one stack for each app. */
     val noticeList: Boolean = false,
+    /** The lock screen only says how many there are, until it is asked for them. */
+    val noticeCount: Boolean = false,
     val recordMic: Boolean = false,
     /** Records at the full resolution of the screen instead of 1080 lines. */
     val recordFull: Boolean = false,
@@ -194,7 +204,7 @@ data class LauncherPreferencesState(
 )
 
 class LauncherPrefsStore(context: Context) {
-    private val prefs = context.getSharedPreferences("skui_launcher_prefs", Context.MODE_PRIVATE)
+    private val prefs = context.notes("skui_launcher_prefs")
 
     fun load(): LauncherPreferencesState {
         val d = LauncherPreferencesState()
@@ -211,6 +221,10 @@ class LauncherPrefsStore(context: Context) {
             iconSize = prefs.getInt("icon_size", d.iconSize),
             uniformIcons = prefs.getBoolean("uniform_icons", d.uniformIcons),
             iconPack = prefs.getString("icon_pack", d.iconPack) ?: d.iconPack,
+            iosNames = prefs.getBoolean("ios_names", d.iosNames),
+            circuit = prefs.getBoolean("circuit", d.circuit),
+            circuitHue = prefs.getInt("circuit_hue", d.circuitHue),
+            circuitBefore = prefs.getString("circuit_before", null) ?: d.circuitBefore,
             iconStyle = prefs.getInt("icon_style", d.iconStyle),
             iconTint = prefs.getInt("icon_tint", d.iconTint),
             showDockGlass = prefs.getBoolean("dock_glass", d.showDockGlass),
@@ -282,6 +296,7 @@ class LauncherPrefsStore(context: Context) {
             islandTakesApps = prefs.getBoolean("island_takes_apps", d.islandTakesApps),
             islandYields = prefs.getBoolean("island_yields", d.islandYields),
             islandHides = prefs.getInt("island_hides", d.islandHides),
+            orderPages = prefs.getBoolean("order_pages", d.orderPages),
             islandQuiet = prefs.getInt("island_quiet", d.islandQuiet),
             budsCard = prefs.getBoolean("buds_card", d.budsCard),
             budsArt = prefs.getInt("buds_art", d.budsArt),
@@ -289,6 +304,7 @@ class LauncherPrefsStore(context: Context) {
             islandSeconds = prefs.getInt("island_seconds", d.islandSeconds),
             batteryPercent = prefs.getBoolean("battery_percent", d.batteryPercent),
             noticeList = prefs.getBoolean("notice_list", d.noticeList),
+            noticeCount = prefs.getBoolean("notice_count", d.noticeCount),
             recordMic = prefs.getBoolean("record_mic", d.recordMic),
             recordFull = prefs.getBoolean("record_full", d.recordFull),
             recordCountdown = prefs.getBoolean("record_countdown", d.recordCountdown),
@@ -318,6 +334,10 @@ class LauncherPrefsStore(context: Context) {
             .putInt("icon_size", state.iconSize)
             .putBoolean("uniform_icons", state.uniformIcons)
             .putString("icon_pack", state.iconPack)
+            .putBoolean("ios_names", state.iosNames)
+            .putBoolean("circuit", state.circuit)
+            .putInt("circuit_hue", state.circuitHue)
+            .putString("circuit_before", state.circuitBefore)
             .putInt("icon_style", state.iconStyle)
             .putInt("icon_tint", state.iconTint)
             .putBoolean("dock_glass", state.showDockGlass)
@@ -388,6 +408,7 @@ class LauncherPrefsStore(context: Context) {
             .putBoolean("island_takes_apps", state.islandTakesApps)
             .putBoolean("island_yields", state.islandYields)
             .putInt("island_hides", state.islandHides)
+            .putBoolean("order_pages", state.orderPages)
             .putInt("island_quiet", state.islandQuiet)
             .putBoolean("buds_card", state.budsCard)
             .putInt("buds_art", state.budsArt)
@@ -395,6 +416,7 @@ class LauncherPrefsStore(context: Context) {
             .putInt("island_seconds", state.islandSeconds)
             .putBoolean("battery_percent", state.batteryPercent)
             .putBoolean("notice_list", state.noticeList)
+            .putBoolean("notice_count", state.noticeCount)
             .putBoolean("record_mic", state.recordMic)
             .putBoolean("record_full", state.recordFull)
             .putBoolean("record_countdown", state.recordCountdown)
@@ -482,6 +504,28 @@ class LauncherPrefsStore(context: Context) {
         prefs.edit().putBoolean("measured_pace", true).putFloat("animation_speed", usual).apply()
         return usual
     }
+
+    /** The ready layouts of Home, see [HomeSets]: which is there now, which while no Focus has its own, whether its owner was asked, and how each lies. */
+    var setNow: String
+        get() = prefs.getString("set_now", null).orEmpty()
+        set(value) = prefs.edit().putString("set_now", value).apply()
+    var setAlways: String
+        get() = prefs.getString("set_always", null).orEmpty()
+        set(value) = prefs.edit().putString("set_always", value).apply()
+    var setsBegun: Boolean
+        get() = prefs.getBoolean("sets_begun", false)
+        set(value) = prefs.edit().putBoolean("sets_begun", value).apply()
+    var setAsks: Boolean
+        get() = prefs.getBoolean("set_asks", false)
+        set(value) = prefs.edit().putBoolean("set_asks", value).apply()
+
+    fun setLayout(id: String): String? = prefs.getString("layout_set_$id", null)
+    fun setLayout(id: String, json: String) = prefs.edit().putString("layout_set_$id", json).apply()
+
+    /** How often each app was opened. */
+    var opened: Map<String, Float>
+        get() = prefs.getString("opened_often", null).orEmpty().lines().mapNotNull { line -> line.substringAfterLast('\t', "").toFloatOrNull()?.let { line.substringBeforeLast('\t') to it } }.toMap()
+        set(value) = prefs.edit().putString("opened_often", value.entries.joinToString("\n") { it.key + "\t" + it.value }).apply()
 
     var layoutJson: String?
         get() = prefs.getString("layout_v1", null)
@@ -578,20 +622,28 @@ object LauncherState {
     lateinit var store: LauncherPrefsStore
         private set
     private var clearWallpaper: Bitmap? = null
+
+    /** The wallpaper made small, for whoever wants to read its dots. */
+    internal val smallWallpaper: Bitmap? get() = clearWallpaper
+
     private var blurRequest = 0
     private val main = Handler(Looper.getMainLooper())
+    private lateinit var app: Context
 
     fun init(context: Context) {
         if (::store.isInitialized) return
-        store = LauncherPrefsStore(context.applicationContext)
+        app = context.applicationContext
+        store = LauncherPrefsStore(app)
         prefs = store.load()
         controls = store.controlsJson?.let { controlsFromJson(it) } ?: defaultControls
         recent = store.recent
+        opened = store.opened
         tiles = store.tiles
-        store.wallpaperPath?.let { path -> thread { showWallpaper(path) } }
-        // Which lock screen is up may depend on the Focus.
+        HomeSets.init()
+        // Which lock screen is up, and how Home is laid, may depend on the Focus.
         Focuses.init(context)
         LockDesigns.init(context)
+        if (store.wallpaperPath != null || prefs.circuit) thread { showWallpaper(store.wallpaperPath) }
         Arrivals.init(context)
         Trace.init(context)
         BudsFilm.init(context)
@@ -641,7 +693,23 @@ object LauncherState {
         Arrivals.opened(key)
         recent = (listOf(key) + recent.filter { it != key }).take(24)
         store.recent = recent
+        // What was opened long ago counts less and less, so that a new habit shows within a few weeks.
+        val next = HashMap(opened)
+        if ((next[key] ?: 0f) > 400f) next.keys.toList().forEach { next[it] = next.getValue(it) * 0.5f }
+        next[key] = (next[key] ?: 0f) + 1f
+        opened = next.filterValues { it >= 0.5f }
+        store.opened = opened
     }
+
+    /** How often each app was opened from SKUI. */
+    private var opened: Map<String, Float> = emptyMap()
+
+    /** The [count] of [apps] that are opened most. Those opened lately come next, and then the newest. */
+    fun often(apps: List<InstalledApp>, count: Int): List<InstalledApp> =
+        (apps.filter { (opened[it.key] ?: 0f) >= 2f }.sortedByDescending { opened[it.key] } + suggested(apps, count)).distinctBy { it.key }.take(count)
+
+    private fun widgetIdsIn(json: String?): Set<Int> =
+        json?.let { HomeLayout.fromJson(it) }?.let { (it.home + it.shelf.flatten() + it.today).filterIsInstance<Entry.Widget>().map { one -> one.widgetId } }.orEmpty().filter { it != 0 }.toSet()
 
     /** What was opened lately, topped up with the newest apps. */
     fun suggested(apps: List<InstalledApp>, count: Int): List<InstalledApp> {
@@ -663,6 +731,11 @@ object LauncherState {
     var layoutLoads by mutableIntStateOf(0)
         private set
 
+    /** Has the Home Screen read its layout again, which somebody else has changed. */
+    fun reloadLayout() {
+        layoutLoads++
+    }
+
     /** How the Home Screen was laid before [widgetsOnTop], for as long as SKUI runs. */
     var layoutBefore by mutableStateOf<String?>(null)
         private set
@@ -682,7 +755,9 @@ object LauncherState {
     }
 
     fun restore(text: String): Boolean {
+        val alive = HomeSets.widgetIds() + widgetIdsIn(store.layoutJson)
         if (!store.fromBackup(text)) return false
+        HomeSets.restored(alive)
         update(store.load())
         controls = store.controlsJson?.let { controlsFromJson(it) } ?: defaultControls
         tiles = store.tiles
@@ -739,6 +814,11 @@ object LauncherState {
     fun resetWallpaper() {
         store.wallpaperPath?.let { File(it).delete() }
         store.wallpaperPath = null
+        if (prefs.circuit) thread { showWallpaper(null) } else bareWallpaper()
+        LockDesigns.setNone()
+    }
+
+    private fun bareWallpaper() {
         blurRequest++
         clearWallpaper = null
         wallpaper = null
@@ -746,25 +826,58 @@ object LauncherState {
         soft = null
         frosted = null
         light = 0.35f
-        LockDesigns.setNone()
     }
 
-    private fun showWallpaper(path: String) {
-        val full = decode(path) ?: return
+    /** A photo lies behind SKUI's icons, and not the phone's own wallpaper. */
+    val hasPhoto: Boolean get() = store.wallpaperPath != null
+
+    /** Home's photo as it is without Groblin. Not for the main thread. */
+    fun unpainted(): ImageBitmap? = store.wallpaperPath?.let { decode(it) }?.onChip()?.asImageBitmap()
+
+    /** Groblin has come or gone or has another colour. A phone that shows SKUI's photo too gets the same picture, or an app that closes would show the old one for a moment. */
+    fun repaint(context: Context) {
+        val app = context.applicationContext
+        val path = store.wallpaperPath
+        val matched = phoneMatches && path != null && !HomeWallpaper.chosen(app)
+        LockDesigns.refresh()
+        thread {
+            val painted = showWallpaper(path)
+            if (!matched) return@thread
+            if (prefs.circuit && painted != null) {
+                runCatching {
+                    val manager = WallpaperManager.getInstance(app)
+                    manager.setBitmap(painted)
+                    store.matchedWallpaper = manager.getWallpaperId(WallpaperManager.FLAG_SYSTEM)
+                }
+                main.post { checkPhoneWallpaper(app) }
+            } else if (!prefs.circuit) main.post { applyToPhone(app) { } }
+        }
+    }
+
+    /** Puts the photo at [path] behind the icons, and gives back how it was painted over, if it was. */
+    private fun showWallpaper(path: String?): Bitmap? {
+        val painted = if (prefs.circuit) Circuit.skin(app, LockDesigns.wide) else null
+        val full = painted ?: path?.let { decode(it) }
+        if (full == null) {
+            if (path == null) main.post { bareWallpaper() }
+            return null
+        }
         val clear = full.scaledTo(540)
         val glass = blurred(clear, prefs.glassBlur)
         val words = blurred(full.scaledTo(SOFT_WIDE), softFor(prefs.glassBlur))
         val frost = blurred(full.scaledTo(FROST_WIDE), frostFor(prefs.glassBlur))
         val shine = brightness(frost)
+        val shown = full.onChip()
         main.post {
             light = shine
             blurRequest++
             clearWallpaper = clear
-            wallpaper = full.asImageBitmap()
+            wallpaper = shown.asImageBitmap()
             backdrop = glass
             soft = words
             frosted = frost
         }
+        return painted
     }
 
     private fun decode(path: String): Bitmap? = runCatching {

@@ -18,8 +18,14 @@ private val byName = listOf(
     "Education" to "learn|\\bclass|school|university|rodha|desmos|duolingo|yousician|\\bexams?\\b|study|course",
     "Games" to "games?\\b|sudoku|puzzle|chess|ludo|riot",
     "Utilities" to "settings|clock|calculator|files|recorder|security|vpn|tools?\\b|launcher|widget|theme|wifi|clean|" +
-        "backup|switch|members|\\btips|find|wear|routine|sound|keyboard|microg|dynamicspot|device"
+        "backup|switch|members|bixby|authenticator|assistant|\\btips|find|wear|routine|sound|keyboard|microg|dynamicspot|device"
 ).map { (name, words) -> name to Regex(words) }
+
+/** The name of a new folder, as iOS suggests it: what its apps are for. [taken] are the names of the other folders. */
+fun folderName(kinds: List<String>, taken: Set<String>): String {
+    val names = kinds.filter { it != "Other" }.map { if (it == "Information & Reading") "Reading" else it.substringBefore(" & ") }
+    return names.firstOrNull { it !in taken } ?: names.firstOrNull() ?: "Folder"
+}
 
 /** Where an app belongs. What its maker says comes first, where that is precise, then its name. */
 fun categoryOf(packageName: String, label: String, category: Int): String {

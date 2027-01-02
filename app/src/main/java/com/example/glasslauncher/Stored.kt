@@ -12,8 +12,8 @@ internal object Stored {
 
     private fun size(of: File?): Long = of?.walkBottomUp()?.sumOf { if (it.isFile) it.length() else 0L } ?: 0L
 
-    /** In bytes. It looks at every file, so not on the main thread. */
-    fun now(context: Context): Long = runCatching { size(context.filesDir) + size(context.cacheDir) + size(context.externalCacheDir) }.getOrDefault(0L)
+    /** In bytes, without Jarvis's language model, which its owner has asked for by itself. It looks at every file, so not on the main thread. */
+    fun now(context: Context): Long = runCatching { size(context.filesDir) + size(context.cacheDir) + size(context.externalCacheDir) - Brain.size(context) }.getOrDefault(0L)
 
     fun full(context: Context): Boolean = now(context) >= MOST
 

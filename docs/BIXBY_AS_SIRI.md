@@ -5,7 +5,7 @@ Why: a Galaxy has a small chip that listens for a phrase at almost no cost. Andr
 ## How it works
 
 1. The owner sets "Hey Jarvis" as Bixby's own phrase, in Bixby's settings under Labs. The chip then listens for that, also with the screen off. Until 0.28.1 SKUI said to use "Hey Siri" here. Samsung refuses that, as the owner's picture of 1 January 2027 shows ("That phrase can't be used to wake up Bixby") and as [Android Authority](https://www.androidauthority.com/bixby-custom-wake-word-3523642/) had written: no phrase with Google, Alexa or Siri.
-2. Bixby opens. SKUI's accessibility service hears of that window and lays Siri over it: a still picture of the app that was there, and Siri in the island.
+2. Bixby opens. SKUI's accessibility service hears of that window and lays Siri over it: a still picture of the app that was there, and Siri in the island. Since 0.29.3 it knows Bixby at work by its own words, see below.
 3. SKUI reads the words in Bixby's window about nine times a second, tells the question from the answer (`BixbyReader.kt`), and shows them as Siri's.
 4. When Bixby closes, so does Siri. Pulling Siri's card down shows Bixby itself.
 
@@ -13,11 +13,23 @@ SKUI opens Bixby the same way from the side button and the Home Screen when "The
 
 ## Limits
 
-- **Never tried on a phone.** Samsung describes Bixby's window nowhere. SKUI Settings, Hey Siri has "Copy What Bixby's Window Said" for when it takes the wrong words.
+- **Only partly tried on a phone.** What Bixby's window says while it listens is from the owner's copy of 2 January 2027, and the order of things from his recording of the same day. How its lists are built inside is a guess. Samsung describes its window nowhere. SKUI Settings, Hey Siri has "Copy What Bixby's Window Said" for when it takes the wrong words.
 - Woken by voice, Bixby may be seen for a moment before Siri is over it.
 - Bixby speaks with its own voice.
 - If no words can be read for nine seconds, SKUI steps aside.
 - SKUI cannot make the chip hear better. Bixby's own settings can: sensitivity High, and wake-up while media is playing.
+
+## Why Bixby was seen instead of Siri (0.29.3)
+
+The owner's recording of 2 January 2027 shows Bixby's own bar over Home, although "Then Bixby Answers, Seen as Siri" was chosen.
+
+- SKUI asked whether the app under Bixby could still be seen. Under one of Bixby's settings pages it cannot, and those are to be left alone. But Android does not report a window that is wholly covered, and the Bixby of One UI 9 covers the whole screen while it listens, too. So SKUI always stepped aside, and said nothing about it.
+- Now Bixby's own words tell: "Listening", "Thinking", "Searching" or "Responding". SKUI looks for them for up to 1.2 seconds. On the bench Siri stands in front 0.18 seconds after Bixby has come.
+- After "Open Bixby Settings" SKUI kept away for five minutes. Now only until its owner is back in SKUI or on Home.
+- Bixby's answer reaches nearly to the top of the screen, so all of it is covered. Home draws itself, and of other apps there is a picture. Where Android gives none, the whole screen is shown out of focus.
+- Steps such as "Searching for information" are not taken for the answer. An answer stays while Bixby listens for more, until a new word is heard.
+- Things to choose from, such as alarms, stand in Siri's card with circles to tick. A touch is passed on to Bixby.
+- "Last time" in Settings now always gives the reason when Siri did not stand in front.
 
 ## Then SKUI's Siri answers (0.29)
 

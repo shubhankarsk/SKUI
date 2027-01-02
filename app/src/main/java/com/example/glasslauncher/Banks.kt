@@ -63,7 +63,7 @@ internal object Banks {
 
     private val main = Handler(Looper.getMainLooper())
     private var store: SharedPreferences? = null
-    private fun store(context: Context) = store ?: context.applicationContext.getSharedPreferences("skui_banks", Context.MODE_PRIVATE).also { store = it }
+    private fun store(context: Context) = store ?: context.applicationContext.notes("skui_banks").also { store = it }
 
     private val serving: Boolean get() = EdgeService.running != null || PanelHands.running != null
 

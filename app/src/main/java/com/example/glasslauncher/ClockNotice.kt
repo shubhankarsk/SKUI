@@ -35,6 +35,21 @@ fun readClockText(text: String): Long? {
     return words.split(":").fold(0L) { total, part -> total * 60L + part.toLong() } * 1000L
 }
 
+private val quietAlarm = Regex("upcoming|snoozed|missed|next alarm|will ring", RegexOption.IGNORE_CASE)
+private val loudChannel = Regex("firing|ringing|alert", RegexOption.IGNORE_CASE)
+
+/**
+ * Whether the notification of a clock is an alarm, or a timer that has run out, which rings at this moment. Clock apps say so in different ways: with a screen that
+ * [covers] everything, with a button to put it off, or by the name of their [channel], as Samsung's draws its buttons itself and tells nobody of them. One that is only
+ * announced, that was put off or that nobody heard has none of these, or says so in words.
+ */
+fun alarmRings(packageName: String, category: String?, channel: String, covers: Boolean, title: String, text: String, buttons: List<String>): Boolean {
+    if (category != Notification.CATEGORY_ALARM && packageName !in clockApps) return false
+    if (quietAlarm.containsMatchIn(title) || quietAlarm.containsMatchIn(text)) return false
+    val named = buttons.any { "snooze" in it.lowercase() }
+    return if (packageName in clockApps) named || covers || category == Notification.CATEGORY_ALARM && loudChannel.containsMatchIn(channel) else category == Notification.CATEGORY_ALARM && covers && named
+}
+
 /**
  * Works out whether a clock is running, and from when. A paused clock is known by its Resume button, or by
  * showing a time that its own start does not explain. [base] and [elapsed] are on the since-boot clock.

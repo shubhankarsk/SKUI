@@ -215,3 +215,57 @@ From the owner's recording of 1 January 2027: Bluetooth stood at "Turning Off…
 - **Play and pause answer at once**, in the island, in Control Center, in widgets and on the lock screen. If the player does not follow within 2.5 seconds, what it says is shown again.
 - **Airplane Mode and NFC** have a second way, through their page in Settings, when Samsung's panel does not offer them.
 - **The card under Search** is jet black and ends in clear glass, like the field above it.
+
+## Symbols that move (0.29.3)
+
+`SignMotion.kt`. On an iPhone a symbol is never simply exchanged for another.
+
+| Symbol | How it moves |
+|---|---|
+| Silent Mode | The bell swings six times in 1.15 s, less each time, and its bar is drawn across it or taken off. The tongue is a little behind. In the island it does the same, and the island sways along |
+| Rotation Lock | The arrow runs once around the lock in 0.62 s, the other way when it is switched off |
+| Wi-Fi, Quick Share | Light up from the inside out until the phone answers |
+| Sync | Half a turn |
+| The others | Give way by a tenth and come back a little too far, 0.5 s |
+| An alarm, a timer that has run out, an incoming call | Shake for 0.8 s, rest for 0.5 s, and so on |
+
+Nothing is drawn while they stand still. With Android's animations switched off each is at its end at once. The shapes of the movements are judged by eye from iPhones in videos, not measured.
+
+**An alarm that rings** is in the island with its time, and opened with the clock app's own buttons, if the app tells Android of them. Samsung's seems to draw its buttons itself, and then there are none there. SKUI does not touch the clock app's own screen or pop-up, so an alarm can always be stopped there. It knows an alarm by a screen that wants to cover everything, by a button to snooze, or by the name of its channel, and leaves out those that are only announced, were put off or missed.
+
+**The ringer's words were the wrong way round:** "Ringer: On" meant that it did not ring. It is called Silent Mode now, as on iOS, and says On when the phone only shakes or is silent. The island says "Ring" or "Silent". "Silent" stands for Android's vibrate as well, since an iPhone in Silent Mode also shakes.
+
+**The volume's slider** shows earbuds or headphones while they are connected.
+
+**The player can be put away** (as since iOS 27): pulled to the left it has a Clear button. It leaves the lock screen, Notification Center and the island, and the music goes on. It comes back once it is paused and started again, or when another app plays.
+
+## Since 0.30
+
+- **The volume in Control Center follows the buttons.** It listened only while it was opened, and now for as long as it is in sight.
+- **Samsung's buttons that ask something**, like the one for the Secure Folder: the question appeared under SKUI's panel. The panel now makes way when a button opens a window, and the button shows the state Samsung gives it.
+- **Deliveries:** more words are understood, also in Hindi and Marathi. Some apps, toing among them, show no notification while an order is on its way. For those there is Also Read the Order's Page, which is off at first. Last Heard shows what SKUI understood of the last notifications.
+- **One slider for all glass**, with More Clear, Default and More Tinted under it. In its middle the glass is as it was at first.
+- **The settings of the app in front** are one tap away in Control Center, beside the button for editing. Needs SKUI Quick Panel Buttons.
+- **Notification Center:** a lighter title, smaller buttons, and Display As with Count, Stack and List. With Count the lock screen only says how many there are, until they are tapped or pulled up.
+- **The cover of what plays** fills the lock screen after a tap on it, and goes again with another.
+
+## Groblin (0.30)
+
+SKUI Settings, Appearance, Groblin. The screen becomes a chip: wires fan out of the Dynamic Island, run down between the icons in bundles, each round a rail of brushed metal, and turn into the Dock. Between them lie memory, logic and coils. Every icon is a chip with legs, soldered to the wires beside it. Five colors, the first is #3BFF00.
+
+What moves or changes on it is real:
+
+| What you see | What it tells | Where it comes from |
+|---|---|---|
+| The rails are lit from the Dock up to a line | The level of the battery. 100% reaches the island | The battery message that Android sends to every app |
+| Light climbs in the rails | It charges | The same |
+| Light runs down the bright wires | The phone loads something. More and faster light is more traffic | `TrafficStats`, the counter of the whole phone. It needs no permission and says nothing about which app or what |
+| Light runs up the faint wires | The phone sends something | The same |
+| RAM, with lit cells | The part of the memory that is in use | `ActivityManager.getMemoryInfo` |
+| NET, with bars | Traffic right now and in the last 24 seconds | `TrafficStats` |
+| Light runs from the island to an icon, and the icon stays lit | That app has sent a notification, and it is still there | The same list that the red badges count |
+| The lines near a finger light up | Where you touch | The touch itself |
+
+With no traffic a slow beat still runs down a third of the bright wires, as decoration. It rests after half a minute.
+
+The chip is painted once by `CircuitFlow` in `Die.kt`, which takes a second or so, and then read from a file. It lies in the wallpaper itself, so Home, the lock screen, Notification Center and all glass show the same. Only the light and the readings are drawn as they change. RAM and NET are on Home only, and not on a screen too short for them. Switched off, photo and icons are as they were.

@@ -83,6 +83,9 @@ interface SiriFace {
     /** The field has come, but the finger that pulled it out is still down. What it suggests, and the keyboard, wait for that. */
     val held: Boolean get() = false
     val full: Boolean
+
+    /** Whether something on a [SiriCard.Picks] is ticked. */
+    fun ticked(pick: Pick): Boolean = pick.on == true
     val turns: List<Turn>
     val loud: Float
     val stalled: Boolean
@@ -124,6 +127,7 @@ sealed interface SiriCard {
     class Level(val value: Float, val brightness: Boolean) : SiriCard
     class Notices(val list: List<Notice>) : SiriCard
     class Agenda(val events: List<DayEvent>) : SiriCard
+    class Picks(val list: List<Pick>, val pick: (Pick) -> Unit) : SiriCard
     class Helpers(val question: String, val apps: List<InstalledApp>) : SiriCard
     class Song(val media: Media) : SiriCard
     data object Examples : SiriCard
@@ -386,10 +390,20 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
 
     // ---- Requests ----
 
-    private fun names(): List<String> = LauncherState.apps.map { it.label }.distinct()
+    private fun names(): List<String> = LauncherState.apps.flatMap { listOf(it.label, it.also) }.filter { it.isNotEmpty() }.distinct()
+
+    /** "Jarvis, …" is meant for him. On a locked phone Siri answers herself. */
+    private fun forJarvis(text: String): Boolean {
+        val asked = Regex("^(?:hey |ok |ask |tell )*jarvis\\b[\\s,:]*(.*)$", RegexOption.IGNORE_CASE).find(text.trim())?.groupValues?.get(1) ?: return false
+        if (activity.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return false
+        JarvisSession.passed = asked.ifBlank { null }
+        end()
+        activity.openSkuiSettings(SettingsPage.JarvisTalk)
+        return true
+    }
 
     override fun submit(text: String, typed: Boolean) {
-        if (text.isBlank()) return
+        if (text.isBlank() || forJarvis(text)) return
         ear.stop()
         voice.hush()
         speaking = false
@@ -570,7 +584,7 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
 
     private suspend fun carryOut(ask: Ask, open: Slot?): SiriReply? = when (ask) {
         is Ask.Open -> {
-            val named = LauncherState.apps.filter { it.label == ask.app }
+            val named = LauncherState.apps.filter { it.isCalled(ask.app) }
             (named.firstOrNull { it.user == null } ?: named.firstOrNull())?.let { start(it) }
             null
         }
@@ -1009,7 +1023,7 @@ class SiriHost(private val activity: ComponentActivity, private val onGone: () -
 
     private fun play(what: String): SiriReply? {
         val on = Regex("""^(.+) (?:on|in|with|using) ([^ ]+(?: [^ ]+)?)$""", RegexOption.IGNORE_CASE).find(what)
-        val app = on?.let { match -> nearest(match.groupValues[2].lowercase(), names())?.let { name -> LauncherState.apps.firstOrNull { it.label == name && it.user == null } } }
+        val app = on?.let { match -> nearest(match.groupValues[2].lowercase(), names())?.let { name -> LauncherState.apps.firstOrNull { it.isCalled(name) && it.user == null } } }
         val query = if (app != null && on != null) on.groupValues[1] else what
         val search = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
             .putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*").putExtra(SearchManager.QUERY, query)

@@ -68,7 +68,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** What a menu was opened for: the entry held, where it is, and whether that was in the App Library. */
-internal data class MenuAsk(val entry: Entry, val anchor: Rect, val inLibrary: Boolean)
+internal data class MenuAsk(val entry: Entry, val anchor: Rect, val inLibrary: Boolean, val inFolder: Boolean = false)
 
 /** Where an icon held at [at] is, for lists that do not keep track of their icons' places. */
 internal fun touched(at: Offset, side: Float) = Rect(at.x - side / 2f, at.y - side / 2f, at.x + side / 2f, at.y + side / 2f)
@@ -216,7 +216,7 @@ internal fun QuickActions(
                         if (app == null) start() else Arrivals.open(context, app) { start() }
                     }, art = art)
                 }
-                if (!ask.inLibrary) {
+                if (!ask.inLibrary && !ask.inFolder) {
                     // The last row turns an app into a widget and back, as pictures of the sizes.
                     val sizes = remember(ask) { if (widget == null) listOf(2 to 2, 4 to 2) else sizesOf(context, widget) }
                     if (ask.entry !is Entry.Folder) {
@@ -245,7 +245,7 @@ internal fun QuickActions(
 /** What the Edit button opens: the same glass and rows as an icon's menu, growing out of the button. */
 @Composable
 internal fun EditMenu(
-    shown: Boolean, onWidgets: () -> Unit, onCustomize: () -> Unit, onWallpaper: () -> Unit, onPages: () -> Unit, onUndo: (() -> Unit)?, onRedo: (() -> Unit)?,
+    shown: Boolean, onWidgets: () -> Unit, onCustomize: () -> Unit, onWallpaper: () -> Unit, onPages: () -> Unit, onSets: () -> Unit, onUndo: (() -> Unit)?, onRedo: (() -> Unit)?,
     onClose: () -> Unit, modifier: Modifier
 ) {
     val dark = isSystemInDarkTheme()
@@ -276,6 +276,7 @@ internal fun EditMenu(
                     MenuRow("Customize", Signs.Tune, ink, onCustomize)
                     MenuRow("Edit Wallpaper", Signs.Wallpaper, ink, onWallpaper)
                     MenuRow("Edit Pages", Signs.ViewCarousel, ink, onPages)
+                    MenuRow("Arrangements", Signs.GridView, ink, onSets)
                 }
             }
         }

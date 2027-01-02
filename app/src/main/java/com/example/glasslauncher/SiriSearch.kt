@@ -147,7 +147,7 @@ private fun rememberFinds(asking: Asking): Finds {
             Finds(LauncherState.suggested(homeApps(all, LauncherState.prefs.showCopies), if (eight) 8 else 4), false)
         } else {
             // Personal apps before the work copies of the same name.
-            Finds(found(wanted, all.sortedBy { it.user != null }) { it.label }.take(8), soundsLikeRequest(wanted, all.map { it.label }))
+            Finds(found(wanted, all.sortedBy { it.user != null }) { it.names }.take(8), soundsLikeRequest(wanted, all.map { it.label }))
         }
     }
 }

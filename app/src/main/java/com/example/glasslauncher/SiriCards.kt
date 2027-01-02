@@ -7,6 +7,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,6 +51,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -149,6 +151,7 @@ internal fun CardView(host: SiriFace, card: SiriCard) {
                 host.end()
             }
         }
+        is SiriCard.Picks -> Rows(card.list.size) { at -> PickRow(host, card.list[at]) { card.pick(card.list[at]) } }
         is SiriCard.Agenda -> Rows(card.events.size) { at -> EventRow(card.events[at]) }
         is SiriCard.Helpers -> Rows(card.apps.size + 1) { at ->
             val app = card.apps.getOrNull(at)
@@ -352,6 +355,26 @@ private fun LevelCard(card: SiriCard.Level) {
                 "${(card.value * 100).roundToInt()}%", color = Color.White, fontSize = ptText(16f), fontWeight = FontWeight.Medium, style = evenDigits,
                 textAlign = TextAlign.End, modifier = Modifier.width(pt(54f))
             )
+        }
+    }
+}
+
+/** One of several to choose from, with a circle that is filled and ticked once it is chosen. */
+@Composable
+private fun PickRow(host: SiriFace, pick: Pick, onPick: () -> Unit) {
+    val on = host.ticked(pick)
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onPick).semantics { selected = on }.padding(horizontal = pt(14f), vertical = pt(if (pick.detail.isEmpty()) 12f else 8f)),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier.size(pt(22f)).then(if (on) Modifier.background(Blue, CircleShape) else Modifier.border(1.5.dp, Color.White.copy(alpha = 0.34f), CircleShape)),
+            contentAlignment = Alignment.Center
+        ) { if (on) Icon(Signs.Check, null, Modifier.size(pt(14f)), Color.White) }
+        Spacer(Modifier.width(pt(12f)))
+        Column(Modifier.weight(1f)) {
+            Text(pick.title, color = Color.White, fontSize = ptText(17f), fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (pick.detail.isNotEmpty()) Text(pick.detail, color = siriDim, fontSize = ptText(14f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

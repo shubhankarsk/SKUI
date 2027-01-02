@@ -233,6 +233,8 @@ class EdgeService : AccessibilityService() {
     private var panelParams: WindowManager.LayoutParams? = null
     private val panelOwner = OverlayOwner { close() }
     private var panel by mutableStateOf<EdgePanel?>(null)
+    /** The app that Control Center lies over, for the way to its settings. */
+    private var underneath by mutableStateOf<InstalledApp?>(null)
     private var panelOpen by mutableStateOf(false)
     private val progress = Animatable(0f)
     private val tug = Animatable(0f)
@@ -696,6 +698,27 @@ class EdgeService : AccessibilityService() {
         }
     }
 
+    private var orderJob: Job? = null
+
+    /** Looks for an order on the page of an app that brings them, while that app is in front. Of any other app nothing but its name is known here. */
+    private fun watchOrders(on: Boolean) {
+        if (!on) {
+            orderJob?.cancel()
+            orderJob = null
+            return
+        }
+        if (orderJob?.isActive == true) return
+        orderJob = scope.launch {
+            delay(1800L)
+            while (true) {
+                val hands = PanelHands.running
+                val app = hands?.frontApp()?.takeIf { it != packageName && !leaving && !Front.any && OrderPage.brings(it) }
+                if (app != null) hands.wordsOn(app)?.let { OrderPage.take(this@EdgeService, app, it) }
+                delay(if (app != null) 12_000L else 5_000L)
+            }
+        }
+    }
+
     private fun refresh() {
         if (running == null) return
         if (hushed && Front.any && SystemClock.uptimeMillis() - hushedAt > 1500L) hushed = false
@@ -709,6 +732,7 @@ class EdgeService : AccessibilityService() {
             coverOwner.awake(false)
         }
         watchFront(clear && LauncherState.prefs.islandYields && LauncherState.prefs.islandEverywhere && getSystemService(PowerManager::class.java).isInteractive)
+        watchOrders(clear && LauncherState.prefs.orderPages && IslandGate.shows(LiveKind.Delivery) && getSystemService(PowerManager::class.java).isInteractive)
         // On its side the phone has no room for the island and the bar, but the panels can be pulled down just the same.
         val aside = !upright && !locked && !Front.any && !hushed
         val prefs = LauncherState.prefs
@@ -1735,6 +1759,11 @@ class EdgeService : AccessibilityService() {
         // Whatever Samsung has open is not to be seen or found again underneath.
         val hands = PanelHands.running
         if (hands != null && !hands.busy && SystemClock.uptimeMillis() - shutAt > 900L) scope.launch { if (hands.shadeOpen()) shutSamsung() }
+        underneath = null
+        if (which == EdgePanel.Controls && !overHome && hands != null) scope.launch {
+            val app = hands.frontApp()
+            underneath = LauncherState.apps.firstOrNull { it.packageName == app && it.packageName != packageName }
+        }
         sleepJob?.cancel()
         built = built + which
         panel = which
@@ -1890,7 +1919,7 @@ class EdgeService : AccessibilityService() {
                                 scope.launch { progress.snapTo((progress.value + amount / pull).coerceIn(0f, 1f)) }
                             },
                             onRelease = { speed -> settle(progress.value + speed / pull * 0.2f > 0.72f, speed / pull) },
-                            tug = { tug.value }
+                            tug = { tug.value }, front = underneath
                         )
                     }
                 }

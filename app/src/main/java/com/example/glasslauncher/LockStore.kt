@@ -79,7 +79,7 @@ object LockDesigns {
     fun init(context: Context) {
         if (::prefs.isInitialized) return
         app = context.applicationContext
-        prefs = app.getSharedPreferences("skui_lock", Context.MODE_PRIVATE)
+        prefs = app.notes("skui_lock")
         measure(app)
         val saved = prefs.getString("all", null)?.split('\n')?.mapNotNull { LockDesign.of(it) }.orEmpty()
         // The compact clock was a setting of its own before.
@@ -303,7 +303,13 @@ object LockDesigns {
         while (kept.size > 1 && kept.values.sumOf { bytes(it) } > 64_000_000L) kept.remove(kept.keys.first())
     }
 
-    fun name(design: LockDesign, across: Int): String = "$across|${design.depth}|${LauncherState.prefs.glassBlur}|${keyOf(design)}"
+    /** Gives back all of them but the one that is shown, when the phone needs the room. They are made again when they are asked for. */
+    fun ease() = synchronized(kept) { kept.values.removeAll { it !== look } }
+
+    /** Groblin floods every lock screen. */
+    private fun flooded() = if (LauncherState.prefs.circuit) LauncherState.prefs.circuitHue else -1
+
+    fun name(design: LockDesign, across: Int): String = "$across|${design.depth}|${LauncherState.prefs.glassBlur}|${flooded()}|${keyOf(design)}"
 
     fun ready(design: LockDesign, across: Int): LockLook? = synchronized(kept) { kept[name(design, across)] }
 
@@ -315,7 +321,8 @@ object LockDesigns {
         val of = name(design, across)
         synchronized(kept) { kept[of] }?.let { return it }
         val high = (across * tall).toInt()
-        val scene = draw(design, across, high) ?: return null
+        val flooded = LauncherState.prefs.circuit
+        val scene = (if (flooded) Circuit.skin(app, across) else draw(design, across, high)) ?: return null
         fun scaled(width: Int) = Bitmap.createScaledBitmap(scene, width, (width * tall).toInt().coerceAtLeast(1), true)
         val frost = LauncherState.prefs.glassBlur
         val frosted = blurred(scaled(FROST_WIDE), frostFor(frost))
@@ -325,13 +332,13 @@ object LockDesigns {
         val clear = IntArray(few.size)
         plain.getPixels(clear, 0, plain.width, 0, 0, plain.width, plain.height)
         val name = shownPhoto(design)
-        val mask = if (design.scene.hasPhoto && design.depth && name != null) who(name, search) else null
+        val mask = if (design.scene.hasPhoto && design.depth && name != null && !flooded) who(name, search) else null
         val done = LockLook(
             of, scene.asImageBitmap(), blurred(scaled(minOf(540, across)), frost), blurred(scaled(SOFT_WIDE), softFor(frost)), frosted, averageLight(few),
-            if (design.scene.hasPhoto && design.depth) cut(design, scene, mask, name, search) else null, if (design.scene.hasPhoto) outstanding(clear, 4) else emptyList()
+            if (design.scene.hasPhoto && design.depth && !flooded) cut(design, scene, mask, name, search) else null, if (design.scene.hasPhoto) outstanding(clear, 4) else emptyList()
         )
         // One without its subject, because nobody has looked for it yet, is not the final picture.
-        if (done.cut != null || search || !design.scene.hasPhoto || !design.depth) keep(done)
+        if (done.cut != null || search || flooded || !design.scene.hasPhoto || !design.depth) keep(done)
         return done
     }
 
@@ -511,7 +518,7 @@ object LockDesigns {
     /** Makes the picture of what is on, if it is not there yet. */
     fun refresh() {
         val design = now
-        val key = "$wide|$tall|${LauncherState.prefs.glassBlur}|${design.depth}|${design.id}|${keyOf(design)}|${LauncherState.store.wallpaperPath}"
+        val key = "$wide|$tall|${LauncherState.prefs.glassBlur}|${flooded()}|${design.depth}|${design.id}|${keyOf(design)}|${LauncherState.store.wallpaperPath}"
         if (key == wanted) return
         wanted = key
         val request = ++asked

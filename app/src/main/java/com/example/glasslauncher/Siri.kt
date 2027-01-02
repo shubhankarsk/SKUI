@@ -23,17 +23,20 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.Dp
@@ -300,16 +303,29 @@ fun TurningOrb(size: Dp) {
     Box(Modifier.graphicsLayer { rotationZ = turn.value }) { SiriOrb(size) }
 }
 
-/** The small glowing ball that stands for Siri on buttons. It keeps still, so the Home Screen can rest. */
+/** The small ball that stands for Siri on buttons and in Settings: dark glass with coloured light in it, as in iOS 27. It keeps still, so the Home Screen can rest. */
 @Composable
 fun SiriOrb(size: Dp) {
+    val round = remember { Path() }
     Canvas(Modifier.size(size)) {
-        val middle = Offset(this.size.width / 2f, this.size.height / 2f)
         val radius = this.size.minDimension / 2f
-        drawCircle(Brush.sweepGradient(turned(0.1f), middle), radius, middle)
-        drawCircle(
-            Brush.radialGradient(listOf(Color.White.copy(alpha = 0.9f), Color.White.copy(alpha = 0f)), middle, radius * 0.8f),
-            radius * 0.8f, middle
-        )
+        val middle = center
+        round.reset()
+        round.addOval(Rect(middle.x - radius, middle.y - radius, middle.x + radius, middle.y + radius))
+        drawCircle(Brush.radialGradient(listOf(Color(0xFF3A3C4A), Color(0xFF14151C), Color(0xFF07070B)), middle - Offset(radius * 0.25f, radius * 0.45f), radius * 1.5f), radius, middle)
+        clipPath(round) {
+            for ((x, y, colour) in lights) {
+                val at = middle + Offset(x * radius, y * radius)
+                drawCircle(Brush.radialGradient(listOf(colour, colour.copy(alpha = 0.55f), colour.copy(alpha = 0f)), at, radius * 0.74f), radius * 0.74f, at)
+            }
+            drawCircle(Brush.radialGradient(listOf(Color.White, Color.White.copy(alpha = 0.5f), Color.White.copy(alpha = 0f)), middle, radius * 0.46f), radius * 0.46f, middle)
+        }
+        // The edge of the glass, brighter where the light falls on it.
+        val line = radius * 0.07f
+        drawCircle(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.75f), Color.White.copy(alpha = 0.12f), Color.White.copy(alpha = 0.35f))), radius - line / 2f, middle, style = Stroke(line))
     }
 }
+
+private val lights = listOf(
+    Triple(-0.42f, -0.10f, Color(0xFF29D3FF)), Triple(0.34f, -0.34f, Color(0xFFFF4FA3)), Triple(0.40f, 0.34f, Color(0xFFFF9A3C)), Triple(-0.20f, 0.46f, Color(0xFF6A5BFF))
+)

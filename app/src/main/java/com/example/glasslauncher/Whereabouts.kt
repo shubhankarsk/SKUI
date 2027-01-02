@@ -39,7 +39,7 @@ internal object Whereabouts {
     private const val SAME = 6.0
     private var lookedAt = -EVERY
 
-    private fun store(context: Context) = context.applicationContext.getSharedPreferences("skui_place", Context.MODE_PRIVATE)
+    private fun store(context: Context) = context.applicationContext.notes("skui_place")
 
     @Volatile
     private var spot: Spot? = null

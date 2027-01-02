@@ -85,3 +85,56 @@ The lock screen cannot be recorded, so this was found by reading and timing:
 | The swipe begins | Android was asked to open after 8 percent of the way | After 3 percent, so Home has more time to be ready |
 
 The times are from the real lock screen over the real Home on the test bench. How it feels on the phone has to be seen there.
+
+## An app that is left soon after it was opened (0.29.3)
+
+The owner's recording of 2 January 2027 has seven apps in it, each left about a second after it was opened. In none of them did an icon fly home: the window faded in the middle of the screen, for about 0.2 s nothing moved, and then the icon stood in its place.
+
+| Seen | Why | Now |
+|---|---|---|
+| No flight | Android says that Home is covered only when the new app has settled, which can take seconds. Until then SKUI took an app that was left for one that had never opened, and threw the flight away that One UI had just asked for | Whatever had been in front sends its icon home. Only an app that never came shrinks back into it |
+| Opening a second app within 1.5 s could undo the first one's cover | A check after 1.5 s asked only whether any app was opening, not which | It asks for its own |
+| Home jumped by 2 percent and turned round as it took over from the picture in the wallpaper | The same: without the flight nothing lay over that moment | The picture of Home lies over it, as with every other app |
+| A dark square in the Dock where the icon belongs | The empty place showed the bare photo | It shows the Dock's glass |
+
+`Qk` on the test bench leaves apps before and after Android's word, asked and not asked for a place, from the grid and from the Dock.
+
+## Slower with every app that is opened (0.30)
+
+**What was wrong.** Three things, which added up:
+
+1. Apps often switch parts of themselves on or off when they are opened. Android tells every launcher, and SKUI then drew the icons of all apps anew, on all cores, in the very moment the app was starting.
+2. Each app that was opened made SKUI write its whole settings file, and Android made Home wait for that before it let go of the screen.
+3. Icons and wallpaper were ordinary pictures. With many apps open the memory gets short, Android throws the copies on the graphics chip away, and every way back Home began with sending them there again.
+
+**Now.** An icon is only drawn when its app has really changed, and not before the phone has settled. In the test 40 such messages led to no icon being drawn, where 0.29.3 drew 4,800. Settings are written by a thread of their own, and nobody waits for it. Icons and wallpaper live on the graphics chip.
+
+SKUI Settings, Motion & Touch, How Apps Open counts on the phone itself how long apps take to open and how many pictures were late.
+
+## Groblin (0.30)
+
+Only the light in the wires is drawn anew, as a few dozen lines, 60 times a second at most and only while it is in sight. It runs out after half a minute without a touch, traffic or a notification, and does not run at all in Low Power Mode. RAM and NET are read once a second while Home is in sight, and drawn only when they change. Everything else is one still picture.
+
+A light with its tail is one small picture that is laid along the wire, where the first version drew twelve lines with a gradient for each. The legs of an icon and the light round it are one picture that all icons share, where the first version drew about two dozen shapes for every icon. What it costs on the phone has not been measured.
+
+## Resting icons (0.30)
+
+Every icon on Home used to keep two springs and a hidden minus sign waiting in the background, in case somebody presses or edits. Now they come into being when they are needed. It looks and feels the same.
+
+## Lived with for 50 hours, sped up (0.30)
+
+`Days` on the test bench: somebody opens apps, pulls the panels down, locks and unlocks, carries icons, makes folders, searches, changes Focus, switches Groblin on and off, installs and removes apps, runs low on battery and taps about at random. After every hour SKUI has to be at rest: nothing may keep drawing, no timer or listener may be left over, no app may be lost or stand on Home twice, and the layout has to survive being saved. Three runs of 16.3, 16.4 and 17.2 hours with 1,266 things done, the last one on the build with the chip in Groblin: no crash, no failure, and after every hour the same number of timers and listeners as at the start.
+
+One thing stood out. The memory in use went from about 56 to 89 MB late in each run, and then stayed there. It was the shelf on which SKUI keeps lock screens that it has made lately. It is limited to 64 MB, so it was not a leak, but it was never given back either. Since then SKUI gives back all of them but the one that is shown as soon as Home is out of sight for Android (`onTrimMemory`).
+
+### And for 8,000 hours, more coarsely
+
+Four more runs of 3,000, 1,500, 1,750 and 1,750 hours, 11 months together, with 6,655 things done. SKUI read the test's clock, so dates, nights with the charger, month ends and the change to daylight saving time in New York really came. Between two things it was mostly quiet, and only some of the pictures were drawn. No crash and no failure, the same number of timers and listeners at the end, files of 0.7 MB and settings of 14 KB that did not grow. A fifth run was planned up to 10,000 hours, and the machine was restarted before that.
+
+The memory of the test went up to 228 MB in two of the runs. Followed back, it was held by the bench, which builds all of the screen anew for every picture and kept old ones. On the way two places turned up where SKUI itself held on to the place of an icon or a page that was gone. They are closed.
+
+### Many apps in a row
+
+`Many` opens 30 apps, one after the other, and compares the first ten with the last ten. Opening: 2,220 and 2,156 ms of work of the bench, coming home: 2,675 and 2,459 ms. Memory asked for, remembered values, waiting work, listeners and windows are the same to the last digit. So what SKUI does for an app does not add up. What Android does with its memory when many apps are open can only be seen on the phone.
+
+This is a test bench with stand-ins for Android. It says nothing about the battery, the heat or the speed of the phone itself.

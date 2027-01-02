@@ -189,7 +189,25 @@ object PhoneFeed {
     var notices by mutableStateOf<List<Notice>>(emptyList())
         internal set
     var media by mutableStateOf<Media?>(null)
-        internal set
+        private set
+
+    /** The player that its owner has put away, by its app. It goes on playing, and shows again once it is started anew or another one plays. */
+    var cleared by mutableStateOf<String?>(null)
+        private set
+
+    /** The player as it is to be shown, if it is. */
+    val playing: Media? get() = media?.takeIf { it.packageName != cleared }
+
+    internal fun play(now: Media?) {
+        val was = media
+        if (now != null && (now.packageName != cleared || now.playing && was?.playing == false)) cleared = null
+        media = now
+    }
+
+    /** Takes the player off the lock screen and out of the island, as Clear does on iOS 27. The music is left alone. */
+    fun putAway() {
+        cleared = media?.packageName
+    }
 
     /** When SKUI's Notification Center was last put away. What came later is new. */
     var seenUntil by mutableLongStateOf(0L)
@@ -569,7 +587,7 @@ class SkuiNotificationService : NotificationListenerService() {
             lasting = sbn.isOngoing,
             // A paused timer may be one that can be swiped away, but it is still a timer.
             live = liveInfo(note, sbn, name)?.takeIf {
-                sbn.isOngoing || it.kind == LiveKind.Delivery || (it.kind == LiveKind.Timer && (it.base > 0L || (it.frozen ?: 0L) > 0L))
+                sbn.isOngoing || it.kind == LiveKind.Delivery || it.kind == LiveKind.Alarm || (it.kind == LiveKind.Timer && (it.base > 0L || (it.frozen ?: 0L) > 0L))
             }
         )
     }
@@ -584,6 +602,10 @@ class SkuiNotificationService : NotificationListenerService() {
             return LiveInfo(LiveKind.Timer, face.base, face.countsDown, null, null, null, face.frozen, face.stopwatch)
         }
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+        val buttons = note.actions.orEmpty().map { it.title?.toString().orEmpty() }
+        if (alarmRings(packageName, note.category, note.channelId.orEmpty(), note.fullScreenIntent != null, title, extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty(), buttons)) {
+            return LiveInfo(LiveKind.Alarm, 0L, false, null, null, null)
+        }
         if (packageName in recorders || (note.category == Notification.CATEGORY_NAVIGATION && "recording" in title.lowercase())) {
             // The recorder files itself under directions and writes its time out once a second.
             val time = listOf(Notification.EXTRA_TEXT, Notification.EXTRA_TITLE)
@@ -600,9 +622,14 @@ class SkuiNotificationService : NotificationListenerService() {
         val known = most > 0 && !extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false)
         // An order or a ride, which says so in words only.
         val carrier = Deliveries.carries(packageName, name)
-        if ((carrier || sbn.isOngoing) && packageName !in clockApps && note.category !in setOf(Notification.CATEGORY_CALL, Notification.CATEGORY_ALARM, Notification.CATEGORY_TRANSPORT, Notification.CATEGORY_MESSAGE)) {
+        if ((carrier || sbn.isOngoing) && packageName !in clockApps && note.category !in setOf(Notification.CATEGORY_CALL, Notification.CATEGORY_ALARM, Notification.CATEGORY_TRANSPORT) &&
+            // Some send everything as a message. One that can be answered is from a person.
+            (note.category != Notification.CATEGORY_MESSAGE || carrier && note.actions.orEmpty().all { it.remoteInputs.isNullOrEmpty() })
+        ) {
             val words = if (carrier) Deliveries.wordsOf(this, note) else "$title. " + extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
-            Deliveries.read(words, sbn.postTime, System.currentTimeMillis(), carrier, sbn.isOngoing)?.let { errand ->
+            val errand = Deliveries.read(words, sbn.postTime, System.currentTimeMillis(), carrier, sbn.isOngoing)
+            if (carrier) OrderPage.hear(packageName, sbn.postTime, words, errand != null)
+            if (errand != null) {
                 return LiveInfo(
                     LiveKind.Delivery, errand.due, true, if (known) extras.getInt(Notification.EXTRA_PROGRESS, 0) / most.toFloat() else null, null, null, stage = errand.stage,
                     until = sbn.postTime + Deliveries.LASTS, ride = Deliveries.rideOf(packageName, name, words)
@@ -676,7 +703,7 @@ class SkuiNotificationService : NotificationListenerService() {
         val title = data?.getString(MediaMetadata.METADATA_KEY_TITLE)
             ?: data?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
         if (current == null || data == null || title.isNullOrBlank()) {
-            PhoneFeed.media = null
+            PhoneFeed.play(null)
             return
         }
         val state = player.state
@@ -692,7 +719,7 @@ class SkuiNotificationService : NotificationListenerService() {
         val sameSong = wanted == artKey
         val like = state?.customActions.orEmpty().firstOrNull { likeWords.containsMatchIn(it.action + " " + it.name) }
         val name = current.packageName
-        PhoneFeed.media = Media(
+        PhoneFeed.play(Media(
             packageName = name,
             appName = PhoneFeed.media?.takeIf { it.packageName == name }?.appName.orEmpty(),
             title = title,
@@ -709,7 +736,7 @@ class SkuiNotificationService : NotificationListenerService() {
             like = like?.let { it.action to it.name.toString() },
             // Once a song is liked, the button offers to take that back.
             liked = like != null && unlikeWords.containsMatchIn(like.action + " " + like.name)
-        )
+        ))
         if (sameSong) return
         artKey = wanted
         art = null
@@ -734,7 +761,7 @@ class SkuiNotificationService : NotificationListenerService() {
                         art = picture?.asImageBitmap()
                         tint = colour
                         haze = wash?.asImageBitmap()
-                        PhoneFeed.media = PhoneFeed.media?.copy(appName = label, art = art, haze = haze, tint = tint)
+                        PhoneFeed.play(PhoneFeed.media?.copy(appName = label, art = art, haze = haze, tint = tint))
                     }
                 }
             }

@@ -116,7 +116,7 @@ object Ios {
     const val CARD_GAP = 8f
     const val CARD_ICON = 39f
     /** The round glass button beside a heading, and whatever stands in one row with it. */
-    const val NOTICE_BUTTON = 32f
+    const val NOTICE_BUTTON = 28f
 
     // The iPhone's materials lighten what is behind them. That only leaves white text readable while the
     // photo is not too bright itself, so the brighter it is, the more they darken instead.

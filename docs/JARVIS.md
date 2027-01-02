@@ -1,6 +1,6 @@
 # Jarvis (0.29)
 
-A small model that learns how its owner's days go and speaks up when that is of use. He is off until he is switched on in SKUI Settings, Jarvis. He is not a chat assistant and understands no language: he works with times, battery levels and answers on his card.
+A small model that learns how its owner's days go and speaks up when that is of use. He is off until he is switched on in SKUI Settings, Jarvis. This part of him understands no language: it works with times, battery levels and answers on his card. Since 0.30 he can also talk, with a language model that is fetched apart from SKUI, see "Talking with him".
 
 ## What he talks about
 
@@ -73,3 +73,21 @@ With five topics and three messages a day, a version that learns from answers ro
 ## Files
 
 `Jarvis.kt` is SKUI's side, `JarvisProcess.kt` the isolated process, `JarvisCard.kt` his card and `JarvisPage.kt` his page in Settings. In `jarvis/`: `Mind.kt` (what he makes of it), `Net.kt` (the network), `Habits.kt`, `Lessons.kt`, `Manners.kt`, `Fence.kt`, and `Schooling.kt` with the weights he comes with.
+
+## Talking with him (0.30)
+
+SKUI Settings, Jarvis, Ask Jarvis. Also "Jarvis, …" to Siri.
+
+- **The model:** Qwen3.5-0.8B by Alibaba, made small by Unsloth (Q4_K_M, 533 MB, Apache-2.0). It is not a part of the APK. It is fetched from huggingface.co once, after a tap, and an update of SKUI leaves it where it is. Before mobile data is used SKUI asks. A download that breaks off goes on where it stopped. The file is only used if its SHA-256 is the one that is written in SKUI.
+- **Where it runs:** on the phone, in a process of its own (`BrainProcess.kt`) which Android gives no permission, no files and no internet. SKUI hands it the open file and nothing else.
+- **What runs it:** llama.cpp (MIT), cut down to what this model needs, 134 files under `app/src/main/cpp`. If the building machine has no NDK, SKUI is built without it and says so on his page.
+- **Battery:** nothing runs while he is not asked. 45 seconds after the last answer the model leaves the memory. He does not answer in Low Power Mode, below 20 % or when the phone is too warm.
+- **What he may not do:** he can write and explain, and nothing else. He cannot open, send, buy or change anything. Questions about an emergency or about medicine get fixed answers with the numbers to call, and the model is not asked.
+
+A model of this size writes simple texts well and gets facts wrong often. He says so on his page.
+
+**Not tested:** the real model on a phone, how fast it answers there and what it costs the battery, and the build with the NDK on GitHub. On the bench his whole way was tried with a tiny model of the same kind: loading, talking, stopping, a broken file, half a file.
+
+## His body (0.30)
+
+`JarvisBody.kt`. A ball of dark glass with two eyes, a ring with a light on it, and two small ones that are his hands. It is drawn in three dimensions by SKUI itself, with no pictures and no engine for games. He rests, listens, thinks, speaks, is glad, is concerned and sleeps, looks at a finger, and gives way when he is tapped. Out of sight he is not drawn.

@@ -275,6 +275,13 @@
             android:isolatedProcess="true"
             android:process=":jarvis" />
 
+        <!-- Where his language model answers, if its owner has downloaded it: just as much apart. It ends as soon as nobody talks to him. -->
+        <service
+            android:name=".BrainProcess"
+            android:exported="false"
+            android:isolatedProcess="true"
+            android:process=":brain" />
+
         <!-- Wakes SKUI when a Focus begins or ends by the clock. Nothing outside SKUI can reach it. -->
         <receiver
             android:name=".FocusAlarm"

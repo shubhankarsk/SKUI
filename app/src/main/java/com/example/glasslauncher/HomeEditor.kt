@@ -73,15 +73,14 @@ import kotlinx.coroutines.withContext
 internal fun HomePreview(picture: ImageBitmap?) {
     Box(Modifier.fillMaxSize().background(Color(0xFF1B2433))) {
         if (picture != null) Image(picture, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        HomeIcons()
+        val saved = LauncherState.store.layoutJson
+        HomeIcons(remember(saved) { saved?.let { runCatching { HomeLayout.fromJson(it) }.getOrNull() } })
     }
 }
 
 /** What stands on the first page of Home and in the Dock, without names. Where nothing is known of it yet there are blank places. */
 @Composable
-private fun HomeIcons() {
-    val saved = LauncherState.store.layoutJson
-    val layout = remember(saved) { saved?.let { runCatching { HomeLayout.fromJson(it) }.getOrNull() } }
+internal fun HomeIcons(layout: HomeLayout?) {
     val page = remember(layout) { layout?.let { packHome(it.home).firstOrNull() }.orEmpty() }
     val apps = LauncherState.everyApp
     val byKey = remember(apps) { apps.associateBy { it.key } }
@@ -268,7 +267,10 @@ internal fun HomeEditor(start: LockDesign, onPick: (Boolean, (List<String>) -> U
             }
             // The icons give way a little, so that the photo can be judged.
             val icons = animateFloatAsState(if (touching) 0.45f else 1f, label = "icons")
-            Box(Modifier.fillMaxSize().graphicsLayer { alpha = icons.value }) { HomeIcons() }
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = icons.value }) {
+                val saved = LauncherState.store.layoutJson
+                HomeIcons(remember(saved) { saved?.let { runCatching { HomeLayout.fromJson(it) }.getOrNull() } })
+            }
         }
         val away = animateFloatAsState(if (touching) 1f else 0f, iosFloat(0.34f, 0.95f), label = "tools")
         Row(

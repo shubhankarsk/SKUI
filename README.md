@@ -2,9 +2,11 @@
 
 An iOS-style Home Screen for Android, in Kotlin and Jetpack Compose. A personal project, not connected with Apple.
 
+- `docs/IOS_GAPS.md`: what of iOS 27 is still missing, what comes next, and what Android does not allow
+- `docs/IOS_MATCH.md`: 94 points of iOS 27, each compared with SKUI, and how much of it is there
 - `docs/IPAD_MOTION.md`: how iPadOS 27 moves, measured on recordings, and how apps, panels and Siri follow it
 - `docs/PERFORMANCE.md`: what SKUI costs other apps, and the status bar over them without delay
-- `docs/JARVIS.md`: the small model that learns the owner's days, what it may do, its kill switch, and how good it was measured to be
+- `docs/JARVIS.md`: the small model that learns the owner's days, the language model one can talk with, what both may do, and the kill switch
 - `docs/FOCUS.md`: Do Not Disturb, Personal, Work, Sleep and your own, what Android does for them, and what it does not allow
 - `docs/SETTINGS.md`: SKUI Settings, laid out like iOS 27, and what of it belongs to the phone
 - `docs/LIQUID_GLASS.md`: why Apple's glass looks quiet, measured, and how SKUI's is made since 0.27
@@ -24,6 +26,6 @@ An iOS-style Home Screen for Android, in Kotlin and Jetpack Compose. A personal 
 - `docs/IOS26_SPEC.md`: earlier notes on Liquid Glass and layout
 - `docs/THIRD_PARTY_NOTICES.md`: licences, and where Siri's answers come from
 
-Siri uses the internet for weather, facts and exchange rates only, and only when asked. SKUI Settings, Siri switches it off.
+Siri uses the internet for weather, facts and exchange rates only, and only when asked. SKUI Settings, Siri switches it off. Jarvis's language model is fetched once, after a tap, and then works without the internet.
 
 "Hey Siri" is off until it is switched on. The microphone's sound stays in memory for a second and a half and never leaves the phone.

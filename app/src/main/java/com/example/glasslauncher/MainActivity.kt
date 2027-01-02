@@ -4,6 +4,7 @@ import android.app.ActivityOptions
 import android.app.KeyguardManager
 import android.appwidget.AppWidgetManager
 import android.content.BroadcastReceiver
+import android.content.ComponentCallbacks2
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -11,6 +12,7 @@ import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
@@ -53,8 +55,9 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import java.util.Optional
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.stream.Collectors
-import kotlin.concurrent.thread
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -76,9 +79,22 @@ data class InstalledApp(
     val night: ImageBitmap? = null,
     /** The work (or second) profile this copy lives in, or null for the owner's own apps. */
     val user: UserHandle? = null,
-    val profile: Long = 0L
+    val profile: Long = 0L,
+    /** The colour along the icon's edge, 0 where it has none, or null if nobody has looked: see [edgeOf]. */
+    val rim: Int? = null,
+    /** What its maker calls it, where SKUI shows another name: see [iosName]. It can be looked for by both. */
+    val also: String = "",
+    /** The phone has archived it: what is in it is still there, and the app itself comes back when it is opened. */
+    val archived: Boolean = false,
+    /** How it is made black and white, for [Circuit]. */
+    val stark: Stark? = null
 ) {
     val key: String get() = "$packageName/$activityName" + if (user == null) "" else "#$profile"
+
+    /** Everything it can be looked for by. */
+    val names: String get() = if (also.isEmpty()) label else "$label $also"
+
+    fun isCalled(name: String): Boolean = label == name || also.isNotEmpty() && also == name
 
     /** Still being downloaded or installed, and so nothing to open yet. */
     val coming: Boolean get() = activityName.isEmpty()
@@ -88,6 +104,17 @@ data class InstalledApp(
 fun ownerOf(key: String): String {
     val profile = key.substringAfter('#', "")
     return key.substringBefore('/') + if (profile.isEmpty()) "" else "#$profile"
+}
+
+/** What an iPhone calls the app that does the same, for the few of this phone's own that have one there. [there] are the packages that are installed. */
+internal fun iosName(packageName: String, there: Set<String>): String? = when (packageName) {
+    "com.android.vending" -> "App Store"
+    "com.sec.android.gallery3d" -> "Photos".takeIf { "com.google.android.apps.photos" !in there }
+    "com.sec.android.app.myfiles" -> "Files".takeIf { "com.google.android.apps.nbu.files" !in there }
+    "com.samsung.android.app.notes" -> "Notes"
+    "com.google.android.gm" -> "Mail"
+    "com.samsung.android.bixby.agent" -> "Siri"
+    else -> null
 }
 
 class MainActivity : ComponentActivity() {
@@ -123,11 +150,12 @@ class MainActivity : ComponentActivity() {
 
     /** Hears about apps in every profile, where a broadcast would only cover the owner's. */
     private val appsChanged = object : LauncherApps.Callback() {
-        override fun onPackageAdded(packageName: String, user: UserHandle) = reloadApps()
-        override fun onPackageRemoved(packageName: String, user: UserHandle) = reloadApps()
-        override fun onPackageChanged(packageName: String, user: UserHandle) = reloadApps()
-        override fun onPackagesAvailable(names: Array<out String>, user: UserHandle, replacing: Boolean) = reloadApps()
-        override fun onPackagesUnavailable(names: Array<out String>, user: UserHandle, replacing: Boolean) = reloadApps()
+        override fun onPackageAdded(packageName: String, user: UserHandle) = heard(packageName, 250L)
+        override fun onPackageRemoved(packageName: String, user: UserHandle) = heard(packageName, 250L)
+        // Nearly always something inside of an app that nobody can see. Many do that each time they are opened.
+        override fun onPackageChanged(packageName: String, user: UserHandle) = heard(packageName, 1600L)
+        override fun onPackagesAvailable(names: Array<out String>, user: UserHandle, replacing: Boolean) = heard(names.firstOrNull().orEmpty(), 250L)
+        override fun onPackagesUnavailable(names: Array<out String>, user: UserHandle, replacing: Boolean) = heard(names.firstOrNull().orEmpty(), 250L)
     }
 
     private val profileReceiver = object : BroadcastReceiver() {
@@ -137,6 +165,12 @@ class MainActivity : ComponentActivity() {
     private val wallpaperPicker = registerForActivityResult(
         ActivityResultContracts.GetContent()
     ) { uri: Uri? -> if (uri != null) LauncherState.importWallpaper(uri) }
+
+    private var photoFor: ((Uri) -> Unit)? = null
+    private val photoPicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) photoFor?.invoke(uri)
+        photoFor = null
+    }
 
     /** Turns gravity into the direction light falls on the glass. Runs only while Home is showing. */
     private val tiltListener = object : SensorEventListener {
@@ -153,6 +187,10 @@ class MainActivity : ComponentActivity() {
         LauncherState.init(this)
         Widgets.init(this)
         siri = SiriHost(this)
+        PhotoPicks.pick = { then ->
+            photoFor = then
+            runCatching { photoPicker.launch("image/*") }
+        }
         // Asks for the smoothest rate; the phone still decides, and lowers it to save power.
         window.swift()
 
@@ -170,7 +208,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             // Loads the apps at start, and again whenever a setting needs new icon art.
-            LaunchedEffect(LauncherState.prefs.uniformIcons, LauncherState.prefs.iconStyle, LauncherState.prefs.iconPack) {
+            LaunchedEffect(LauncherState.prefs.uniformIcons, LauncherState.prefs.iconStyle, LauncherState.prefs.iconPack, LauncherState.prefs.iosNames) {
                 reloadApps()
             }
             Feel {
@@ -343,6 +381,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        Bixby.returned()
         // Back on Home, whatever the finger had opened is left.
         Guard.left(Area.Installs)
         Guard.left(Area.System)
@@ -396,8 +435,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Android wants room, or nobody sees Home for now. */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) LockDesigns.ease()
+    }
+
     override fun onDestroy() {
         Widgets.forgetViews()
+        PhotoPicks.pick = null
         siri.destroy()
         Front.set(this, false)
         unregisterReceiver(screenReceiver)
@@ -417,15 +463,42 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun reloadApps() {
+    /** What has been made of each app, by its key, and what it was made from. As long as that is the same, nothing of it is drawn again. */
+    private val made = ConcurrentHashMap<String, Pair<String, InstalledApp>>()
+    private val loader = Executors.newSingleThreadExecutor { work -> Thread(work, "SKUI apps") }
+    @Volatile private var turn = 0
+    private var hearing: Job? = null
+    private var heardAt = 0L
+
+    /** Android says that [name] is other than before. Several of these often come at once, and then one look [after] the last of them is enough. */
+    private fun heard(name: String, after: Long) {
+        val now = SystemClock.uptimeMillis()
+        if (hearing?.isActive != true) heardAt = now
+        hearing?.cancel()
+        // A theme or an icon pack changes how others look, without their having changed.
+        if (name.contains("theme", ignoreCase = true) || name.contains("icon", ignoreCase = true) || name == LauncherState.prefs.iconPack) made.clear()
+        hearing = lifecycleScope.launch {
+            delay(if (now - heardAt > 6000L) 0L else after)
+            reloadApps(afresh = false)
+        }
+    }
+
+    /** Looks at all apps, and makes what is new. [afresh] also makes everything else again, as when a calendar has to show another day. */
+    private fun reloadApps(afresh: Boolean = true) {
+        if (afresh) made.clear()
         val uniform = LauncherState.prefs.uniformIcons
         val style = LauncherState.prefs.iconStyle
-        thread {
+        val mine = ++turn
+        loader.execute {
+            // Another look has been asked for meanwhile, which sees the same and more.
+            if (mine != turn) return@execute
             val loaded = loadInstalledApps(uniform, style)
             val dock = findDefaultDockPackages()
             runCatching { Arrivals.look(this, loaded) }
             runOnUiThread {
                 defaultDock = dock
+                // The same as before, down to the last icon. Home has nothing to do.
+                if (apps.size == loaded.size && apps.indices.all { apps[it] === loaded[it] }) return@runOnUiThread
                 apps = loaded
                 LauncherState.everyApp = loaded
             }
@@ -441,34 +514,83 @@ class MainActivity : ComponentActivity() {
         packageManager.resolveActivity(it, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
     }
 
+    /** Everything the picture of an app hangs on. An update gives it another place on the phone. */
+    private fun markOf(info: ApplicationInfo, icon: Int, how: String): String = info.sourceDir.orEmpty() + "|" + icon + "|" + how
+
+    private inline fun known(key: String, mark: String, make: () -> InstalledApp?): InstalledApp? {
+        made[key]?.let { (before, app) -> if (before == mark) return app }
+        Gauge.drawn++
+        return make()?.also { made[key] = mark to it }
+    }
+
     private fun loadInstalledApps(uniform: Boolean, style: Int): List<InstalledApp> {
+        val pack = LauncherState.prefs.iconPack
+        val from = if (pack.isEmpty()) "" else runCatching { packageManager.getApplicationInfo(pack, 0).sourceDir }.getOrNull().orEmpty()
+        val ios = LauncherState.prefs.iosNames
+        val how = "$uniform $style $ios $from ${resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK}"
         val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        return packageManager.queryIntentActivities(query, 0)
+        val all = packageManager.queryIntentActivities(query, 0)
+        val there = all.map { it.activityInfo.packageName }.toSet()
+        return all
             .filter { it.activityInfo.name != MainActivity::class.java.name }
-            .onAllHands { info ->
+            .onAllHands { info -> known(info.activityInfo.packageName + "/" + info.activityInfo.name, markOf(info.activityInfo.applicationInfo, info.iconResource, how)) {
                 val icon = runCatching {
                     iconsOf(info.activityInfo.packageName, info.activityInfo.name, uniform, style) { info.loadIcon(packageManager).undimmed(info.activityInfo.applicationInfo, info.iconResource) }
                 }.getOrNull()
-                    ?: return@onAllHands null
+                    ?: return@known null
+                val own = info.loadLabel(packageManager).toString()
+                val shown = (if (ios) iosName(info.activityInfo.packageName, there) else null) ?: own
                 InstalledApp(
                     packageName = info.activityInfo.packageName,
                     activityName = info.activityInfo.name,
-                    label = info.loadLabel(packageManager).toString(),
-                    icon = icon.day.asImageBitmap(),
-                    glyph = icon.glyph?.asImageBitmap(),
-                    night = icon.night?.asImageBitmap(),
+                    label = shown, also = if (shown == own) "" else own,
+                    icon = icon.day.onChip().asImageBitmap(),
+                    glyph = icon.glyph?.onChip()?.asImageBitmap(),
+                    night = icon.night?.onChip()?.asImageBitmap(),
+                    rim = edgeOf(icon.day) ?: 0,
+                    stark = starkOf(icon.day),
                     category = info.activityInfo.applicationInfo.category,
                     installedAt = runCatching {
                         packageManager.getPackageInfo(info.activityInfo.packageName, 0).firstInstallTime
                     }.getOrDefault(0L)
                 )
-            }
-            .plus(loadProfileApps(uniform, style))
+            } }
+            .plus(loadArchivedApps(uniform, style, how, if (ios) there else null))
+            .plus(loadProfileApps(uniform, style, how))
             .sortedBy { it.label.lowercase() }
     }
 
+    /** Apps that the phone has put away to save room. Only the one place for launchers still knows them, and would draw a cloud of its own on their icons. */
+    private fun loadArchivedApps(uniform: Boolean, style: Int, how: String, names: Set<String>?): List<InstalledApp> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return emptyList()
+        val launcher = getSystemService(LauncherApps::class.java)
+        return runCatching {
+            launcher.setArchiveCompatibility(LauncherApps.ArchiveCompatibilityParams().apply { setEnableIconOverlay(false) })
+            launcher.getActivityList(null, Process.myUserHandle()).filter { it.applicationInfo.isArchived }
+        }.getOrDefault(emptyList()).mapNotNull { info ->
+            known(info.componentName.flattenToString() + " archived", markOf(info.applicationInfo, info.applicationInfo.icon, how)) {
+                val art = runCatching { iconsOf(info.componentName.packageName, info.componentName.className, uniform, style) { info.getIcon(0) } }.getOrNull() ?: return@known null
+                val own = info.label.toString()
+                val shown = names?.let { iosName(info.componentName.packageName, it) } ?: own
+                InstalledApp(
+                    packageName = info.componentName.packageName,
+                    activityName = info.componentName.className,
+                    label = shown, also = if (shown == own) "" else own,
+                    icon = art.day.onChip().asImageBitmap(),
+                    glyph = art.glyph?.onChip()?.asImageBitmap(),
+                    night = art.night?.onChip()?.asImageBitmap(),
+                    rim = edgeOf(art.day) ?: 0,
+                    stark = starkOf(art.day),
+                    category = info.applicationInfo.category,
+                    installedAt = info.firstInstallTime,
+                    archived = true
+                )
+            }
+        }
+    }
+
     /** Apps in the work profile, or in a second copy such as Dual Messenger, marked with a small badge. */
-    private fun loadProfileApps(uniform: Boolean, style: Int): List<InstalledApp> {
+    private fun loadProfileApps(uniform: Boolean, style: Int, how: String): List<InstalledApp> {
         val launcher = getSystemService(LauncherApps::class.java)
         val users = getSystemService(UserManager::class.java)
         val profiles = runCatching { launcher.profiles }.getOrDefault(emptyList()).filter { it != Process.myUserHandle() }
@@ -477,25 +599,27 @@ class MainActivity : ComponentActivity() {
             runCatching { launcher.getActivityList(null, user) }.getOrDefault(emptyList())
                 // Android invents this entry for apps that have no screen to open.
                 .filter { it.componentName.className != "android.app.AppDetailsActivity" }
-                .onAllHands { info ->
+                .onAllHands { info -> known(info.componentName.flattenToString() + "#" + serial, markOf(info.applicationInfo, info.applicationInfo.icon, how)) {
                     val art = runCatching {
                         iconsOf(info.componentName.packageName, info.componentName.className, uniform, style) {
                             info.getIcon(0).undimmed(info.applicationInfo, info.applicationInfo.icon)
                         }
-                    }.getOrNull() ?: return@onAllHands null
+                    }.getOrNull() ?: return@known null
                     InstalledApp(
                         packageName = info.componentName.packageName,
                         activityName = info.componentName.className,
                         label = info.label.toString(),
-                        icon = art.day.withWorkBadge().asImageBitmap(),
-                        glyph = art.glyph?.withWorkBadge()?.asImageBitmap(),
-                        night = art.night?.withWorkBadge()?.asImageBitmap(),
+                        icon = art.day.withWorkBadge().onChip().asImageBitmap(),
+                        glyph = art.glyph?.withWorkBadge()?.onChip()?.asImageBitmap(),
+                        night = art.night?.withWorkBadge()?.onChip()?.asImageBitmap(),
+                        rim = edgeOf(art.day) ?: 0,
+                        stark = starkOf(art.day),
                         category = info.applicationInfo.category,
                         installedAt = info.firstInstallTime,
                         user = user,
                         profile = serial
                     )
-                }
+                } }
         }
     }
 
@@ -516,7 +640,8 @@ class MainActivity : ComponentActivity() {
 
     private fun launchApp(app: InstalledApp, from: Rect?) {
         sentAt = SystemClock.uptimeMillis()
-        LauncherState.noteLaunch(app.key)
+        // Everything that suggests apps sorts them anew with this, and in the next moments each picture counts.
+        window.decorView.postDelayed({ LauncherState.noteLaunch(app.key) }, 1300L)
         val intent = Intent(Intent.ACTION_MAIN)
             .addCategory(Intent.CATEGORY_LAUNCHER)
             .setClassName(app.packageName, app.activityName)
@@ -526,17 +651,24 @@ class MainActivity : ComponentActivity() {
         // Android would show the icon once more, in the middle of an empty window. The colour alone goes on from where SKUI's own ends.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) way.setSplashScreenStyle(SplashScreen.SPLASH_SCREEN_STYLE_SOLID_COLOR)
         val zoom = way.toBundle()
-        if (app.user != null) {
-            // Android itself offers to switch work apps back on if they are paused.
+        if (app.user != null || app.archived) {
+            // Android itself offers to switch work apps back on if they are paused, and to fetch one again that it has archived.
             runCatching {
                 getSystemService(LauncherApps::class.java)
-                    .startMainActivity(ComponentName(app.packageName, app.activityName), app.user, from, zoom)
+                    .startMainActivity(ComponentName(app.packageName, app.activityName), app.user ?: Process.myUserHandle(), from, if (app.archived) null else zoom)
             }
             return
         }
         runCatching { startActivity(intent, zoom) }
     }
 }
+
+/**
+ * The same picture in the memory of the graphics chip, and only there. Android takes the copies it keeps there of ordinary pictures away as soon as memory gets short, which
+ * it does once many apps are open, and then each way back Home began with sending all icons and the wallpaper there again. Its dots can not be read any more.
+ */
+internal fun Bitmap.onChip(): Bitmap =
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || config == Bitmap.Config.HARDWARE) this else runCatching { copy(Bitmap.Config.HARDWARE, false) }.getOrNull() ?: this
 
 internal const val ICON_PX = 192
 private const val BIND_WIDGET = 71
